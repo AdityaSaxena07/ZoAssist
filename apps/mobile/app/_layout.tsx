@@ -35,7 +35,7 @@ const queryClient = new QueryClient({
 });
 
 export default function RootLayout() {
-  const { setUser, clearUser, setLoading } = useAuthStore();
+  const { adoptFirebaseIdToken, clearUser, setLoading } = useAuthStore();
   const [fontTimeout, setFontTimeout] = useState(Platform.OS === "web");
   const [splashDone, setSplashDone] = useState(Platform.OS === "web");
 
@@ -243,8 +243,10 @@ export default function RootLayout() {
 
     const unsubscribe = onIdTokenChanged(auth, async (firebaseUser) => {
       if (firebaseUser) {
+        // Keeps the ZoAssist session token as the API credential once one exists;
+        // the raw Firebase token is only used before a server session is issued.
         const token = await firebaseUser.getIdTokenResult();
-        setUser(
+        adoptFirebaseIdToken(
           firebaseUser.uid,
           firebaseUser.email,
           token.token,
@@ -266,7 +268,7 @@ export default function RootLayout() {
     });
 
     return unsubscribe;
-  }, [setUser, clearUser, setLoading]);
+  }, [adoptFirebaseIdToken, clearUser, setLoading]);
 
   useEffect(() => {
     if (fontsReady) {

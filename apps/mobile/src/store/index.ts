@@ -21,6 +21,12 @@ interface AuthState {
   isLoading: boolean;
 
   setUser: (uid: string, email: string | null, token: string, expiresAt: number, phone?: string | null, displayName?: string | null) => void;
+  /**
+   * Called on every Firebase ID-token change. Adopts the Firebase token only when no
+   * ZoAssist server session exists; otherwise the session token (which carries the
+   * role and is revocable from "Logged-in devices") stays the API credential.
+   */
+  adoptFirebaseIdToken: (uid: string, email: string | null, token: string, expiresAt: number) => void;
   setAuthSession: (session: import("@zoassist/shared").AuthSession) => void;
   setProfile: (profile: UserProfile) => void;
   setToken: (token: string, expiresAt: number) => void;
@@ -46,6 +52,13 @@ export const useAuthStore = create<AuthState>()(
 
       setUser: (uid, email, token, expiresAt, phone = null, displayName = null) =>
         set({ uid, email, firebaseToken: token, tokenExpiresAt: expiresAt, phone, displayName, isLoading: false }),
+
+      adoptFirebaseIdToken: (uid, email, token, expiresAt) =>
+        set((state) =>
+          state.sessionId
+            ? { isLoading: false }
+            : { uid, email, firebaseToken: token, tokenExpiresAt: expiresAt, phone: null, displayName: null, isLoading: false },
+        ),
 
       setAuthSession: (session) =>
         set({
