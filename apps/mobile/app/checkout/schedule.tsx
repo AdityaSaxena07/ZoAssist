@@ -1,0 +1,567 @@
+import { useMemo, useState, useEffect } from "react";
+import { ActivityIndicator, ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { useRouter } from "expo-router";
+import { Ionicons } from "@expo/vector-icons";
+import { useQuery } from "@tanstack/react-query";
+import { availabilityApi } from "@/lib/api";
+import { useCartStore, useCheckoutStore, useLocationStore } from "@/store";
+import { BRAND, ErrorNotice, INK, LINE, MUTED, PrimaryButton, Screen, triggerHaptic } from "@/ui";
+
+const DAYS = 7;
+const DOW = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+const MEAL1_SLOTS = [
+  { id: "m1-early", time: "07:30 AM – 09:00 AM", label: "Early Breakfast & Lunch" },
+  { id: "m1-std", time: "08:30 AM – 10:00 AM", label: "Standard Morning" },
+  { id: "m1-brunch", time: "10:00 AM – 11:30 AM", label: "Late Brunch Prep" },
+  { id: "m1-lunch", time: "12:00 PM – 01:30 PM", label: "Fresh Afternoon Lunch" },
+];
+
+const MEAL2_SLOTS = [
+  { id: "m2-early", time: "06:30 PM – 08:00 PM", label: "Early Evening Dinner" },
+  { id: "m2-std", time: "07:30 PM – 09:00 PM", label: "Standard Dinner" },
+  { id: "m2-late", time: "08:30 PM – 10:00 PM", label: "Late Night Dinner" },
+];
+
+function localIsoDate(offset: number): string {
+  const d = new Date();
+  d.setDate(d.getDate() + offset);
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${d.getFullYear()}-${m}-${day}`;
+}
+
+export default function CheckoutScheduleScreen() {
+  const router = useRouter();
+  const rawServiceAreaId = useCartStore((s) => s.serviceAreaId);
+  const activeServiceArea = useLocationStore((s) => s.activeServiceArea);
+  const serviceAreaId = rawServiceAreaId || activeServiceArea?.cityId || activeServiceArea?.id || "greater-noida";
+  const { slot, setSlot, address, setAddress } = useCheckoutStore();
+  const selectedAddress = useLocationStore((s) => s.selectedAddress);
+  const cartItems = useCartStore((s) => s.items);
+
+  const effectiveAddress = address || selectedAddress;
+
+  // Determine if cart has a monthly subscription service (e.g. Cook, Maid subscription)
+  const isMonthly = cartItems.some(
+    (i) =>
+      i.serviceId === "home-cook-service" ||
+      i.serviceId.includes("cook") ||
+      i.serviceId.includes("monthly") ||
+      i.serviceId.includes("subscription"),
+  );
+
+  const days = useMemo(
+    () =>
+      Array.from({ length: DAYS }, (_, i) => {
+        const iso = localIsoDate(i + 1); // earliest bookable day is tomorrow
+        const d = new Date(`${iso}T00:00:00`);
+        return {
+          iso,
+          dow: DOW[d.getDay()] ?? "",
+          dom: d.getDate(),
+          label: i === 0 ? "Tomorrow" : `${DOW[d.getDay()]}, ${d.getDate()}`,
+        };
+      }),
+    [],
+  );
+
+  const [date, setDate] = useState(slot?.date ?? days[0]!.iso);
+
+  // Monthly subscription specific state
+  const [meal1, setMeal1] = useState(slot?.mealSlots?.meal1 || MEAL1_SLOTS[1]!.time);
+  const [meal2, setMeal2] = useState(slot?.mealSlots?.meal2 || MEAL2_SLOTS[1]!.time);
+  const [frequency, setFrequency] = useState<"DAILY_7_DAYS" | "MON_TO_SAT">(
+    slot?.frequency || "DAILY_7_DAYS",
+  );
+
+  // Sync monthly slot to store automatically whenever choices change
+  useEffect(() => {
+    if (isMonthly) {
+      setSlot({
+        id: `monthly-${date}`,
+        date,
+        windowStart: meal1,
+        windowEnd: meal2,
+        isMonthly: true,
+        frequency,
+        mealSlots: { meal1, meal2 },
+      });
+    }
+  }, [isMonthly, date, meal1, meal2, frequency]);
+
+  // Regular one-time slot query
+  const { data, isLoading, error, refetch } = useQuery({
+    queryKey: ["slots", serviceAreaId, date],
+    queryFn: () => availabilityApi.getSlots(serviceAreaId, date),
+    enabled: Boolean(!isMonthly && serviceAreaId && date),
+    staleTime: 60_000,
+    retry: 1,
+  });
+  const slots = data?.data ?? [];
+
+  if (cartItems.length === 0) {
+    return (
+      <Screen title="Schedule Service">
+        <ErrorNotice message="Your cart is empty. Please add services first." />
+        <PrimaryButton label="Browse services" onPress={() => router.replace("/(tabs)/services")} style={{ margin: 16 }} />
+      </Screen>
+    );
+  }
+
+  if (!effectiveAddress) {
+    return (
+      <Screen title="Schedule Service">
+        <ErrorNotice message="Please select your service address before choosing a schedule." />
+        <PrimaryButton label="Choose address" onPress={() => router.replace("/checkout/address")} style={{ margin: 16 }} />
+      </Screen>
+    );
+  }
+
+  const handleProceedToReview = () => {
+    if (!address && selectedAddress) {
+      setAddress(selectedAddress);
+    }
+    router.push("/checkout/review");
+  };
+
+  return (
+    <Screen
+      title={isMonthly ? "Monthly Service Schedule" : "Choose a time slot"}
+      footer={
+        <PrimaryButton
+          label={isMonthly ? "Review Monthly Plan" : "Review order"}
+          onPress={handleProceedToReview}
+          disabled={!slot}
+        />
+      }
+    >
+      {effectiveAddress && (
+        <View style={styles.addressBanner}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flex: 1, marginRight: 8 }}>
+            <Ionicons name="location-sharp" size={15} color={BRAND} />
+            <Text style={styles.addressBannerText} numberOfLines={1}>
+              <Text style={{ fontFamily: "Inter_700Bold", color: INK }}>{effectiveAddress.label || "Home"}: </Text>
+              {[effectiveAddress.flatOrHouse, effectiveAddress.societyOrBuilding, effectiveAddress.locality].filter(Boolean).join(", ")}
+            </Text>
+          </View>
+          <TouchableOpacity onPress={() => router.push("/location")} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+            <Text style={styles.changeLink}>Change</Text>
+          </TouchableOpacity>
+        </View>
+      )}
+
+      {/* ── Monthly Household Subscription Schedule ── */}
+      {isMonthly ? (
+        <ScrollView contentContainerStyle={styles.monthlyScroll} showsVerticalScrollIndicator={false}>
+          {/* Top Explainer Banner */}
+          <View style={styles.monthlyHeroCard}>
+            <View style={styles.monthlyHeroIcon}>
+              <Ionicons name="restaurant" size={24} color={BRAND} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.monthlyHeroTitle}>Monthly Cooking & Meal Schedule</Text>
+              <Text style={styles.monthlyHeroSub}>
+                Verified household specialist visits twice daily. Choose when your 30-day service starts and preferred meal arrival times.
+              </Text>
+            </View>
+          </View>
+
+          {/* 1. Subscription Start Date */}
+          <Text style={styles.sectionHeader}>1. SELECT START DATE</Text>
+          <Text style={styles.sectionSub}>Daily service visits will begin on this day:</Text>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.dayRow}>
+            {days.map((d) => {
+              const active = d.iso === date;
+              return (
+                <TouchableOpacity
+                  key={d.iso}
+                  style={[styles.day, active && styles.dayActive]}
+                  onPress={() => {
+                    triggerHaptic("light");
+                    setDate(d.iso);
+                  }}
+                  activeOpacity={0.8}
+                >
+                  <Text style={[styles.dow, active && styles.dayTextActive]}>{d.dow}</Text>
+                  <Text style={[styles.dom, active && styles.dayTextActive]}>{d.dom}</Text>
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
+
+          {/* 2. Meal 1 Arrival Time */}
+          <Text style={[styles.sectionHeader, { marginTop: 16 }]}>2. MEAL 1 (LUNCH / MORNING)</Text>
+          <Text style={styles.sectionSub}>Specialist daily arrival window for fresh lunch:</Text>
+          <View style={styles.slotGrid}>
+            {MEAL1_SLOTS.map((s) => {
+              const active = meal1 === s.time;
+              return (
+                <TouchableOpacity
+                  key={s.id}
+                  style={[styles.customSlotCard, active && styles.customSlotActive]}
+                  onPress={() => {
+                    triggerHaptic("light");
+                    setMeal1(s.time);
+                  }}
+                  activeOpacity={0.8}
+                >
+                  <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+                    <Text style={[styles.customSlotTime, active && { color: BRAND }]}>{s.time}</Text>
+                    {active && <Ionicons name="checkmark-circle" size={18} color={BRAND} />}
+                  </View>
+                  <Text style={styles.customSlotSub}>{s.label}</Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+
+          {/* 3. Meal 2 Arrival Time */}
+          <Text style={[styles.sectionHeader, { marginTop: 20 }]}>3. MEAL 2 (DINNER / EVENING)</Text>
+          <Text style={styles.sectionSub}>Specialist daily arrival window for hot dinner:</Text>
+          <View style={styles.slotGrid}>
+            {MEAL2_SLOTS.map((s) => {
+              const active = meal2 === s.time;
+              return (
+                <TouchableOpacity
+                  key={s.id}
+                  style={[styles.customSlotCard, active && styles.customSlotActive]}
+                  onPress={() => {
+                    triggerHaptic("light");
+                    setMeal2(s.time);
+                  }}
+                  activeOpacity={0.8}
+                >
+                  <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+                    <Text style={[styles.customSlotTime, active && { color: BRAND }]}>{s.time}</Text>
+                    {active && <Ionicons name="checkmark-circle" size={18} color={BRAND} />}
+                  </View>
+                  <Text style={styles.customSlotSub}>{s.label}</Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+
+          {/* 4. Weekly Rest Day Schedule */}
+          <Text style={[styles.sectionHeader, { marginTop: 20 }]}>4. WEEKLY COOKING SCHEDULE</Text>
+          <View style={{ gap: 10, marginTop: 6 }}>
+            <TouchableOpacity
+              style={[styles.frequencyCard, frequency === "DAILY_7_DAYS" && styles.frequencyCardActive]}
+              onPress={() => {
+                triggerHaptic("light");
+                setFrequency("DAILY_7_DAYS");
+              }}
+              activeOpacity={0.85}
+            >
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.frequencyTitle, frequency === "DAILY_7_DAYS" && { color: BRAND }]}>
+                  All 7 Days a Week (Full Monthly Coverage)
+                </Text>
+                <Text style={styles.frequencySub}>Uninterrupted daily lunch & dinner service every day of the month.</Text>
+              </View>
+              <Ionicons
+                name={frequency === "DAILY_7_DAYS" ? "radio-button-on" : "radio-button-off"}
+                size={20}
+                color={frequency === "DAILY_7_DAYS" ? BRAND : "#94A3B8"}
+              />
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[styles.frequencyCard, frequency === "MON_TO_SAT" && styles.frequencyCardActive]}
+              onPress={() => {
+                triggerHaptic("light");
+                setFrequency("MON_TO_SAT");
+              }}
+              activeOpacity={0.85}
+            >
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.frequencyTitle, frequency === "MON_TO_SAT" && { color: BRAND }]}>
+                  Monday to Saturday (Sunday Rest Day)
+                </Text>
+                <Text style={styles.frequencySub}>Specialist gets Sundays off. Enjoy family outings or dine out.</Text>
+              </View>
+              <Ionicons
+                name={frequency === "MON_TO_SAT" ? "radio-button-on" : "radio-button-off"}
+                size={20}
+                color={frequency === "MON_TO_SAT" ? BRAND : "#94A3B8"}
+              />
+            </TouchableOpacity>
+          </View>
+
+          {/* Guarantee Pill */}
+          <View style={styles.guaranteeBox}>
+            <Ionicons name="shield-checkmark" size={18} color="#0F4A46" />
+            <Text style={styles.guaranteeText}>
+              Pause or reschedule upcoming dates anytime with 1-tap in the app. Unused days are fully refunded or credited.
+            </Text>
+          </View>
+        </ScrollView>
+      ) : (
+        /* ── Regular Single-Visit Schedule ── */
+        <ScrollView contentContainerStyle={{ paddingBottom: 24 }}>
+          <View>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.dayRow}>
+              {days.map((d) => {
+                const active = d.iso === date;
+                return (
+                  <TouchableOpacity
+                    key={d.iso}
+                    style={[styles.day, active && styles.dayActive]}
+                    onPress={() => {
+                      setDate(d.iso);
+                      setSlot(null);
+                    }}
+                  >
+                    <Text style={[styles.dow, active && styles.dayTextActive]}>{d.dow}</Text>
+                    <Text style={[styles.dom, active && styles.dayTextActive]}>{d.dom}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+          </View>
+
+          {isLoading ? (
+            <ActivityIndicator color={BRAND} style={{ marginTop: 32 }} />
+          ) : error ? (
+            <ErrorNotice message="Could not load time slots." onRetry={() => void refetch()} />
+          ) : slots.length === 0 ? (
+            <View style={styles.empty}>
+              <Text style={styles.emptyTitle}>No slots available</Text>
+              <Text style={styles.emptyDesc}>Try another day — slots open up as partner capacity is confirmed.</Text>
+            </View>
+          ) : (
+            <View style={{ padding: 16, gap: 10 }}>
+              {slots.map((s) => {
+                const active = slot?.id === s.id;
+                return (
+                  <TouchableOpacity
+                    key={s.id}
+                    style={[styles.slot, active && styles.slotActive]}
+                    onPress={() =>
+                      setSlot({ id: s.id, date: s.date, windowStart: s.windowStart, windowEnd: s.windowEnd })
+                    }
+                    activeOpacity={0.8}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Select slot ${s.windowStart} to ${s.windowEnd}`}
+                  >
+                    <Text style={[styles.slotText, active && { color: BRAND }]}>
+                      {s.windowStart} – {s.windowEnd}
+                    </Text>
+                    <Text style={styles.slotNote}>Partner arrives within this window</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          )}
+        </ScrollView>
+      )}
+    </Screen>
+  );
+}
+
+const styles = StyleSheet.create({
+  addressBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    backgroundColor: "#F1F5F9",
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: LINE,
+  },
+  addressBannerText: {
+    fontSize: 12,
+    fontFamily: "Inter_500Medium",
+    color: MUTED,
+  },
+  changeLink: {
+    fontSize: 12,
+    fontFamily: "Inter_700Bold",
+    color: BRAND,
+  },
+  monthlyScroll: {
+    padding: 16,
+    paddingBottom: 36,
+  },
+  monthlyHeroCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    backgroundColor: "#E6F4F1",
+    padding: 14,
+    borderRadius: 14,
+    marginBottom: 16,
+  },
+  monthlyHeroIcon: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: "#FFFFFF",
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  monthlyHeroTitle: {
+    fontSize: 14,
+    fontFamily: "Inter_700Bold",
+    color: "#0F4A46",
+    marginBottom: 3,
+  },
+  monthlyHeroSub: {
+    fontSize: 11.5,
+    fontFamily: "Inter_400Regular",
+    color: "#134E48",
+    lineHeight: 16,
+  },
+  sectionHeader: {
+    fontSize: 12,
+    fontFamily: "Inter_700Bold",
+    color: INK,
+    letterSpacing: 0.5,
+  },
+  sectionSub: {
+    fontSize: 11.5,
+    fontFamily: "Inter_400Regular",
+    color: MUTED,
+    marginTop: 2,
+    marginBottom: 10,
+  },
+  dayRow: {
+    gap: 10,
+    paddingBottom: 4,
+  },
+  day: {
+    width: 58,
+    paddingVertical: 10,
+    borderRadius: 12,
+    backgroundColor: "#fff",
+    borderWidth: 1.5,
+    borderColor: LINE,
+    alignItems: "center",
+  },
+  dayActive: {
+    backgroundColor: BRAND,
+    borderColor: BRAND,
+  },
+  dow: {
+    fontSize: 11.5,
+    fontFamily: "Inter_500Medium",
+    color: MUTED,
+  },
+  dom: {
+    marginTop: 2,
+    fontSize: 17,
+    fontFamily: "Inter_700Bold",
+    color: INK,
+  },
+  dayTextActive: {
+    color: "#fff",
+  },
+  slotGrid: {
+    gap: 8,
+  },
+  customSlotCard: {
+    backgroundColor: "#FFFFFF",
+    borderRadius: 12,
+    padding: 12,
+    borderWidth: 1.5,
+    borderColor: LINE,
+  },
+  customSlotActive: {
+    borderColor: BRAND,
+    backgroundColor: "#F0FDF4",
+  },
+  customSlotTime: {
+    fontSize: 14,
+    fontFamily: "Inter_700Bold",
+    color: INK,
+  },
+  customSlotSub: {
+    fontSize: 11,
+    fontFamily: "Inter_400Regular",
+    color: MUTED,
+    marginTop: 2,
+  },
+  frequencyCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    backgroundColor: "#FFFFFF",
+    borderRadius: 12,
+    padding: 14,
+    borderWidth: 1.5,
+    borderColor: LINE,
+  },
+  frequencyCardActive: {
+    borderColor: BRAND,
+    backgroundColor: "#F0FDF4",
+  },
+  frequencyTitle: {
+    fontSize: 13,
+    fontFamily: "Inter_700Bold",
+    color: INK,
+    marginBottom: 2,
+  },
+  frequencySub: {
+    fontSize: 11,
+    fontFamily: "Inter_400Regular",
+    color: MUTED,
+    lineHeight: 15,
+  },
+  guaranteeBox: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    backgroundColor: "#F0FDF4",
+    borderWidth: 1,
+    borderColor: "#BBF7D0",
+    padding: 12,
+    borderRadius: 12,
+    marginTop: 20,
+  },
+  guaranteeText: {
+    flex: 1,
+    fontSize: 11.5,
+    fontFamily: "Inter_500Medium",
+    color: "#166534",
+    lineHeight: 16,
+  },
+  slot: {
+    backgroundColor: "#fff",
+    borderRadius: 12,
+    borderWidth: 1.5,
+    borderColor: LINE,
+    padding: 16,
+  },
+  slotActive: {
+    borderColor: BRAND,
+    backgroundColor: "#f1f8f5",
+  },
+  slotText: {
+    fontSize: 15,
+    fontFamily: "Inter_700Bold",
+    color: INK,
+  },
+  slotNote: {
+    marginTop: 3,
+    fontSize: 12,
+    fontFamily: "Inter_400Regular",
+    color: MUTED,
+  },
+  empty: {
+    alignItems: "center",
+    padding: 32,
+    gap: 6,
+  },
+  emptyTitle: {
+    fontSize: 15,
+    fontFamily: "Inter_700Bold",
+    color: INK,
+  },
+  emptyDesc: {
+    fontSize: 13,
+    fontFamily: "Inter_400Regular",
+    color: MUTED,
+    textAlign: "center",
+  },
+});

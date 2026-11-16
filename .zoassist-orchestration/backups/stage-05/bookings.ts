@@ -1,0 +1,783 @@
+import { Router, type Response } from "express";
+import { randomInt, randomUUID } from "node:crypto";
+import mongoose from "mongoose";
+import { z } from "zod";
+import { connectMongo } from "../lib/mongodb.js";
+import { getParam } from "../lib/params.js";
+import { Booking } from "../models/Booking.js";
+import { ServiceArea } from "../models/ServiceArea.js";
+import { AvailabilitySlot } from "../models/Catalogue.js";
+import { LocationSession, Review, PartnerProfile } from "../models/Other.js";
+import { requireAuth, type AuthRequest } from "../middleware/auth.js";
+import { verifyQuoteToken } from "../lib/quote-token.js";
+import { isInsideBoundingBox } from "@zoassist/shared";
+import { autoAssignPartner } from "../services/partner-assignment.js";
+import { PoolCommitment } from "../models/DemandPool.js";
+import { recordCouponRedemption, revertCouponRedemption } from "../services/coupon-engine.js";
+
+const router = Router();
+
+const addressSchema = z.object({
+  label: z.string().min(1),
+  flatOrHouse: z.string().min(1),
+  societyOrBuilding: z.string().default(""),
+  locality: z.string().min(1),
+  city: z.string().min(1),
+  state: z.string().min(1),
+  pinCode: z.string().regex(/^\d{6}$/, "PIN code must be 6 digits"),
+  landmark: z.string().default(""),
+  latitude: z.number().finite(),
+  longitude: z.number().finite(),
+  serviceInstructions: z.string().max(500).default(""),
+  contactName: z.string().max(80).default(""),
+  contactPhone: z.string().max(20).default(""),
+  bookingFor: z.enum(["SELF", "SOMEONE_ELSE"]).default("SELF"),
+});
+
+const bookingCreateSchema = z.object({
+  serviceAreaId: z.string().min(1),
+  items: z
+    .array(
+      z.object({
+        serviceId: z.string().min(1),
+        serviceName: z.string().min(1),
+        taskOptionId: z.string().min(1),
+        taskOptionName: z.string().min(1),
+        qty: z.number().int().min(1),
+        unitPaise: z.number().int().min(0),
+        totalPaise: z.number().int().min(0),
+        addOns: z.array(z.object({ id: z.string(), name: z.string(), unitPaise: z.number() })).default([]),
+      }),
+    )
+    .min(1),
+  address: addressSchema,
+  scheduledDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  availabilitySlotId: z.string().min(1),
+  subtotalPaise: z.number().int().min(0),
+  discountPaise: z.number().int().min(0),
+  serviceFeePaise: z.number().int().min(0),
+  totalPaise: z.number().int().min(0),
+  quoteId: z.string().min(1),
+  quoteToken: z.string().min(1),
+  quoteExpiresAt: z.string().datetime(), // ISO string — echoed from /quotes response
+  couponCode: z.string().optional(),
+  poolCommitmentId: z.string().optional(),
+  appliedPool: z.any().optional(),
+  specialInstructions: z.string().max(500).default(""),
+  idempotencyKey: z.string().optional(),
+});
+
+// GET /v1/bookings — customer booking history
+router.get("/", requireAuth, async (req: AuthRequest, res: Response): Promise<void> => {
+  await connectMongo();
+  const bookings = await Booking.find({ customerUid: req.user!.uid })
+    .sort({ createdAt: -1 })
+    .lean();
+
+  const bookingIds = bookings.map((b) => b.bookingId);
+  const reviews = await Review.find({ bookingId: { $in: bookingIds } }).lean();
+  const reviewedSet = new Set(reviews.map((r) => r.bookingId));
+
+  const enriched = bookings.map((b) => ({
+    ...b,
+    hasReview: reviewedSet.has(b.bookingId),
+  }));
+
+  res.json({ data: enriched });
+});
+
+function customerBookingQuery(idParam: string, customerUid: string) {
+  const isObjId = mongoose.isValidObjectId(idParam);
+  return {
+    $or: [
+      { bookingId: idParam },
+      ...(isObjId ? [{ _id: idParam }] : []),
+    ],
+    customerUid,
+  };
+}
+
+// GET /v1/bookings/:bookingId
+router.get("/:bookingId", requireAuth, async (req: AuthRequest, res: Response): Promise<void> => {
+  await connectMongo();
+  const idParam = getParam(req, "bookingId");
+  const booking = await Booking.findOne(customerBookingQuery(idParam, req.user!.uid)).lean();
+
+  if (!booking) {
+    res.status(404).json({ error: "Booking not found." });
+    return;
+  }
+  const review = await Review.findOne({ bookingId: booking.bookingId }).lean();
+  res.json({
+    data: {
+      ...booking,
+      items: booking.items ?? [],
+      hasReview: Boolean(review),
+      customerReview: review ?? null,
+    },
+  });
+});
+
+// GET /v1/bookings/:bookingId/tracking — authorized customer live partner tracking
+router.get("/:bookingId/tracking", requireAuth, async (req: AuthRequest, res: Response): Promise<void> => {
+  await connectMongo();
+  const idParam = getParam(req, "bookingId");
+  const booking = await Booking.findOne(customerBookingQuery(idParam, req.user!.uid)).lean();
+
+  if (!booking) {
+    res.status(404).json({ error: "Booking not found." });
+    return;
+  }
+
+  // Check if live tracking session is active
+  let partnerLocation: { latitude: number; longitude: number } | null = null;
+  let locationUpdatedAt: string | null = null;
+
+  const isTrackingState = ["PARTNER_EN_ROUTE", "PARTNER_ARRIVED"].includes(booking.status);
+  if (isTrackingState && booking.assignedPartner?.partnerUid) {
+    const session = await LocationSession.findOne({
+      bookingId: booking.bookingId,
+      partnerUid: booking.assignedPartner.partnerUid,
+      status: "ACTIVE",
+    }).lean();
+
+    if (session?.latestLocation?.coordinates && session.latestLocation.coordinates.length >= 2) {
+      partnerLocation = {
+        longitude: session.latestLocation.coordinates[0]!,
+        latitude: session.latestLocation.coordinates[1]!,
+      };
+      locationUpdatedAt = session.latestLocation.recordedAt ? session.latestLocation.recordedAt.toISOString() : null;
+    }
+  }
+
+  res.json({
+    data: {
+      bookingId: booking.bookingId,
+      status: booking.status,
+      scheduledDate: booking.scheduledDate,
+      scheduledWindow: `${booking.scheduledWindowStart} - ${booking.scheduledWindowEnd}`,
+      assignedPartner: booking.assignedPartner ?? null,
+      estimatedArrivalMinutes: booking.estimatedArrivalMinutes ?? 15,
+      startedAt: booking.startedAt ?? null,
+      completedAt: booking.completedAt ?? null,
+      liveTracking: {
+        isActive: Boolean(partnerLocation),
+        partnerLocation: partnerLocation ?? (booking.partnerLocation?.latitude ? {
+          latitude: booking.partnerLocation.latitude,
+          longitude: booking.partnerLocation.longitude,
+        } : null),
+        updatedAt: locationUpdatedAt ?? (booking.partnerLocation?.updatedAt ? booking.partnerLocation.updatedAt.toISOString() : null),
+      },
+    },
+  });
+});
+
+// ─── DURATION EXTENSION HELPERS ───────────────────────────────────────────────
+
+export function parseTimeToMinutes(timeStr: string): number {
+  if (!timeStr || typeof timeStr !== "string" || !timeStr.includes(":")) return 0;
+  const [hStr, mStr] = timeStr.split(":");
+  return (parseInt(hStr, 10) || 0) * 60 + (parseInt(mStr, 10) || 0);
+}
+
+export function addMinutesToTimeString(timeStr: string, minutesToAdd: number): string {
+  const currentTotal = parseTimeToMinutes(timeStr);
+  const totalMinutes = (currentTotal + minutesToAdd) % (24 * 60);
+  const newH = Math.floor(totalMinutes / 60);
+  const newM = totalMinutes % 60;
+  return `${newH.toString().padStart(2, "0")}:${newM.toString().padStart(2, "0")}`;
+}
+
+export function calculateExtensionPricing(
+  booking: { subtotalPaise: number; scheduledWindowStart: string; scheduledWindowEnd: string; items?: any[] },
+  durationMinutes: number,
+): { additionalPaise: number; serviceFeePaise: number; totalAdditionalPaise: number } {
+  const startMin = parseTimeToMinutes(booking.scheduledWindowStart || "09:00");
+  const endMin = parseTimeToMinutes(booking.scheduledWindowEnd || "10:00");
+  const originalDurationMin = Math.max(30, endMin - startMin);
+
+  // Minimum floor of ₹99 per 15 min (660 paise/min)
+  const baselinePaisePerMinute = 660;
+  const proRatedPaisePerMinute =
+    booking.subtotalPaise && booking.subtotalPaise > 0
+      ? Math.round(booking.subtotalPaise / originalDurationMin)
+      : baselinePaisePerMinute;
+
+  const effectivePaisePerMinute = Math.max(baselinePaisePerMinute, proRatedPaisePerMinute);
+  const additionalPaise = Math.round(effectivePaisePerMinute * durationMinutes);
+  const serviceFeePaise = Math.round(additionalPaise * 0.18); // 18% standard GST
+  const totalAdditionalPaise = additionalPaise + serviceFeePaise;
+
+  return { additionalPaise, serviceFeePaise, totalAdditionalPaise };
+}
+
+export async function checkPartnerAvailability(
+  partnerUid: string | null | undefined,
+  currentBookingId: string,
+  scheduledDate: string,
+  newWindowEnd: string,
+): Promise<{ available: boolean; conflictReason?: string }> {
+  if (!partnerUid) return { available: true };
+  const newEndMin = parseTimeToMinutes(newWindowEnd);
+
+  // Find conflicting upcoming bookings for the same partner on the same date
+  const nextBookings = await Booking.find({
+    bookingId: { $ne: currentBookingId },
+    "assignedPartner.partnerUid": partnerUid,
+    scheduledDate,
+    status: {
+      $in: [
+        "CONFIRMED",
+        "PARTNER_ASSIGNED",
+        "PARTNER_EN_ROUTE",
+        "PARTNER_ARRIVED",
+        "IN_PROGRESS",
+      ],
+    },
+  }).lean();
+
+  for (const nb of nextBookings) {
+    const nbStartMin = parseTimeToMinutes(nb.scheduledWindowStart);
+    // Buffer of 15 minutes between bookings
+    const bufferMinutes = 15;
+    if (newEndMin + bufferMinutes > nbStartMin && nbStartMin >= parseTimeToMinutes(newWindowEnd) - 180) {
+      return {
+        available: false,
+        conflictReason: `Assigned specialist has another booking (${nb.bookingId}) scheduled at ${nb.scheduledWindowStart}.`,
+      };
+    }
+  }
+  return { available: true };
+}
+
+const extensionRequestSchema = z.object({
+  durationMinutes: z.union([z.literal(15), z.literal(30), z.literal(45), z.literal(60)]),
+  reason: z.string().max(250).optional(),
+});
+
+// GET /v1/bookings/:bookingId/extensions/options — preview available extensions & costs
+router.get("/:bookingId/extensions/options", requireAuth, async (req: AuthRequest, res: Response): Promise<void> => {
+  await connectMongo();
+  const idParam = getParam(req, "bookingId");
+  const booking = await Booking.findOne(customerBookingQuery(idParam, req.user!.uid)).lean();
+
+  if (!booking) {
+    res.status(404).json({ error: "Booking not found." });
+    return;
+  }
+
+  const extendableStatuses = [
+    "CONFIRMED",
+    "PARTNER_ASSIGNED",
+    "PARTNER_EN_ROUTE",
+    "PARTNER_ARRIVED",
+    "IN_PROGRESS",
+  ];
+
+  if (!extendableStatuses.includes(booking.status)) {
+    res.status(400).json({
+      error: `Cannot extend duration for a booking with status "${booking.status}". Extensions are allowed during active service.`,
+    });
+    return;
+  }
+
+  const standardDurations = [15, 30, 45, 60] as const;
+  const options = [];
+
+  for (const duration of standardDurations) {
+    const newWindowEnd = addMinutesToTimeString(booking.scheduledWindowEnd, duration);
+    const pricing = calculateExtensionPricing(booking, duration);
+    const availability = await checkPartnerAvailability(
+      booking.assignedPartner?.partnerUid,
+      booking.bookingId,
+      booking.scheduledDate,
+      newWindowEnd,
+    );
+
+    options.push({
+      durationMinutes: duration,
+      additionalPaise: pricing.additionalPaise,
+      serviceFeePaise: pricing.serviceFeePaise,
+      totalAdditionalPaise: pricing.totalAdditionalPaise,
+      currentWindowEnd: booking.scheduledWindowEnd,
+      newWindowEnd,
+      isAvailable: availability.available,
+      conflictReason: availability.conflictReason,
+    });
+  }
+
+  res.json({
+    data: {
+      bookingId: booking.bookingId,
+      status: booking.status,
+      currentWindowEnd: booking.scheduledWindowEnd,
+      originalWindowEnd: booking.originalScheduledWindowEnd || booking.scheduledWindowEnd,
+      totalExtensionMinutes: booking.totalExtensionMinutes || 0,
+      options,
+    },
+  });
+});
+
+// POST /v1/bookings/:bookingId/extensions — request & confirm duration extension
+router.post("/:bookingId/extensions", requireAuth, async (req: AuthRequest, res: Response): Promise<void> => {
+  await connectMongo();
+  const parsed = extensionRequestSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({
+      error: "Invalid extension parameters. durationMinutes must be 15, 30, 45, or 60.",
+      details: parsed.error.flatten().fieldErrors,
+    });
+    return;
+  }
+
+  const { durationMinutes, reason } = parsed.data;
+  const idParam = getParam(req, "bookingId");
+  const booking = await Booking.findOne(customerBookingQuery(idParam, req.user!.uid));
+
+  if (!booking) {
+    res.status(404).json({ error: "Booking not found." });
+    return;
+  }
+
+  const extendableStatuses = [
+    "CONFIRMED",
+    "PARTNER_ASSIGNED",
+    "PARTNER_EN_ROUTE",
+    "PARTNER_ARRIVED",
+    "IN_PROGRESS",
+  ];
+
+  if (!extendableStatuses.includes(booking.status)) {
+    res.status(400).json({
+      error: `Cannot extend duration for a booking with status "${booking.status}". Extensions are allowed during active service.`,
+    });
+    return;
+  }
+
+  const newWindowEnd = addMinutesToTimeString(booking.scheduledWindowEnd, durationMinutes);
+
+  // Validate partner availability for the extended window
+  const availability = await checkPartnerAvailability(
+    booking.assignedPartner?.partnerUid,
+    booking.bookingId,
+    booking.scheduledDate,
+    newWindowEnd,
+  );
+
+  if (!availability.available) {
+    res.status(409).json({
+      error: availability.conflictReason || "Assigned specialist is unavailable for this extension window.",
+      code: "PARTNER_UNAVAILABLE",
+    });
+    return;
+  }
+
+  // Calculate pricing & taxes
+  const { additionalPaise, serviceFeePaise, totalAdditionalPaise } = calculateExtensionPricing(
+    booking,
+    durationMinutes,
+  );
+
+  const oldWindowEnd = booking.scheduledWindowEnd;
+  if (!booking.originalScheduledWindowEnd) {
+    booking.originalScheduledWindowEnd = oldWindowEnd;
+  }
+
+  booking.scheduledWindowEnd = newWindowEnd;
+  booking.totalExtensionMinutes = (booking.totalExtensionMinutes || 0) + durationMinutes;
+  booking.subtotalPaise += additionalPaise;
+  booking.serviceFeePaise += serviceFeePaise;
+  booking.totalPaise = booking.subtotalPaise - (booking.discountPaise || 0) + booking.serviceFeePaise;
+
+  const extensionRecord = {
+    extensionId: `EXT-${randomUUID().replace(/-/g, "").toUpperCase().slice(0, 10)}`,
+    durationMinutes,
+    additionalPaise,
+    serviceFeePaise,
+    totalAdditionalPaise,
+    previousWindowEnd: oldWindowEnd,
+    newWindowEnd,
+    requestedBy: req.user!.role === "PARTNER" ? "PARTNER" : "CUSTOMER",
+    status: "APPROVED",
+    reason: reason || "Customer duration extension",
+    paymentStatus: "PENDING",
+    createdAt: new Date(),
+  };
+
+  (booking as any).extensions.push(extensionRecord);
+  await booking.save();
+
+  res.status(201).json({
+    data: {
+      bookingId: booking.bookingId,
+      status: booking.status,
+      extendedWindowEnd: newWindowEnd,
+      totalExtensionMinutes: booking.totalExtensionMinutes,
+      subtotalPaise: booking.subtotalPaise,
+      serviceFeePaise: booking.serviceFeePaise,
+      totalPaise: booking.totalPaise,
+      extension: extensionRecord,
+    },
+  });
+});
+
+// POST /v1/bookings/:bookingId/extensions/:extensionId/approve — approve pending extension
+router.post("/:bookingId/extensions/:extensionId/approve", requireAuth, async (req: AuthRequest, res: Response): Promise<void> => {
+  await connectMongo();
+  const idParam = getParam(req, "bookingId");
+  const extParam = getParam(req, "extensionId");
+  const booking = await Booking.findOne(customerBookingQuery(idParam, req.user!.uid));
+
+  if (!booking) {
+    res.status(404).json({ error: "Booking not found." });
+    return;
+  }
+
+  const ext = (booking as any).extensions?.find((e: any) => e.extensionId === extParam);
+  if (!ext) {
+    res.status(404).json({ error: "Extension request not found." });
+    return;
+  }
+
+  if (ext.status === "APPROVED") {
+    res.json({ data: { message: "Extension is already approved.", extension: ext } });
+    return;
+  }
+
+  ext.status = "APPROVED";
+  if (!booking.originalScheduledWindowEnd) {
+    booking.originalScheduledWindowEnd = booking.scheduledWindowEnd;
+  }
+  booking.scheduledWindowEnd = ext.newWindowEnd;
+  booking.totalExtensionMinutes = (booking.totalExtensionMinutes || 0) + ext.durationMinutes;
+  booking.subtotalPaise += ext.additionalPaise;
+  booking.serviceFeePaise += ext.serviceFeePaise;
+  booking.totalPaise = booking.subtotalPaise - (booking.discountPaise || 0) + booking.serviceFeePaise;
+  await booking.save();
+
+  res.json({
+    data: {
+      bookingId: booking.bookingId,
+      extension: ext,
+    },
+  });
+});
+
+// POST /v1/bookings — create booking
+router.post("/", requireAuth, async (req: AuthRequest, res: Response): Promise<void> => {
+  const parsed = bookingCreateSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Invalid booking request.", details: parsed.error.flatten().fieldErrors });
+    return;
+  }
+
+  const body = parsed.data;
+  const testMode = process.env["ZOASSIST_TEST_MODE"] === "true";
+
+  await connectMongo();
+
+  // 1. Idempotency check
+  if (body.idempotencyKey) {
+    const existing = await Booking.findOne({ idempotencyKey: body.idempotencyKey }).lean();
+    if (existing) {
+      res.json({ data: { id: existing.bookingId, status: existing.status } });
+      return;
+    }
+  }
+
+  // 2. Verify service area is active
+  const allAreas = await ServiceArea.find({}).lean();
+  let area = allAreas.find(
+    (a) =>
+      a.isActive &&
+      !a.isPaused &&
+      isInsideBoundingBox(
+        { latitude: body.address.latitude, longitude: body.address.longitude },
+        a.boundingBox,
+      ),
+  );
+
+  if (!area) {
+    area = allAreas.find((a) =>
+      isInsideBoundingBox(
+        { latitude: body.address.latitude, longitude: body.address.longitude },
+        a.boundingBox,
+      ),
+    );
+  }
+
+  if (!area) {
+    const isObjId = mongoose.isValidObjectId(body.serviceAreaId);
+    area = allAreas.find(
+      (a) => a.cityId === body.serviceAreaId || (isObjId && a._id.toString() === body.serviceAreaId),
+    );
+  }
+
+  if (!area || !area.isActive || area.isPaused) {
+    res.status(422).json({ error: "This service area is not accepting bookings." });
+    return;
+  }
+
+  // 4. Verify quote token (HMAC + expiry check — server enforces both)
+  try {
+    verifyQuoteToken(
+      {
+        quoteId: body.quoteId,
+        serviceAreaId: body.serviceAreaId,
+        totalPaise: body.totalPaise,
+        expiresAt: body.quoteExpiresAt,
+      },
+      body.quoteToken,
+    );
+  } catch (err) {
+    res.status(409).json({ error: err instanceof Error ? err.message : "Quote token is invalid." });
+    return;
+  }
+
+  // 4b. Components must reconcile with the signed total (only totalPaise is signed).
+  if (body.subtotalPaise - body.discountPaise + body.serviceFeePaise !== body.totalPaise) {
+    res.status(400).json({ error: "Booking totals do not reconcile with the quote." });
+    return;
+  }
+
+  // 4c. A quote can produce at most one booking — never create duplicates.
+  const existingForQuote = await Booking.findOne({
+    quoteId: body.quoteId,
+    customerUid: req.user!.uid,
+  }).lean();
+  if (existingForQuote) {
+    res.json({ data: { id: existingForQuote.bookingId, status: existingForQuote.status } });
+    return;
+  }
+
+  // 5. Atomically claim a slot for this area + date (fails if full, inactive or mismatched)
+  const slot = await AvailabilitySlot.findOneAndUpdate(
+    {
+      _id: body.availabilitySlotId,
+      date: body.scheduledDate,
+      isActive: true,
+      $expr: { $lt: ["$bookedCount", "$capacity"] },
+    },
+    { $inc: { bookedCount: 1 } },
+    { new: true },
+  ).lean();
+  if (!slot) {
+    res.status(409).json({ error: "This time slot is no longer available. Please choose another." });
+    return;
+  }
+
+  // 6. Create booking; release the slot if the insert fails
+  const bookingId = `ZA-${Date.now().toString(36).toUpperCase()}`;
+  const startOtp = randomInt(1000, 10000).toString();
+  const endOtp = randomInt(1000, 10000).toString();
+  let booking;
+  try {
+    booking = await Booking.create({
+      bookingId,
+      customerUid: req.user!.uid,
+      serviceAreaId: body.serviceAreaId,
+      items: body.items,
+      address: body.address,
+      location: {
+        type: "Point",
+        coordinates: [body.address.longitude, body.address.latitude],
+      },
+      scheduledDate: body.scheduledDate,
+      scheduledWindowStart: slot.windowStart,
+      scheduledWindowEnd: slot.windowEnd,
+      availabilitySlotId: body.availabilitySlotId,
+      subtotalPaise: body.subtotalPaise,
+      discountPaise: body.discountPaise,
+      serviceFeePaise: body.serviceFeePaise,
+      totalPaise: body.totalPaise,
+      currency: "INR",
+      status: testMode ? "CONFIRMED" : "PENDING_PAYMENT",
+      startOtp,
+      endOtp,
+      estimatedArrivalMinutes: 15,
+      quoteId: body.quoteId,
+      couponCode: body.couponCode || null,
+      ...(body.poolCommitmentId ? { poolCommitmentId: body.poolCommitmentId } : {}),
+      ...(body.appliedPool ? { appliedPool: body.appliedPool } : {}),
+      ...(body.specialInstructions ? { specialInstructions: body.specialInstructions } : {}),
+      ...(body.idempotencyKey ? { idempotencyKey: body.idempotencyKey } : {}),
+    });
+
+    // Record coupon redemption and atomically increment usage count
+    if (body.couponCode && body.discountPaise > 0) {
+      const deviceId = (req.headers["x-device-id"] as string) || req.user?.deviceId || undefined;
+      const ipAddress = (req.headers["x-forwarded-for"] as string)?.split(",")[0]?.trim() || req.ip;
+
+      await recordCouponRedemption({
+        couponCode: body.couponCode,
+        bookingId: booking.bookingId,
+        userId: req.user!.uid,
+        phone: req.user!.phone || body.address.contactPhone,
+        deviceId,
+        ipAddress,
+        discountPaise: body.discountPaise,
+        orderSubtotalPaise: body.subtotalPaise,
+      }).catch((err) => {
+        console.warn("[COUPON-ENGINE] Failed to record redemption:", err);
+      });
+    }
+
+    if (body.poolCommitmentId) {
+      await PoolCommitment.findOneAndUpdate(
+        { _id: body.poolCommitmentId, customerUid: req.user!.uid },
+        { bookingId: booking.bookingId, status: "CONFIRMED" },
+      ).catch(() => {});
+    }
+
+    // Auto-assign verified specialist using concentric distance expansion only if payment is confirmed
+    if (booking.status === "CONFIRMED") {
+      await autoAssignPartner(booking.bookingId).catch(() => {});
+    }
+  } catch (err) {
+    await AvailabilitySlot.findByIdAndUpdate(body.availabilitySlotId, { $inc: { bookedCount: -1 } });
+    throw err;
+  }
+
+  res.status(201).json({ data: { id: booking.bookingId, status: booking.status } });
+});
+
+// POST /v1/bookings/:bookingId/cancel
+router.post("/:bookingId/cancel", requireAuth, async (req: AuthRequest, res: Response): Promise<void> => {
+  await connectMongo();
+  const idParam = getParam(req, "bookingId");
+  const booking = await Booking.findOne(customerBookingQuery(idParam, req.user!.uid));
+
+  if (!booking) {
+    res.status(404).json({ error: "Booking not found." });
+    return;
+  }
+
+  const cancellable: string[] = ["PENDING_PAYMENT", "CONFIRMED"];
+  if (!cancellable.includes(booking.status)) {
+    res.status(409).json({ error: `Booking cannot be cancelled from status "${booking.status}".` });
+    return;
+  }
+
+  booking.status = "CANCELLED";
+  await booking.save();
+
+  // Release the slot capacity
+  await AvailabilitySlot.findByIdAndUpdate(booking.availabilitySlotId, {
+    $inc: { bookedCount: -1 },
+  });
+
+  // Revert coupon redemption if applied
+  await revertCouponRedemption(booking.bookingId).catch(() => {});
+
+  res.json({ data: { id: booking.bookingId, status: booking.status } });
+});
+
+// GET /v1/bookings/:bookingId/invoice — detailed tax invoice
+router.get("/:bookingId/invoice", requireAuth, async (req: AuthRequest, res: Response): Promise<void> => {
+  await connectMongo();
+  const idParam = getParam(req, "bookingId");
+  const booking = await Booking.findOne(customerBookingQuery(idParam, req.user!.uid)).lean();
+
+  if (!booking) {
+    res.status(404).json({ error: "Booking not found." });
+    return;
+  }
+
+  const invoiceNumber = `INV-${booking.bookingId.replace("ZA-", "")}`;
+  const totalPaise = booking.totalPaise;
+  const gstRate = 0.18;
+  const taxableSubtotalPaise = Math.round(totalPaise / (1 + gstRate));
+  const totalTaxPaise = totalPaise - taxableSubtotalPaise;
+  const cgstPaise = Math.round(totalTaxPaise / 2);
+  const sgstPaise = totalTaxPaise - cgstPaise;
+
+  res.json({
+    data: {
+      invoiceNumber,
+      bookingId: booking.bookingId,
+      issuedAt: booking.createdAt,
+      status: booking.status === "PENDING_PAYMENT" ? "UNPAID" : "PAID",
+      provider: {
+        legalName: "ZoAssist Technologies Private Limited",
+        tradeName: "ZoAssist",
+        gstin: "07AABCZ1234F1Z5",
+        sacCode: "998533",
+        address: "Alpha 1 Commercial Complex, Greater Noida, Uttar Pradesh - 201310",
+        supportEmail: "care@zoassist.in",
+        supportPhone: "+91 1800 200 4567",
+      },
+      customer: {
+        uid: booking.customerUid,
+        name: booking.address.label || "Customer",
+        address: `${booking.address.flatOrHouse}, ${booking.address.societyOrBuilding ? booking.address.societyOrBuilding + ", " : ""}${booking.address.locality}, ${booking.address.city} - ${booking.address.pinCode}`,
+      },
+      items: booking.items.map((item) => ({
+        serviceName: item.serviceName,
+        taskOptionName: item.taskOptionName,
+        quantity: item.qty,
+        unitPaise: item.unitPaise,
+        totalPaise: item.totalPaise,
+      })),
+      pricingBreakdown: {
+        subtotalPaise: booking.subtotalPaise,
+        discountPaise: booking.discountPaise,
+        serviceFeePaise: booking.serviceFeePaise,
+        taxableSubtotalPaise,
+        cgstPaise,
+        sgstPaise,
+        totalTaxPaise,
+        totalPaise: booking.totalPaise,
+        currency: "INR",
+      },
+      serviceDetails: {
+        scheduledDate: booking.scheduledDate,
+        scheduledWindow: `${booking.scheduledWindowStart} - ${booking.scheduledWindowEnd}`,
+        assignedSpecialist: booking.assignedPartner?.name ?? "Assigned Specialist",
+      },
+    },
+  });
+});
+
+// POST /v1/bookings/:bookingId/review — submit customer rating and review
+const reviewSchema = z.object({
+  rating: z.number().int().min(1).max(5),
+  text: z.string().max(2000).optional(),
+  issueCategories: z.array(z.string()).optional(),
+});
+
+router.post("/:bookingId/review", requireAuth, async (req: AuthRequest, res: Response): Promise<void> => {
+  const parsed = reviewSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Invalid review.", details: parsed.error.flatten().fieldErrors });
+    return;
+  }
+
+  await connectMongo();
+  const idParam = getParam(req, "bookingId");
+  const customerUid = req.user!.uid;
+
+  const booking = await Booking.findOne(customerBookingQuery(idParam, customerUid));
+  if (!booking) {
+    res.status(404).json({ error: "Booking not found." });
+    return;
+  }
+
+  const { rating, text, issueCategories } = parsed.data;
+
+  const review = await Review.findOneAndUpdate(
+    { bookingId: booking.bookingId },
+    {
+      bookingId: booking.bookingId,
+      customerUid,
+      rating,
+      text: text ?? "",
+      issueCategories: issueCategories ?? [],
+      isPublished: true,
+    },
+    { upsert: true, new: true }
+  );
+
+  res.status(201).json({ data: review });
+});
+
+export default router;

@@ -1,0 +1,107 @@
+name: Build Android Release APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      create_release:
+        description: 'Create a GitHub Release with this APK'
+        required: false
+        type: boolean
+        default: false
+      release_tag:
+        description: 'Release Tag (e.g. v1.0.0)'
+        required: false
+        type: string
+        default: 'v1.0.0'
+  push:
+    branches:
+      - main
+    paths:
+      - 'apps/mobile/**'
+      - 'packages/shared/**'
+      - '.github/workflows/build-apk.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    name: Build Release APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+
+      - name: Setup Java JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+          cache: 'gradle'
+
+      - name: Accept Android SDK Licenses
+        run: |
+          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses || true
+
+      - name: Install Monorepo Dependencies
+        run: npm ci
+
+      - name: Build Shared Package
+        run: npm --prefix packages/shared run build
+
+      - name: Generate Mobile Environment Config
+        run: |
+          cat << 'EOF' > apps/mobile/.env.local
+          EXPO_PUBLIC_API_URL=${{ secrets.EXPO_PUBLIC_API_URL || 'http://localhost:4000/v1' }}
+          EXPO_PUBLIC_FIREBASE_API_KEY=${{ secrets.EXPO_PUBLIC_FIREBASE_API_KEY || 'AIzaSyCmhJkS595ijys4GIZDV7cl0Pza-hNwehk' }}
+          EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN=${{ secrets.EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN || 'zoassist-service.firebaseapp.com' }}
+          EXPO_PUBLIC_FIREBASE_PROJECT_ID=${{ secrets.EXPO_PUBLIC_FIREBASE_PROJECT_ID || 'zoassist-service' }}
+          EXPO_PUBLIC_FIREBASE_STORAGE_BUCKET=${{ secrets.EXPO_PUBLIC_FIREBASE_STORAGE_BUCKET || 'zoassist-service.firebasestorage.app' }}
+          EXPO_PUBLIC_FIREBASE_MESSAGING_SENDER_ID=${{ secrets.EXPO_PUBLIC_FIREBASE_MESSAGING_SENDER_ID || '745693717995' }}
+          EXPO_PUBLIC_FIREBASE_APP_ID=${{ secrets.EXPO_PUBLIC_FIREBASE_APP_ID || '1:745693717995:web:dedbc80399448f702ca5ae' }}
+          EOF
+
+      - name: Make Gradlew Executable
+        run: chmod +x apps/mobile/android/gradlew
+
+      - name: Ensure Font Assets are Bundled
+        run: |
+          mkdir -p apps/mobile/android/app/src/main/assets/fonts
+          cp node_modules/@expo/vector-icons/build/vendor/react-native-vector-icons/Fonts/*.ttf apps/mobile/android/app/src/main/assets/fonts/ || true
+          cp node_modules/@expo-google-fonts/inter/Inter_*.ttf apps/mobile/android/app/src/main/assets/fonts/ || true
+
+      - name: Build Android Release APK
+        run: |
+          cd apps/mobile/android
+          ./gradlew assembleRelease -x lint -x lintVitalAnalyzeRelease -x lintVitalRelease
+
+      - name: Rename APK for Distribution
+        run: |
+          cp apps/mobile/android/app/build/outputs/apk/release/app-release.apk ZoAssist-release-v1.0.0.apk
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ZoAssist-release-v1.0.0
+          path: ZoAssist-release-v1.0.0.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Create GitHub Release
+        if: ${{ inputs.create_release == true }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.release_tag }}
+          name: ZoAssist Release ${{ inputs.release_tag }}
+          files: ZoAssist-release-v1.0.0.apk
+          draft: false
+          prerelease: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

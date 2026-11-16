@@ -1,0 +1,130 @@
+import { Schema, model } from "mongoose";
+
+// Partner profile (verified service provider)
+const partnerProfileSchema = new Schema(
+  {
+    uid: { type: String, required: true, unique: true, index: true },
+    fullName: { type: String, required: true, trim: true },
+    phone: { type: String, required: true, trim: true },
+    primaryService: { type: String, required: true },
+    gender: {
+      type: String,
+      enum: ["FEMALE", "MALE", "OTHER"],
+      default: "FEMALE",
+      index: true,
+    },
+    zones: { type: [String], default: [] },
+    verificationStatus: {
+      type: String,
+      enum: [
+        "DRAFT",
+        "SUBMITTED",
+        "UNDER_REVIEW",
+        "ADDITIONAL_INFO_REQUIRED",
+        "APPROVED",
+        "REJECTED",
+        "SUSPENDED",
+      ],
+      default: "SUBMITTED",
+      index: true,
+    },
+    submittedAt: { type: Date, default: Date.now },
+    rating: { type: Number, default: 4.9, min: 1, max: 5 },
+    reviewCount: { type: Number, default: 48 },
+    experienceYears: { type: Number, default: 3 },
+    completedBookings: { type: Number, default: 150 },
+    hourlyRatePaise: { type: Number, default: 14900 },
+    monthlyRatePaise: { type: Number, default: 349900 },
+    bio: { type: String, default: "" },
+    skills: { type: [String], default: [] },
+    location: {
+      type: { type: String, enum: ["Point"], default: "Point" },
+      coordinates: { type: [Number], default: [77.503, 28.474] },
+    },
+    serviceRadiusKm: { type: Number, default: 15 },
+    reviewerUid: { type: String },
+    reviewedAt: { type: Date },
+    reviewNote: { type: String },
+    isOnline: { type: Boolean, default: true, index: true },
+    availabilityStatus: {
+      type: String,
+      enum: ["ONLINE", "OFFLINE", "ON_DUTY", "ON_LEAVE"],
+      default: "ONLINE",
+      index: true,
+    },
+    lastOnlineAt: { type: Date, default: Date.now },
+  },
+  { timestamps: true },
+);
+
+export const PartnerProfile = model("PartnerProfile", partnerProfileSchema);
+
+// Location session (real-time partner tracking with consent)
+const locationSessionSchema = new Schema(
+  {
+    assignmentId: { type: String, required: true, unique: true, index: true },
+    bookingId: { type: String, required: true, index: true },
+    partnerUid: { type: String, required: true, index: true },
+    consentedAt: { type: Date, required: true },
+    expiresAt: { type: Date, required: true },
+    status: {
+      type: String,
+      enum: ["ACTIVE", "EXPIRED", "STOPPED"],
+      default: "ACTIVE",
+      index: true,
+    },
+    latestLocation: {
+      type: { type: String, enum: ["Point"] },
+      coordinates: { type: [Number] },
+      recordedAt: Date,
+      accuracyMetres: Number,
+    },
+  },
+  { timestamps: true },
+);
+
+locationSessionSchema.index({ latestLocation: "2dsphere" });
+locationSessionSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+
+export const LocationSession = model("LocationSession", locationSessionSchema);
+
+// Waitlist registration
+const waitlistSchema = new Schema(
+  {
+    name: { type: String, trim: true, default: null },
+    phone: { type: String, trim: true, default: null },
+    email: { type: String, trim: true, lowercase: true, default: null },
+    city: { type: String, required: true, trim: true },
+    locality: { type: String, required: true, trim: true },
+    pinCode: { type: String, trim: true, default: null },
+    consentGiven: { type: Boolean, required: true },
+    status: {
+      type: String,
+      enum: ["REGISTERED", "NOTIFIED", "CONVERTED"],
+      default: "REGISTERED",
+    },
+  },
+  { timestamps: true },
+);
+
+waitlistSchema.index({ city: 1, locality: 1 });
+
+export const WaitlistRegistration = model("WaitlistRegistration", waitlistSchema);
+
+// Review
+const reviewSchema = new Schema(
+  {
+    bookingId: { type: String, required: true, unique: true, index: true },
+    customerUid: { type: String, required: true, index: true },
+    rating: { type: Number, required: true, min: 1, max: 5 },
+    text: { type: String, default: "", trim: true, maxlength: 2000 },
+    issueCategories: { type: [String], default: [] },
+    isPublished: { type: Boolean, default: false },
+  },
+  { timestamps: true },
+);
+
+export const Review = model("Review", reviewSchema);
+
+export { SupportTicket } from "./SupportTicket.js";
+

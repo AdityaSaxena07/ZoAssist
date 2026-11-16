@@ -1,0 +1,32 @@
+{
+  "stage": "stage-03",
+  "name": "Duration Extensions (+15/+30 min, availability, pricing)",
+  "timestamp": "2026-11-14T11:28:00Z",
+  "files": [
+    {
+      "path": "apps/backend/src/models/Booking.ts",
+      "backupPath": ".zoassist-orchestration/backups/stage-03/Booking.ts.bak",
+      "sha256": "1ebbcab90d579aff4fda5c3a68fe2eeef16284254431b7a41fc0506aa425a96b"
+    },
+    {
+      "path": "apps/backend/src/routes/bookings.ts",
+      "backupPath": ".zoassist-orchestration/backups/stage-03/bookings.ts.bak",
+      "sha256": "e8894b928fe991fc1a4711b460560b984383fc0bb9b22e1ee7f6d08f1f8f481e"
+    },
+    {
+      "path": "apps/backend/src/routes/partner.ts",
+      "backupPath": ".zoassist-orchestration/backups/stage-03/partner.ts.bak",
+      "sha256": "170a8bb0ecfba41547e96b9b1f65ed5c2b73e0ee8d4aefd1793b6f52888b61b3"
+    },
+    {
+      "path": "apps/mobile/app/booking/[bookingId].tsx",
+      "backupPath": ".zoassist-orchestration/backups/stage-03/[bookingId].tsx.bak",
+      "sha256": "077589152ac1c697b17582495e407015bdc05e5a438dff96f9f6c6925337afe5"
+    },
+    {
+      "path": "apps/mobile/src/lib/api.ts",
+      "backupPath": ".zoassist-orchestration/backups/stage-03/api.ts.bak",
+      "sha256": "7a0bf82cf09de2130683ea0c40f8e1356fb6db2b41a22a1afd7e12b2f5117cd2"
+    }
+  ]
+}

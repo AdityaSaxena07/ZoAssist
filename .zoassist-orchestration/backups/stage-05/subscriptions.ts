@@ -1,0 +1,374 @@
+import { Router, type Request, type Response } from "express";
+import { z } from "zod";
+import { connectMongo } from "../lib/mongodb.js";
+import { ServicePlan, Subscription, ScheduledVisit } from "../models/Subscription.js";
+import { PartnerProfile } from "../models/Other.js";
+import { requireAuth, requireRole, type AuthRequest } from "../middleware/auth.js";
+import { calculateDistanceKm } from "../services/partner-assignment.js";
+
+const router = Router();
+
+// ─── Public / Customer Catalogue Endpoints ────────────────────────────────────
+
+// GET /v1/subscriptions/plans — list active plans
+router.get("/plans", async (req: Request, res: Response): Promise<void> => {
+  try {
+    await connectMongo();
+    const serviceId = req.query["serviceId"] as string | undefined;
+    const frequency = req.query["frequency"] as string | undefined;
+
+    const query: Record<string, unknown> = { isActive: true };
+    if (serviceId) query["serviceId"] = serviceId;
+    if (frequency) query["billingFrequency"] = frequency.toUpperCase();
+
+    const plans = await ServicePlan.find(query).sort({ sortOrder: 1, pricePaise: 1 }).lean();
+    res.json({ data: plans });
+  } catch (err) {
+    res.status(500).json({ error: "Failed to fetch service plans." });
+  }
+});
+
+// GET /v1/subscriptions/partners — list verified specialists for customer subscription selection
+router.get("/partners", async (req: Request, res: Response): Promise<void> => {
+  try {
+    await connectMongo();
+    const serviceId = req.query["serviceId"] as string | undefined;
+    const genderFilter = req.query["gender"] as string | undefined;
+
+    const query: Record<string, unknown> = { verificationStatus: "APPROVED" };
+    if (serviceId) {
+      query["$or"] = [{ primaryService: serviceId }, { skills: serviceId }, { primaryService: "general-housekeeping" }];
+    }
+    if (genderFilter && ["FEMALE", "MALE"].includes(genderFilter.toUpperCase())) {
+      query["gender"] = genderFilter.toUpperCase();
+    }
+
+    const partners = await PartnerProfile.find(query)
+      .select("uid fullName phone primaryService gender rating reviewCount experienceYears completedBookings hourlyRatePaise monthlyRatePaise bio zones skills location serviceRadiusKm")
+      .sort({ rating: -1, completedBookings: -1 })
+      .lean();
+
+    const custLat = req.query["lat"] ? Number(req.query["lat"]) : 28.479;
+    const custLon = req.query["lng"] ? Number(req.query["lng"]) : 77.514;
+    const custLocality = ((req.query["locality"] as string) || "").toLowerCase();
+
+    const mapped = partners.map((p: any) => {
+      const coords = p.location?.coordinates ?? [77.503, 28.474];
+      const partnerLon = coords[0] ?? 77.503;
+      const partnerLat = coords[1] ?? 28.474;
+      const distanceKm = Math.round(calculateDistanceKm(custLat, custLon, partnerLat, partnerLon) * 10) / 10;
+
+      const partnerZones = (p.zones || []).map((z: string) => z.toLowerCase());
+      const zoneMatch = partnerZones.includes("greater-noida") || partnerZones.some((z: string) => custLocality && custLocality.includes(z));
+      const radiusKm = p.serviceRadiusKm ?? 15;
+      const isReachable = distanceKm <= radiusKm || zoneMatch;
+
+      return {
+        partnerUid: p.uid,
+        uid: p.uid,
+        name: p.fullName,
+        fullName: p.fullName,
+        phone: p.phone,
+        gender: p.gender || (p.fullName.includes("Rajesh") || p.fullName.includes("Vikram") ? "MALE" : "FEMALE"),
+        primaryService: p.primaryService,
+        rating: p.rating ?? 4.9,
+        reviewCount: p.reviewCount ?? 50,
+        experienceYears: p.experienceYears ?? 3,
+        completedBookings: p.completedBookings ?? 100,
+        hourlyRatePaise: p.hourlyRatePaise ?? 14900,
+        monthlyRatePaise: p.monthlyRatePaise ?? 349900,
+        bio: p.bio ?? "",
+        zones: p.zones ?? [],
+        skills: p.skills ?? [],
+        distanceKm,
+        isReachable,
+      };
+    });
+
+    res.json({ data: mapped });
+  } catch (err) {
+    res.status(500).json({ error: "Failed to fetch specialists." });
+  }
+});
+
+const createSubscriptionSchema = z.object({
+  planId: z.string().min(1),
+  startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Format: YYYY-MM-DD"),
+  preferredSlot: z.string().min(1),
+  serviceAreaId: z.string().min(1),
+  preferredPartnerUid: z.string().optional(),
+  preferredGender: z.enum(["ANY", "FEMALE", "MALE"]).default("ANY").optional(),
+  address: z.object({
+    flatOrHouse: z.string().min(1),
+    societyOrBuilding: z.string().default(""),
+    streetAddress: z.string().default(""),
+    locality: z.string().min(1),
+    city: z.string().min(1),
+    state: z.string().min(1),
+    pinCode: z.string().min(1),
+    landmark: z.string().default(""),
+    gateInstructions: z.string().default(""),
+  }),
+});
+
+// POST /v1/subscriptions — create customer subscription
+router.post("/", requireAuth, async (req: AuthRequest, res: Response): Promise<void> => {
+  const parsed = createSubscriptionSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Invalid subscription data.", details: parsed.error.flatten().fieldErrors });
+    return;
+  }
+
+  const { planId, startDate, preferredSlot, serviceAreaId, preferredPartnerUid, preferredGender, address } = parsed.data;
+  const userId = req.user!.uid;
+
+  try {
+    await connectMongo();
+    const plan = await ServicePlan.findById(planId).lean();
+    if (!plan || !plan.isActive) {
+      res.status(404).json({ error: "Service plan not found or inactive." });
+      return;
+    }
+
+    // For Monthly plans: Customer MUST select a service partner first
+    if (plan.billingFrequency === "MONTHLY" && !preferredPartnerUid) {
+      res.status(400).json({
+        error: "For monthly subscriptions, please choose your dedicated service partner first.",
+      });
+      return;
+    }
+
+    // Resolve customer's chosen partner or auto-assign highest-rated matching specialist
+    let assignedPartnerData = null;
+    if (preferredPartnerUid) {
+      const pt = await PartnerProfile.findOne({ uid: preferredPartnerUid }).lean();
+      if (pt) {
+        // Verify reachability to customer location
+        const partnerZones = (pt.zones || []).map((z: string) => z.toLowerCase());
+        const custLocality = (address.locality || "").toLowerCase();
+        const custSociety = (address.societyOrBuilding || "").toLowerCase();
+        const custCity = (address.city || "").toLowerCase();
+
+        const isReachable =
+          partnerZones.includes("greater-noida") ||
+          partnerZones.some((z: string) => custLocality.includes(z) || custSociety.includes(z) || custCity.includes(z));
+
+        if (!isReachable) {
+          res.status(400).json({
+            error: `Specialist ${pt.fullName} is not currently available for dispatch in ${address.locality}. Please choose a nearby specialist.`,
+          });
+          return;
+        }
+
+        assignedPartnerData = {
+          partnerUid: pt.uid,
+          name: pt.fullName,
+          phone: pt.phone,
+          gender: (pt as any).gender ?? "FEMALE",
+          rating: (pt as any).rating ?? 4.9,
+          hourlyRatePaise: (pt as any).hourlyRatePaise ?? 14900,
+          monthlyRatePaise: (pt as any).monthlyRatePaise ?? 349900,
+          bio: (pt as any).bio ?? "",
+        };
+      }
+    }
+
+    if (!assignedPartnerData) {
+      // Auto-assign top matching partner for this service (with gender filter if specified)
+      const autoQuery: Record<string, unknown> = {
+        verificationStatus: "APPROVED",
+        $or: [{ primaryService: plan.serviceId }, { skills: plan.serviceId }, { primaryService: "general-housekeeping" }],
+      };
+      if (preferredGender && preferredGender !== "ANY") {
+        autoQuery["gender"] = preferredGender;
+      }
+
+      const pt = await PartnerProfile.findOne(autoQuery).sort({ rating: -1 }).lean();
+
+      if (pt) {
+        assignedPartnerData = {
+          partnerUid: pt.uid,
+          name: pt.fullName,
+          phone: pt.phone,
+          gender: (pt as any).gender ?? "FEMALE",
+          rating: (pt as any).rating ?? 4.9,
+          hourlyRatePaise: (pt as any).hourlyRatePaise ?? 14900,
+          monthlyRatePaise: (pt as any).monthlyRatePaise ?? 349900,
+          bio: (pt as any).bio ?? "",
+        };
+      }
+    }
+
+    // Determine final price: Monthly plans depend upon chosen partner's monthly rate!
+    let finalPricePaise = plan.pricePaise;
+    if (plan.billingFrequency === "MONTHLY" && assignedPartnerData?.monthlyRatePaise) {
+      finalPricePaise = assignedPartnerData.monthlyRatePaise;
+    }
+
+    // Compute end date based on frequency and visits
+    const start = new Date(startDate);
+    const end = new Date(start);
+    if (plan.billingFrequency === "DAILY") {
+      end.setDate(start.getDate() + plan.totalVisits - 1);
+    } else if (plan.billingFrequency === "WEEKLY") {
+      end.setDate(start.getDate() + plan.totalVisits * 7 - 1);
+    } else {
+      end.setMonth(start.getMonth() + plan.totalVisits);
+    }
+    const endDateStr = end.toISOString().split("T")[0]!;
+
+    const subscription = new Subscription({
+      userId,
+      planId: plan._id,
+      planName: plan.name,
+      serviceId: plan.serviceId,
+      address,
+      serviceAreaId,
+      status: "ACTIVE",
+      startDate,
+      endDate: endDateStr,
+      preferredSlot,
+      preferredGender: preferredGender ?? "ANY",
+      assignedPartner: assignedPartnerData,
+      visitsTotal: plan.totalVisits,
+      visitsCompleted: 0,
+      pricePaise: finalPricePaise,
+      paymentStatus: "PAID", // Test mode or pre-paid
+    });
+
+    await subscription.save();
+
+    // Generate scheduled visits
+    const visits = [];
+    for (let i = 0; i < plan.totalVisits; i++) {
+      const visitDate = new Date(start);
+      if (plan.billingFrequency === "DAILY") {
+        visitDate.setDate(start.getDate() + i);
+      } else if (plan.billingFrequency === "WEEKLY") {
+        visitDate.setDate(start.getDate() + i * 7);
+      } else {
+        visitDate.setDate(start.getDate() + i * 15);
+      }
+
+      visits.push({
+        subscriptionId: subscription._id,
+        userId,
+        visitNumber: i + 1,
+        date: visitDate.toISOString().split("T")[0],
+        timeWindow: preferredSlot,
+        assignedPartner: assignedPartnerData,
+        status: "SCHEDULED",
+      });
+    }
+
+    await ScheduledVisit.insertMany(visits);
+
+    res.status(201).json({
+      data: {
+        subscription,
+        visitsCount: visits.length,
+      },
+    });
+  } catch (err) {
+    res.status(500).json({ error: "Failed to create subscription." });
+  }
+});
+
+// GET /v1/subscriptions/my — list user's subscriptions
+router.get("/my", requireAuth, async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    await connectMongo();
+    const subscriptions = await Subscription.find({ userId: req.user!.uid })
+      .sort({ createdAt: -1 })
+      .lean();
+    res.json({ data: subscriptions });
+  } catch (err) {
+    res.status(500).json({ error: "Failed to fetch your subscriptions." });
+  }
+});
+
+// GET /v1/subscriptions/:id — get subscription with scheduled visits
+router.get("/:id", requireAuth, async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    await connectMongo();
+    const subscription = await Subscription.findById(req.params["id"]).lean();
+    if (!subscription) {
+      res.status(404).json({ error: "Subscription not found." });
+      return;
+    }
+
+    if (subscription.userId !== req.user!.uid && req.user!.role !== "ADMIN") {
+      res.status(403).json({ error: "Forbidden: You cannot view this subscription." });
+      return;
+    }
+
+    const visits = await ScheduledVisit.find({ subscriptionId: subscription._id })
+      .sort({ visitNumber: 1 })
+      .lean();
+
+    res.json({ data: { ...subscription, visits } });
+  } catch (err) {
+    res.status(500).json({ error: "Failed to fetch subscription details." });
+  }
+});
+
+// POST /v1/subscriptions/:id/pause
+router.post("/:id/pause", requireAuth, async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    await connectMongo();
+    const sub = await Subscription.findOne({ _id: req.params["id"], userId: req.user!.uid });
+    if (!sub) {
+      res.status(404).json({ error: "Subscription not found." });
+      return;
+    }
+    sub.status = "PAUSED";
+    await sub.save();
+    res.json({ data: sub });
+  } catch (err) {
+    res.status(500).json({ error: "Failed to pause subscription." });
+  }
+});
+
+// POST /v1/subscriptions/:id/resume
+router.post("/:id/resume", requireAuth, async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    await connectMongo();
+    const sub = await Subscription.findOne({ _id: req.params["id"], userId: req.user!.uid });
+    if (!sub) {
+      res.status(404).json({ error: "Subscription not found." });
+      return;
+    }
+    sub.status = "ACTIVE";
+    await sub.save();
+    res.json({ data: sub });
+  } catch (err) {
+    res.status(500).json({ error: "Failed to resume subscription." });
+  }
+});
+
+// ─── Admin Endpoints ──────────────────────────────────────────────────────────
+
+// GET /v1/subscriptions/admin/plans — list all plans
+router.get("/admin/plans", requireAuth, requireRole("ADMIN"), async (_req: Request, res: Response): Promise<void> => {
+  try {
+    await connectMongo();
+    const plans = await ServicePlan.find().sort({ createdAt: -1 }).lean();
+    res.json({ data: plans });
+  } catch (err) {
+    res.status(500).json({ error: "Failed to fetch plans." });
+  }
+});
+
+// POST /v1/subscriptions/admin/plans — create or update plan
+router.post("/admin/plans", requireAuth, requireRole("ADMIN"), async (req: Request, res: Response): Promise<void> => {
+  try {
+    await connectMongo();
+    const plan = new ServicePlan(req.body);
+    await plan.save();
+    res.status(201).json({ data: plan });
+  } catch (err) {
+    res.status(500).json({ error: "Failed to save plan." });
+  }
+});
+
+export default router;

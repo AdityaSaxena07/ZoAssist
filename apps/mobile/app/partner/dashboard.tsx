@@ -1,0 +1,743 @@
+import React, { useState, useEffect, useCallback } from "react";
+import {
+  View,
+  Text,
+  TouchableOpacity,
+  StyleSheet,
+  ScrollView,
+  Switch,
+  ActivityIndicator,
+  RefreshControl,
+  Alert,
+  Platform,
+} from "react-native";
+import { useRouter } from "expo-router";
+import { Ionicons } from "@expo/vector-icons";
+import { SafeAreaView } from "react-native-safe-area-context";
+import { partnerApi, ApiError } from "@/lib/api";
+import { usePartnerStore } from "@/store";
+import { PartnerAcceptanceModal } from "@/ui/PartnerAcceptanceModal";
+import {
+  BRAND,
+  BRAND_DARK,
+  BRAND_LIGHT,
+  CARD,
+  INK,
+  LINE,
+  MUTED,
+  SURFACE,
+  triggerHaptic,
+} from "@/ui/tokens";
+
+export default function PartnerDashboardScreen() {
+  const router = useRouter();
+  const {
+    partnerToken,
+    partner,
+    isOnline,
+    pendingOffer,
+    activeJob,
+    todayEarningsPaise,
+    todayCompletedCount,
+    setOnlineStatus,
+    setPendingOffer,
+    setActiveJob,
+    setTodayStats,
+    clearPartnerSession,
+  } = usePartnerStore();
+
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [isTogglingShift, setIsTogglingShift] = useState(false);
+  const [shiftError, setShiftError] = useState<string | null>(null);
+  const [isOfferModalOpen, setIsOfferModalOpen] = useState(false);
+
+  // If no partner session, redirect to partner login
+  useEffect(() => {
+    if (!partnerToken) {
+      router.replace("/partner/login" as any);
+    }
+  }, [partnerToken, router]);
+
+  // Sync dashboard from backend
+  const fetchDashboard = useCallback(async () => {
+    if (!partnerToken) return;
+    try {
+      const res = await partnerApi.getDashboard();
+      if (res.data) {
+        if (res.data.partner) {
+          setOnlineStatus(res.data.partner.isOnline);
+        }
+        if (res.data.todayStats) {
+          const stats = res.data.todayStats;
+          const earnings = Number(stats.earningsPaise ?? stats.earnedTodayPaise ?? 0);
+          const count = Number(stats.completedCount ?? stats.completedJobsCount ?? 0);
+          setTodayStats({ earnedTodayPaise: earnings, completedJobsCount: count });
+        }
+        setPendingOffer(res.data.pendingOffer);
+        if (res.data.pendingOffer && !isOfferModalOpen) {
+          setIsOfferModalOpen(true);
+        }
+
+        if (res.data.activeJob) {
+          setActiveJob({
+            assignmentId: res.data.activeJob.assignmentId,
+            bookingId: res.data.activeJob.bookingId,
+            status: res.data.activeJob.status,
+            scheduledDate: res.data.activeJob.scheduledDate,
+            scheduledWindow: res.data.activeJob.scheduledWindow,
+            locality: res.data.activeJob.locality,
+            city: res.data.activeJob.city,
+            booking: res.data.activeJob.booking,
+          });
+        } else {
+          setActiveJob(null);
+        }
+      }
+    } catch (err: any) {
+      if (err instanceof ApiError && err.status === 401) {
+        clearPartnerSession();
+        router.replace("/partner/login" as any);
+      }
+    }
+  }, [partnerToken, setOnlineStatus, setTodayStats, setPendingOffer, setActiveJob, isOfferModalOpen, clearPartnerSession, router]);
+
+  // Initial load
+  useEffect(() => {
+    fetchDashboard();
+  }, [fetchDashboard]);
+
+  // Periodic poll every 5s when online to receive real-time dispatch offers
+  useEffect(() => {
+    if (!partnerToken || !isOnline) return;
+
+    const interval = setInterval(() => {
+      fetchDashboard();
+    }, 5000);
+
+    return () => clearInterval(interval);
+  }, [partnerToken, isOnline, fetchDashboard]);
+
+  // Manual pull-to-refresh
+  const handleRefresh = async () => {
+    setIsRefreshing(true);
+    triggerHaptic("light");
+    await fetchDashboard();
+    setIsRefreshing(false);
+  };
+
+  // Duty shift toggle
+  const handleToggleShift = async (nextOnline: boolean) => {
+    if (isTogglingShift) return;
+    if (!nextOnline && activeJob && activeJob.status !== "COMPLETED") {
+      setShiftError("Cannot go offline while you have an active job assignment.");
+      triggerHaptic("medium");
+      return;
+    }
+
+    setShiftError(null);
+    setIsTogglingShift(true);
+    triggerHaptic("medium");
+
+    try {
+      const res = await partnerApi.setAvailability(nextOnline);
+      if (res.data) {
+        setOnlineStatus(res.data.isOnline);
+      } else {
+        setOnlineStatus(nextOnline);
+      }
+    } catch (err: any) {
+      setShiftError(err?.message || "Failed to update shift availability.");
+    } finally {
+      setIsTogglingShift(false);
+    }
+  };
+
+  // Accept dispatch offer
+  const handleAcceptOffer = async (bookingId: string) => {
+    try {
+      const res = await partnerApi.acceptJob(bookingId);
+      setIsOfferModalOpen(false);
+      setPendingOffer(null);
+      triggerHaptic("success");
+
+      // Set active job and navigate to execution
+      setActiveJob({
+        assignmentId: res.data.assignmentId,
+        bookingId: res.data.bookingId,
+        status: "ACCEPTED",
+        scheduledDate: pendingOffer?.scheduledDate || new Date().toISOString().split("T")[0]!,
+        scheduledWindow: pendingOffer?.scheduledWindow || "Now",
+        locality: pendingOffer?.address.locality,
+        city: pendingOffer?.address.city,
+      });
+
+      router.push("/partner/active-job" as any);
+    } catch (err: any) {
+      throw err;
+    }
+  };
+
+  // Reject dispatch offer
+  const handleRejectOffer = async (bookingId: string) => {
+    try {
+      await partnerApi.rejectJob(bookingId, "Partner declined via mobile UI");
+      setIsOfferModalOpen(false);
+      setPendingOffer(null);
+      triggerHaptic("light");
+    } catch (err: any) {
+      throw err;
+    }
+  };
+
+  // Offer expired locally
+  const handleOfferExpired = () => {
+    setIsOfferModalOpen(false);
+    setPendingOffer(null);
+  };
+
+  const todayEarningsRupees = Math.round(Number(todayEarningsPaise || 0) / 100);
+
+  return (
+    <SafeAreaView style={styles.safeArea}>
+      <ScrollView
+        contentContainerStyle={styles.scrollContent}
+        refreshControl={
+          <RefreshControl
+            refreshing={isRefreshing}
+            onRefresh={handleRefresh}
+            tintColor={BRAND}
+          />
+        }
+      >
+        {/* Top Header Card */}
+        <View style={styles.headerCard}>
+          <View style={styles.headerTopRow}>
+            <View style={styles.partnerInfo}>
+              <Text style={styles.partnerName}>
+                {partner?.fullName || "Service Specialist"}
+              </Text>
+              <View style={styles.badgeRow}>
+                <View style={styles.categoryBadge}>
+                  <Text style={styles.categoryBadgeText}>
+                    {partner?.primaryService || "Home Specialist"}
+                  </Text>
+                </View>
+                <View style={styles.verifiedBadge}>
+                  <Ionicons name="checkmark-circle" size={12} color="#059669" />
+                  <Text style={styles.verifiedBadgeText}>VERIFIED</Text>
+                </View>
+              </View>
+            </View>
+
+            <TouchableOpacity
+              style={styles.exitBtn}
+              onPress={() => router.replace("/(tabs)/home" as any)}
+              accessibilityLabel="Exit to Customer Marketplace"
+            >
+              <Ionicons name="exit-outline" size={18} color={MUTED} />
+              <Text style={styles.exitBtnText}>Exit</Text>
+            </TouchableOpacity>
+          </View>
+
+          {/* Duty Shift Toggle Card */}
+          <View
+            style={[
+              styles.shiftToggleCard,
+              isOnline ? styles.shiftOnline : styles.shiftOffline,
+            ]}
+          >
+            <View style={styles.shiftInfo}>
+              <View style={styles.shiftStatusDotRow}>
+                <View
+                  style={[
+                    styles.statusDot,
+                    { backgroundColor: isOnline ? "#10B981" : "#94A3B8" },
+                  ]}
+                />
+                <Text
+                  style={[
+                    styles.shiftStatusText,
+                    { color: isOnline ? "#065F46" : "#475569" },
+                  ]}
+                >
+                  {isOnline ? "ON DUTY (READY)" : "OFF DUTY (RESTING)"}
+                </Text>
+              </View>
+              <Text style={styles.shiftSubtext}>
+                {isOnline
+                  ? "Available to receive concentric 45s dispatch offers."
+                  : "Go online when ready to accept new customer bookings."}
+              </Text>
+            </View>
+
+            {isTogglingShift ? (
+              <ActivityIndicator color={BRAND} size="small" />
+            ) : (
+              <Switch
+                value={isOnline}
+                onValueChange={handleToggleShift}
+                trackColor={{ false: "#CBD5E1", true: "#6EE7B7" }}
+                thumbColor={isOnline ? BRAND : "#FFFFFF"}
+              />
+            )}
+          </View>
+
+          {shiftError && (
+            <View style={styles.errorBox}>
+              <Ionicons name="alert-circle" size={14} color="#DC2626" />
+              <Text style={styles.errorText}>{shiftError}</Text>
+            </View>
+          )}
+        </View>
+
+        {/* Pending Offer Alert Banner */}
+        {pendingOffer && (
+          <TouchableOpacity
+            style={styles.pendingOfferCard}
+            onPress={() => setIsOfferModalOpen(true)}
+            activeOpacity={0.8}
+          >
+            <View style={styles.offerIconWrap}>
+              <Ionicons name="alarm" size={24} color="#B45309" />
+            </View>
+            <View style={styles.offerInfoWrap}>
+              <View style={styles.offerHeaderRow}>
+                <Text style={styles.offerTitle}>New Job Offer Available!</Text>
+                <Text style={styles.offerTimerPill}>
+                  {pendingOffer.remainingSeconds}s left
+                </Text>
+              </View>
+              <Text style={styles.offerSubtitle}>
+                {pendingOffer.serviceName} • {pendingOffer.address.locality}
+              </Text>
+              <Text style={styles.offerEarnings}>
+                ₹{Math.round(pendingOffer.estimatedEarningsPaise / 100)} Net Payout
+              </Text>
+            </View>
+            <Ionicons name="chevron-forward" size={18} color="#B45309" />
+          </TouchableOpacity>
+        )}
+
+        {/* Active Job Card */}
+        {activeJob && (
+          <View style={styles.activeJobContainer}>
+            <View style={styles.activeJobHeaderRow}>
+              <View style={styles.activeJobStatusPill}>
+                <View style={styles.pulseDot} />
+                <Text style={styles.activeJobStatusText}>{activeJob.status}</Text>
+              </View>
+              <Text style={styles.activeJobIdText}>ID: {activeJob.bookingId}</Text>
+            </View>
+
+            <Text style={styles.activeJobLocality}>
+              Destination: {activeJob.locality || "Customer Location"},{" "}
+              {activeJob.city || "Greater Noida"}
+            </Text>
+            <Text style={styles.activeJobTime}>
+              Scheduled Window: {activeJob.scheduledWindow}
+            </Text>
+
+            <TouchableOpacity
+              style={styles.continueJobBtn}
+              onPress={() => router.push("/partner/active-job" as any)}
+              activeOpacity={0.8}
+            >
+              <Ionicons name="navigate-circle" size={18} color="#FFFFFF" />
+              <Text style={styles.continueJobBtnText}>Open Job Dashboard</Text>
+            </TouchableOpacity>
+          </View>
+        )}
+
+        {/* Today's Key Metrics */}
+        <Text style={styles.sectionHeader}>TODAY'S ACTIVITY</Text>
+        <View style={styles.metricsRow}>
+          <View style={styles.metricCard}>
+            <Ionicons name="wallet-outline" size={22} color={BRAND} />
+            <Text style={styles.metricValue}>₹{todayEarningsRupees}</Text>
+            <Text style={styles.metricLabel}>Earned Today</Text>
+          </View>
+
+          <View style={styles.metricCard}>
+            <Ionicons name="checkmark-done-circle-outline" size={22} color="#059669" />
+            <Text style={styles.metricValue}>{todayCompletedCount}</Text>
+            <Text style={styles.metricLabel}>Completed Jobs</Text>
+          </View>
+
+          <View style={styles.metricCard}>
+            <Ionicons name="star" size={22} color="#D97706" />
+            <Text style={styles.metricValue}>{partner?.rating ?? 4.95}</Text>
+            <Text style={styles.metricLabel}>Rating</Text>
+          </View>
+        </View>
+
+        {/* Quick Menu Options */}
+        <Text style={styles.sectionHeader}>SPECIALIST TOOLS</Text>
+        <View style={styles.menuContainer}>
+          <TouchableOpacity
+            style={styles.menuItem}
+            onPress={() => router.push("/partner/earnings" as any)}
+            activeOpacity={0.7}
+          >
+            <View style={[styles.menuIconCircle, { backgroundColor: "#E6F4F1" }]}>
+              <Ionicons name="bar-chart-outline" size={18} color={BRAND} />
+            </View>
+            <View style={styles.menuTextWrap}>
+              <Text style={styles.menuTitle}>Earnings & Payouts</Text>
+              <Text style={styles.menuSub}>Weekly split, deductions & settlement history</Text>
+            </View>
+            <Ionicons name="chevron-forward" size={16} color={MUTED} />
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.menuItem}
+            onPress={() => router.push("/support" as any)}
+            activeOpacity={0.7}
+          >
+            <View style={[styles.menuIconCircle, { backgroundColor: "#FEF3C7" }]}>
+              <Ionicons name="shield-checkmark-outline" size={18} color="#B45309" />
+            </View>
+            <View style={styles.menuTextWrap}>
+              <Text style={styles.menuTitle}>Safety & Incident Hotline</Text>
+              <Text style={styles.menuSub}>Emergency support and customer access reporting</Text>
+            </View>
+            <Ionicons name="chevron-forward" size={16} color={MUTED} />
+          </TouchableOpacity>
+        </View>
+      </ScrollView>
+
+      {/* 45s Acceptance Modal */}
+      <PartnerAcceptanceModal
+        visible={isOfferModalOpen}
+        offer={pendingOffer}
+        onAccept={handleAcceptOffer}
+        onReject={handleRejectOffer}
+        onExpired={handleOfferExpired}
+      />
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  safeArea: {
+    flex: 1,
+    backgroundColor: SURFACE,
+  },
+  scrollContent: {
+    paddingHorizontal: 16,
+    paddingBottom: 32,
+  },
+  headerCard: {
+    backgroundColor: CARD,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: LINE,
+    padding: 16,
+    marginTop: 12,
+    marginBottom: 16,
+  },
+  headerTopRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "flex-start",
+    marginBottom: 14,
+  },
+  partnerInfo: {
+    flex: 1,
+  },
+  partnerName: {
+    fontSize: 18,
+    fontFamily: "Inter_800ExtraBold",
+    color: INK,
+    marginBottom: 4,
+  },
+  badgeRow: {
+    flexDirection: "row",
+    gap: 8,
+  },
+  categoryBadge: {
+    backgroundColor: BRAND_LIGHT,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+  },
+  categoryBadgeText: {
+    fontSize: 11,
+    fontFamily: "Inter_600SemiBold",
+    color: BRAND,
+  },
+  verifiedBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    backgroundColor: "#ECFDF5",
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+  },
+  verifiedBadgeText: {
+    fontSize: 10,
+    fontFamily: "Inter_700Bold",
+    color: "#059669",
+  },
+  exitBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    backgroundColor: SURFACE,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: LINE,
+  },
+  exitBtnText: {
+    fontSize: 12,
+    fontFamily: "Inter_600SemiBold",
+    color: MUTED,
+  },
+  shiftToggleCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    padding: 14,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  shiftOnline: {
+    backgroundColor: "#F0FDF4",
+    borderColor: "#BBF7D0",
+  },
+  shiftOffline: {
+    backgroundColor: "#F8FAFC",
+    borderColor: LINE,
+  },
+  shiftInfo: {
+    flex: 1,
+    marginRight: 10,
+  },
+  shiftStatusDotRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    marginBottom: 2,
+  },
+  statusDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
+  shiftStatusText: {
+    fontSize: 13,
+    fontFamily: "Inter_700Bold",
+    letterSpacing: 0.3,
+  },
+  shiftSubtext: {
+    fontSize: 11,
+    fontFamily: "Inter_400Regular",
+    color: MUTED,
+    lineHeight: 15,
+  },
+  errorBox: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    backgroundColor: "#FEF2F2",
+    padding: 8,
+    borderRadius: 6,
+    marginTop: 8,
+  },
+  errorText: {
+    flex: 1,
+    fontSize: 11,
+    fontFamily: "Inter_500Medium",
+    color: "#DC2626",
+  },
+  pendingOfferCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "#FEF3C7",
+    borderWidth: 1.5,
+    borderColor: "#F59E0B",
+    borderRadius: 14,
+    padding: 14,
+    marginBottom: 16,
+    gap: 12,
+  },
+  offerIconWrap: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: "#FDE68A",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  offerInfoWrap: {
+    flex: 1,
+  },
+  offerHeaderRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    marginBottom: 2,
+  },
+  offerTitle: {
+    fontSize: 13,
+    fontFamily: "Inter_700Bold",
+    color: "#92400E",
+  },
+  offerTimerPill: {
+    fontSize: 11,
+    fontFamily: "Inter_700Bold",
+    color: "#DC2626",
+    backgroundColor: "#FEE2E2",
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  offerSubtitle: {
+    fontSize: 12,
+    fontFamily: "Inter_500Medium",
+    color: INK,
+  },
+  offerEarnings: {
+    fontSize: 12.5,
+    fontFamily: "Inter_700Bold",
+    color: "#059669",
+    marginTop: 2,
+  },
+  activeJobContainer: {
+    backgroundColor: CARD,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: LINE,
+    padding: 16,
+    marginBottom: 16,
+  },
+  activeJobHeaderRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    marginBottom: 8,
+  },
+  activeJobStatusPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    backgroundColor: "#E6F4F1",
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 8,
+  },
+  pulseDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: BRAND,
+  },
+  activeJobStatusText: {
+    fontSize: 11,
+    fontFamily: "Inter_700Bold",
+    color: BRAND,
+  },
+  activeJobIdText: {
+    fontSize: 11,
+    fontFamily: "Inter_500Medium",
+    color: MUTED,
+  },
+  activeJobLocality: {
+    fontSize: 14,
+    fontFamily: "Inter_600SemiBold",
+    color: INK,
+    marginBottom: 2,
+  },
+  activeJobTime: {
+    fontSize: 12,
+    fontFamily: "Inter_400Regular",
+    color: MUTED,
+    marginBottom: 12,
+  },
+  continueJobBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    backgroundColor: BRAND,
+    paddingVertical: 10,
+    borderRadius: 10,
+  },
+  continueJobBtnText: {
+    fontSize: 13,
+    fontFamily: "Inter_700Bold",
+    color: "#FFFFFF",
+  },
+  sectionHeader: {
+    fontSize: 11,
+    fontFamily: "Inter_700Bold",
+    color: MUTED,
+    letterSpacing: 1.2,
+    marginTop: 6,
+    marginBottom: 10,
+  },
+  metricsRow: {
+    flexDirection: "row",
+    gap: 10,
+    marginBottom: 16,
+  },
+  metricCard: {
+    flex: 1,
+    backgroundColor: CARD,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: LINE,
+    padding: 12,
+    alignItems: "center",
+  },
+  metricValue: {
+    fontSize: 16,
+    fontFamily: "Inter_800ExtraBold",
+    color: INK,
+    marginVertical: 4,
+  },
+  metricLabel: {
+    fontSize: 10.5,
+    fontFamily: "Inter_500Medium",
+    color: MUTED,
+    textAlign: "center",
+  },
+  menuContainer: {
+    backgroundColor: CARD,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: LINE,
+    overflow: "hidden",
+  },
+  menuItem: {
+    flexDirection: "row",
+    alignItems: "center",
+    padding: 14,
+    borderBottomWidth: 1,
+    borderBottomColor: "#F1F5F9",
+    gap: 12,
+  },
+  menuIconCircle: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  menuTextWrap: {
+    flex: 1,
+  },
+  menuTitle: {
+    fontSize: 13.5,
+    fontFamily: "Inter_600SemiBold",
+    color: INK,
+  },
+  menuSub: {
+    fontSize: 11,
+    fontFamily: "Inter_400Regular",
+    color: MUTED,
+    marginTop: 1,
+  },
+});

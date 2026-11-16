@@ -1,0 +1,35 @@
+{
+  "stage": "stage-05",
+  "description": "Multi-Visit Packs, checkout pass deductions, visit balance tracking",
+  "timestamp": "2026-11-14T17:26:15+05:30",
+  "files": [
+    {
+      "path": "apps/backend/src/models/Booking.ts",
+      "sha256": "a56bb362f5e6b620a43ffcd1bc9007716974fe7f8bd853b319762519067fcf87"
+    },
+    {
+      "path": "apps/backend/src/routes/subscriptions.ts",
+      "sha256": "04ca3bcfeef4c98cc33e94a6cb31a655aae3562e29feef1a0a93fef6621d49b3"
+    },
+    {
+      "path": "apps/backend/src/routes/quotes.ts",
+      "sha256": "146bb2b5627d2b0c6318567e1228d10c5819cba157743b8a247dfb0232b5ae6a"
+    },
+    {
+      "path": "apps/backend/src/routes/bookings.ts",
+      "sha256": "db345f3450968db55daab6418580fc2692d22d1e3808455aa3751cb502a9ef2e"
+    },
+    {
+      "path": "apps/mobile/src/lib/api.ts",
+      "sha256": "0798ec0cd25531c40952334ec69c569fdb74760d3071d31ac6762e18dc3cd513"
+    },
+    {
+      "path": "apps/mobile/app/checkout/review.tsx",
+      "sha256": "ee5499223ea4355e82fd18d5e648020d6e523b9dc1feb1b37754e42f958f3d1e"
+    },
+    {
+      "path": "apps/mobile/app/plans/index.tsx",
+      "sha256": "323afd16990232bcce655762d5b292b217d48a6920e99535cf6731ff495ff176"
+    }
+  ]
+}

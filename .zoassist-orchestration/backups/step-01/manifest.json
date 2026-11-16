@@ -1,0 +1,29 @@
+{
+  "step": "step-01",
+  "timestamp": "2026-11-14T14:27:15+05:30",
+  "files": [
+    {
+      "target": "apps/backend/src/lib/jwt-session.ts",
+      "backup": ".zoassist-orchestration/backups/step-01/jwt-session.ts.bak",
+      "preSha256": "a4997c891ed06bbf7dd9ec1e2ca146c4decec7ca95aca3a62764759d39191a43"
+    },
+    {
+      "target": "apps/backend/src/index.ts",
+      "backup": ".zoassist-orchestration/backups/step-01/index.ts.bak",
+      "preSha256": "12a6a878a57664c81c194499851fc8c98d3762fb2e0e5a5d650c9616e87a593a"
+    },
+    {
+      "target": "apps/backend/vitest.config.ts",
+      "backup": ".zoassist-orchestration/backups/step-01/vitest.config.ts.bak",
+      "preSha256": "03aceda23a62c68d01a6f35287712ac5eb904099970c2ad1c57c612d929fda88"
+    },
+    {
+      "target": "apps/backend/.env.example",
+      "backup": ".zoassist-orchestration/backups/step-01/env.example.bak",
+      "preSha256": "f39d33ecb3d0b075cc7f368946982c5ae622828edb16b4b2b7cc6c7f09873b02"
+    }
+  ],
+  "newFiles": [
+    "apps/backend/src/lib/env-validator.ts"
+  ]
+}

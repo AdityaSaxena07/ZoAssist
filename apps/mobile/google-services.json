@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "745693717995",
+    "project_id": "zoassist-service",
+    "storage_bucket": "zoassist-service.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:745693717995:android:51c854c1e3a39fb02ca5ae",
+        "android_client_info": {
+          "package_name": "com.zoassist.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBuLYP6DUDuyJdNINq1kHK1wn6PLSz3mGE"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

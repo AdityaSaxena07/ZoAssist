@@ -1,0 +1,511 @@
+import React, { useState, useEffect } from "react";
+import {
+  View,
+  Text,
+  TouchableOpacity,
+  StyleSheet,
+  ScrollView,
+  ActivityIndicator,
+  RefreshControl,
+} from "react-native";
+import { useRouter } from "expo-router";
+import { Ionicons } from "@expo/vector-icons";
+import { SafeAreaView } from "react-native-safe-area-context";
+import { partnerApi, type PartnerEarningsData } from "@/lib/api";
+import { usePartnerStore } from "@/store";
+import {
+  BRAND,
+  BRAND_DARK,
+  BRAND_LIGHT,
+  CARD,
+  INK,
+  LINE,
+  MUTED,
+  SURFACE,
+  triggerHaptic,
+} from "@/ui/tokens";
+
+export default function PartnerEarningsScreen() {
+  const router = useRouter();
+  const { partnerToken, partner } = usePartnerStore();
+
+  const [earningsData, setEarningsData] = useState<PartnerEarningsData | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!partnerToken) {
+      router.replace("/partner/login" as any);
+      return;
+    }
+    fetchEarnings();
+  }, [partnerToken]);
+
+  const fetchEarnings = async () => {
+    try {
+      setError(null);
+      const res = await partnerApi.getEarnings();
+      if (res.data) {
+        setEarningsData(res.data);
+      }
+    } catch (err: any) {
+      setError(err?.message || "Failed to load earnings summary.");
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  };
+
+  const handleRefresh = () => {
+    setRefreshing(true);
+    triggerHaptic("light");
+    fetchEarnings();
+  };
+
+  const totalRupees = Math.round((earningsData?.totalEarningsPaise || 0) / 100);
+  const pendingPayoutRupees = Math.round((earningsData?.pendingPayoutPaise || 0) / 100);
+  const incentivesRupees = Math.round((earningsData?.incentivesTotalPaise || 0) / 100);
+  const deductionsRupees = Math.round((earningsData?.deductionsTotalPaise || 0) / 100);
+
+  return (
+    <SafeAreaView style={styles.safeArea}>
+      <ScrollView
+        contentContainerStyle={styles.scrollContent}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={handleRefresh}
+            tintColor={BRAND}
+          />
+        }
+      >
+        {/* Header Bar */}
+        <View style={styles.navBar}>
+          <TouchableOpacity
+            style={styles.backBtn}
+            onPress={() => router.back()}
+          >
+            <Ionicons name="arrow-back" size={20} color={INK} />
+          </TouchableOpacity>
+          <Text style={styles.navTitle}>Earnings & Settlements</Text>
+          <View style={{ width: 38 }} />
+        </View>
+
+        {loading ? (
+          <View style={styles.loaderWrap}>
+            <ActivityIndicator size="large" color={BRAND} />
+            <Text style={styles.loaderText}>Calculating specialist payouts...</Text>
+          </View>
+        ) : error ? (
+          <View style={styles.errorBox}>
+            <Ionicons name="alert-circle" size={18} color="#DC2626" />
+            <Text style={styles.errorText}>{error}</Text>
+            <TouchableOpacity style={styles.retryBtn} onPress={fetchEarnings}>
+              <Text style={styles.retryBtnText}>Retry</Text>
+            </TouchableOpacity>
+          </View>
+        ) : (
+          <>
+            {/* Net Payout Hero Card */}
+            <View style={styles.heroCard}>
+              <Text style={styles.heroSub}>TOTAL NET EARNINGS</Text>
+              <Text style={styles.heroAmount}>₹{totalRupees}</Text>
+              <View style={styles.payoutBadge}>
+                <Ionicons name="time-outline" size={14} color="#059669" />
+                <Text style={styles.payoutBadgeText}>
+                  Pending Settlement: ₹{pendingPayoutRupees}
+                </Text>
+              </View>
+            </View>
+
+            {/* Split & Deductions Breakdown Card */}
+            <Text style={styles.sectionHeader}>PAYOUT FORMULA & DEDUCTIONS</Text>
+            <View style={styles.breakdownCard}>
+              <View style={styles.breakdownRow}>
+                <View style={styles.rowLabelGroup}>
+                  <Text style={styles.rowLabel}>Base Specialist Split</Text>
+                  <Text style={styles.rowSub}>80% of customer subtotal</Text>
+                </View>
+                <Text style={styles.rowValueHighlight}>80%</Text>
+              </View>
+
+              <View style={styles.divider} />
+
+              <View style={styles.breakdownRow}>
+                <View style={styles.rowLabelGroup}>
+                  <Text style={styles.rowLabel}>Performance Incentives</Text>
+                  <Text style={styles.rowSub}>Bonus credits on high-value jobs</Text>
+                </View>
+                <Text style={[styles.rowValue, { color: "#059669" }]}>
+                  +₹{incentivesRupees}
+                </Text>
+              </View>
+
+              <View style={styles.divider} />
+
+              <View style={styles.breakdownRow}>
+                <View style={styles.rowLabelGroup}>
+                  <Text style={styles.rowLabel}>Statutory TDS Withholding</Text>
+                  <Text style={styles.rowSub}>Section 194-O e-commerce compliance (1%)</Text>
+                </View>
+                <Text style={[styles.rowValue, { color: "#DC2626" }]}>
+                  -₹{deductionsRupees}
+                </Text>
+              </View>
+
+              <View style={styles.divider} />
+
+              <View style={styles.breakdownRow}>
+                <View style={styles.rowLabelGroup}>
+                  <Text style={styles.rowLabel}>Total Completed Jobs</Text>
+                  <Text style={styles.rowSub}>Lifetime verified service visits</Text>
+                </View>
+                <Text style={styles.rowValue}>
+                  {earningsData?.completedJobsCount || 0}
+                </Text>
+              </View>
+            </View>
+
+            {/* Weekly Settlement Breakdown */}
+            {earningsData?.weeklyBreakdown && earningsData.weeklyBreakdown.length > 0 && (
+              <>
+                <Text style={styles.sectionHeader}>WEEKLY SETTLEMENTS</Text>
+                <View style={styles.card}>
+                  {earningsData.weeklyBreakdown.map((item, idx) => (
+                    <View key={item.weekLabel}>
+                      <View style={styles.weeklyRow}>
+                        <View>
+                          <Text style={styles.weekLabelText}>
+                            Period: {item.weekLabel}
+                          </Text>
+                          <Text style={styles.weekJobsText}>
+                            {item.jobsCount} job{item.jobsCount > 1 ? "s" : ""} completed
+                          </Text>
+                        </View>
+                        <Text style={styles.weekAmountText}>
+                          ₹{Math.round(item.earningsPaise / 100)}
+                        </Text>
+                      </View>
+                      {idx < earningsData.weeklyBreakdown.length - 1 && (
+                        <View style={styles.divider} />
+                      )}
+                    </View>
+                  ))}
+                </View>
+              </>
+            )}
+
+            {/* Recent Completed Jobs */}
+            <Text style={styles.sectionHeader}>RECENT COMPLETED VISITS</Text>
+            {earningsData?.recentJobs && earningsData.recentJobs.length > 0 ? (
+              <View style={styles.card}>
+                {earningsData.recentJobs.map((job, idx) => (
+                  <View key={job.bookingId}>
+                    <View style={styles.jobRow}>
+                      <View style={styles.jobInfo}>
+                        <Text style={styles.jobServiceName}>{job.serviceName}</Text>
+                        <Text style={styles.jobMetaText}>
+                          Date: {job.scheduledDate} • ID: {job.bookingId}
+                        </Text>
+                      </View>
+                      <View style={styles.jobEarningWrap}>
+                        <Text style={styles.jobEarningAmount}>
+                          +₹{Math.round(job.netEarningsPaise / 100)}
+                        </Text>
+                        <Text style={styles.jobStatusPill}>{job.status}</Text>
+                      </View>
+                    </View>
+                    {idx < earningsData.recentJobs.length - 1 && (
+                      <View style={styles.divider} />
+                    )}
+                  </View>
+                ))}
+              </View>
+            ) : (
+              <View style={styles.emptyCard}>
+                <Ionicons name="document-text-outline" size={32} color={MUTED} />
+                <Text style={styles.emptyTitle}>No completed jobs yet</Text>
+                <Text style={styles.emptySub}>
+                  Completed service visits and credited earnings will appear here.
+                </Text>
+              </View>
+            )}
+
+            {/* Settlement Info Notice */}
+            <View style={styles.settlementNotice}>
+              <Ionicons name="information-circle" size={18} color="#047857" />
+              <Text style={styles.settlementNoticeText}>
+                Weekly partner payouts are processed every Monday directly to your
+                registered Bank Account or UPI VPA via automated NEFT / IMPS transfer.
+              </Text>
+            </View>
+          </>
+        )}
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  safeArea: {
+    flex: 1,
+    backgroundColor: SURFACE,
+  },
+  scrollContent: {
+    paddingHorizontal: 16,
+    paddingBottom: 36,
+  },
+  navBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingVertical: 12,
+  },
+  backBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: CARD,
+    borderWidth: 1,
+    borderColor: LINE,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  navTitle: {
+    fontSize: 16,
+    fontFamily: "Inter_700Bold",
+    color: INK,
+  },
+  loaderWrap: {
+    paddingVertical: 60,
+    alignItems: "center",
+    gap: 12,
+  },
+  loaderText: {
+    fontSize: 13,
+    fontFamily: "Inter_500Medium",
+    color: MUTED,
+  },
+  errorBox: {
+    backgroundColor: "#FEF2F2",
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: "#FECACA",
+    padding: 16,
+    alignItems: "center",
+    gap: 8,
+    marginVertical: 20,
+  },
+  errorText: {
+    fontSize: 13,
+    fontFamily: "Inter_500Medium",
+    color: "#DC2626",
+    textAlign: "center",
+  },
+  retryBtn: {
+    backgroundColor: BRAND,
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderRadius: 8,
+    marginTop: 4,
+  },
+  retryBtnText: {
+    fontSize: 12,
+    fontFamily: "Inter_700Bold",
+    color: "#FFFFFF",
+  },
+  heroCard: {
+    backgroundColor: BRAND_DARK,
+    borderRadius: 18,
+    padding: 20,
+    alignItems: "center",
+    marginVertical: 10,
+    shadowColor: BRAND_DARK,
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.25,
+    shadowRadius: 10,
+    elevation: 4,
+  },
+  heroSub: {
+    fontSize: 11,
+    fontFamily: "Inter_700Bold",
+    color: "#99F6E4",
+    letterSpacing: 1.2,
+    marginBottom: 4,
+  },
+  heroAmount: {
+    fontSize: 34,
+    fontFamily: "Inter_800ExtraBold",
+    color: "#FFFFFF",
+    marginBottom: 10,
+  },
+  payoutBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    backgroundColor: "rgba(255, 255, 255, 0.12)",
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 12,
+  },
+  payoutBadgeText: {
+    fontSize: 12,
+    fontFamily: "Inter_600SemiBold",
+    color: "#E6F4F1",
+  },
+  sectionHeader: {
+    fontSize: 11,
+    fontFamily: "Inter_700Bold",
+    color: MUTED,
+    letterSpacing: 1.2,
+    marginTop: 18,
+    marginBottom: 8,
+  },
+  breakdownCard: {
+    backgroundColor: CARD,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: LINE,
+    padding: 16,
+  },
+  card: {
+    backgroundColor: CARD,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: LINE,
+    padding: 16,
+  },
+  breakdownRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+  },
+  rowLabelGroup: {
+    flex: 1,
+  },
+  rowLabel: {
+    fontSize: 13.5,
+    fontFamily: "Inter_600SemiBold",
+    color: INK,
+  },
+  rowSub: {
+    fontSize: 11.5,
+    fontFamily: "Inter_400Regular",
+    color: MUTED,
+    marginTop: 2,
+  },
+  rowValue: {
+    fontSize: 14,
+    fontFamily: "Inter_700Bold",
+    color: INK,
+  },
+  rowValueHighlight: {
+    fontSize: 15,
+    fontFamily: "Inter_800ExtraBold",
+    color: BRAND,
+  },
+  divider: {
+    height: 1,
+    backgroundColor: LINE,
+    marginVertical: 12,
+  },
+  weeklyRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+  },
+  weekLabelText: {
+    fontSize: 13,
+    fontFamily: "Inter_600SemiBold",
+    color: INK,
+  },
+  weekJobsText: {
+    fontSize: 11.5,
+    fontFamily: "Inter_400Regular",
+    color: MUTED,
+    marginTop: 2,
+  },
+  weekAmountText: {
+    fontSize: 15,
+    fontFamily: "Inter_700Bold",
+    color: "#059669",
+  },
+  jobRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+  },
+  jobInfo: {
+    flex: 1,
+    marginRight: 12,
+  },
+  jobServiceName: {
+    fontSize: 13.5,
+    fontFamily: "Inter_600SemiBold",
+    color: INK,
+  },
+  jobMetaText: {
+    fontSize: 11,
+    fontFamily: "Inter_400Regular",
+    color: MUTED,
+    marginTop: 2,
+  },
+  jobEarningWrap: {
+    alignItems: "flex-end",
+  },
+  jobEarningAmount: {
+    fontSize: 14,
+    fontFamily: "Inter_700Bold",
+    color: "#059669",
+  },
+  jobStatusPill: {
+    fontSize: 9.5,
+    fontFamily: "Inter_700Bold",
+    color: MUTED,
+    backgroundColor: SURFACE,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 4,
+    marginTop: 3,
+  },
+  emptyCard: {
+    backgroundColor: CARD,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: LINE,
+    padding: 32,
+    alignItems: "center",
+    gap: 8,
+  },
+  emptyTitle: {
+    fontSize: 14,
+    fontFamily: "Inter_700Bold",
+    color: INK,
+  },
+  emptySub: {
+    fontSize: 12,
+    fontFamily: "Inter_400Regular",
+    color: MUTED,
+    textAlign: "center",
+    lineHeight: 16,
+  },
+  settlementNotice: {
+    flexDirection: "row",
+    backgroundColor: "#ECFDF5",
+    borderWidth: 1,
+    borderColor: "#A7F3D0",
+    borderRadius: 12,
+    padding: 14,
+    gap: 10,
+    marginTop: 18,
+    alignItems: "flex-start",
+  },
+  settlementNoticeText: {
+    flex: 1,
+    fontSize: 11.5,
+    fontFamily: "Inter_400Regular",
+    color: "#065F46",
+    lineHeight: 16,
+  },
+});

@@ -1,0 +1,27 @@
+{
+  "stage": "Stage 1 (Phase 0 Step 2B)",
+  "description": "Firebase Identity & Token Enforcement",
+  "timestamp": "2026-11-14T15:09:40+05:30",
+  "files": [
+    {
+      "originalPath": "apps/backend/src/routes/auth.ts",
+      "backupPath": ".zoassist-orchestration/backups/step-02b/auth.ts.bak",
+      "sha256": "5fe5ca44d2da80c9f4744695155f4655623e4a783b10203c346f5b470de25968"
+    },
+    {
+      "originalPath": "apps/backend/src/lib/env-validator.ts",
+      "backupPath": ".zoassist-orchestration/backups/step-02b/env-validator.ts.bak",
+      "sha256": "304d9aa833abc59ddbceac8e5f0f901c686d8616b50e352c26d08adc7dab0b20"
+    },
+    {
+      "originalPath": "apps/backend/src/lib/firebase-admin.ts",
+      "backupPath": ".zoassist-orchestration/backups/step-02b/firebase-admin.ts.bak",
+      "sha256": "49ff7c3e6903fa974c7468efae5e7c4d96847e37865923f505df739468af3235"
+    },
+    {
+      "originalPath": "apps/backend/vitest.config.ts",
+      "backupPath": ".zoassist-orchestration/backups/step-02b/vitest.config.ts.bak",
+      "sha256": "47d56ae1def66d968deb5630f535b128e0fa971b75673a87397fffc88db775a6"
+    }
+  ]
+}

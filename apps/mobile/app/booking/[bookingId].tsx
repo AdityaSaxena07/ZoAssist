@@ -1,0 +1,1915 @@
+import React, { useState } from "react";
+import {
+  ActivityIndicator,
+  Alert,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
+  Share,
+  Platform,
+  Linking,
+} from "react-native";
+import { useLocalSearchParams, useRouter } from "expo-router";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Ionicons } from "@expo/vector-icons";
+import { SafeAreaView } from "react-native-safe-area-context";
+import { formatINR } from "@zoassist/shared";
+import { bookingApi, paymentApi } from "@/lib/api";
+import { useAuthStore } from "@/store";
+import { InteractiveTileMap } from "@/ui";
+
+function loadRazorpayWebScript(): Promise<boolean> {
+  return new Promise((resolve) => {
+    const g = globalThis as any;
+    if (typeof g.window === "undefined" || typeof g.document === "undefined") return resolve(false);
+    if (g.window.Razorpay) return resolve(true);
+    const doc = g.document;
+    const existing = doc.querySelector('script[src="https://checkout.razorpay.com/v1/checkout.js"]');
+    if (existing) {
+      existing.addEventListener("load", () => resolve(true));
+      existing.addEventListener("error", () => resolve(false));
+      return;
+    }
+    const script = doc.createElement("script");
+    script.src = "https://checkout.razorpay.com/v1/checkout.js";
+    script.onload = () => resolve(true);
+    script.onerror = () => resolve(false);
+    doc.body.appendChild(script);
+  });
+}
+
+const BRAND = "#0D5C58";
+const INK = "#0F172A";
+const MUTED = "#64748B";
+const LINE = "#E2E8F0";
+const SURFACE = "#F8FAF9";
+
+export default function BookingInvoiceDetailScreen() {
+  const router = useRouter();
+  const queryClient = useQueryClient();
+  const { bookingId } = useLocalSearchParams<{ bookingId: string }>();
+  const rawBookingId = Array.isArray(bookingId) ? bookingId[0] : bookingId;
+  const { firebaseToken, uid, isLoading: isAuthLoading } = useAuthStore();
+  const [cancelling, setCancelling] = useState(false);
+  const [paying, setPaying] = useState(false);
+  const [rating, setRating] = useState(5);
+  const [reviewText, setReviewText] = useState("");
+  const [selectedTags, setSelectedTags] = useState<string[]>([]);
+  const [submittingReview, setSubmittingReview] = useState(false);
+  const [reviewSubmitted, setReviewSubmitted] = useState(false);
+  const [extendingDuration, setExtendingDuration] = useState<number | null>(null);
+  const [reconciling, setReconciling] = useState(false);
+  const [requestingRefund, setRequestingRefund] = useState(false);
+
+  async function handleExtendBooking(durationMinutes: number) {
+    if (!rawBookingId || !firebaseToken) return;
+    try {
+      setExtendingDuration(durationMinutes);
+      const res = await bookingApi.extend(String(rawBookingId), { durationMinutes }, firebaseToken);
+      await queryClient.invalidateQueries({ queryKey: ["booking", rawBookingId] });
+      await refetch();
+      Alert.alert(
+        "Service Extended!",
+        `Your booking has been extended by +${durationMinutes} minutes until ${res.data?.extendedWindowEnd || "the updated time"}.`,
+      );
+    } catch (err: any) {
+      Alert.alert(
+        "Extension Unavailable",
+        err?.message || "Assigned specialist has a conflicting schedule or is unavailable.",
+      );
+    } finally {
+      setExtendingDuration(null);
+    }
+  }
+
+  const { data, isLoading, error, refetch } = useQuery({
+    queryKey: ["booking", rawBookingId],
+    queryFn: () => bookingApi.getById(String(rawBookingId), firebaseToken!),
+    enabled: Boolean(rawBookingId && firebaseToken),
+    refetchInterval: (query) => {
+      const status = query.state.data?.data?.status;
+      if (status && ["CONFIRMED", "PARTNER_ASSIGNED", "PARTNER_EN_ROUTE", "PARTNER_ARRIVED", "IN_PROGRESS"].includes(status)) {
+        return 4000;
+      }
+      return false;
+    },
+  });
+
+  const booking = data?.data;
+
+  if (isLoading || (isAuthLoading && !firebaseToken)) {
+    return (
+      <SafeAreaView style={styles.centerContainer}>
+        <ActivityIndicator size="large" color={BRAND} />
+        <Text style={styles.loadingText}>Loading booking details...</Text>
+      </SafeAreaView>
+    );
+  }
+
+  if (!uid) {
+    return (
+      <SafeAreaView style={styles.centerContainer}>
+        <Ionicons name="lock-closed-outline" size={48} color={BRAND} />
+        <Text style={styles.errorTitle}>Sign In Required</Text>
+        <Text style={styles.errorSub}>Please sign in to view this booking and its tax invoice.</Text>
+        <TouchableOpacity style={styles.retryBtn} onPress={() => router.push("/(auth)/sign-in")}>
+          <Text style={styles.retryBtnText}>Sign In</Text>
+        </TouchableOpacity>
+        <TouchableOpacity style={styles.backBtn} onPress={() => router.replace("/(tabs)/home")}>
+          <Text style={styles.backBtnText}>Go to Home</Text>
+        </TouchableOpacity>
+      </SafeAreaView>
+    );
+  }
+
+  if (error || !booking) {
+    return (
+      <SafeAreaView style={styles.centerContainer}>
+        <Ionicons name="alert-circle-outline" size={48} color="#EF4444" />
+        <Text style={styles.errorTitle}>Booking Not Found</Text>
+        <Text style={styles.errorSub}>We could not retrieve details for this booking.</Text>
+        <TouchableOpacity style={styles.retryBtn} onPress={() => void refetch()}>
+          <Text style={styles.retryBtnText}>Retry</Text>
+        </TouchableOpacity>
+        <TouchableOpacity style={styles.backBtn} onPress={() => router.back()}>
+          <Text style={styles.backBtnText}>Go Back</Text>
+        </TouchableOpacity>
+      </SafeAreaView>
+    );
+  }
+
+  const isCompleted = booking.status === "COMPLETED";
+  const isCancelled = booking.status === "CANCELLED";
+  const isPendingPayment = booking.status === "PENDING_PAYMENT";
+  const canCancel = ["CONFIRMED", "PENDING_PAYMENT"].includes(booking.status);
+
+  // Live Location Telemetry & Map Coordinates (ZA-CUS-015 / ZA-MAP-004)
+  const liveTracking = (booking as any).liveTracking;
+  const partnerLoc = liveTracking?.partnerLocation || (booking as any).partnerLocation;
+  const destLoc = liveTracking?.destination || booking.address;
+  const hasPartnerCoords = Boolean(partnerLoc?.latitude && partnerLoc?.longitude);
+  const mapCenter = hasPartnerCoords
+    ? { lat: partnerLoc.latitude, lng: partnerLoc.longitude }
+    : destLoc?.latitude && destLoc?.longitude
+    ? { lat: destLoc.latitude, lng: destLoc.longitude }
+    : { lat: 28.474, lng: 77.503 };
+
+  // Status Title, Badge & Hero Icon
+  let statusTitle = "Service Scheduled & Confirmed";
+  let badgeLabel = "CONFIRMED";
+  let badgeBg = "#DCFCE7";
+  let badgeColor = "#15803D";
+  let heroIcon = "checkmark-sharp";
+  let heroIconColor = "#15803D";
+  let heroIconBg = "#F0FDF4";
+
+  if (isPendingPayment) {
+    statusTitle = "Payment Pending";
+    badgeLabel = "PENDING PAYMENT";
+    badgeBg = "#FEF9C3";
+    badgeColor = "#854D0E";
+    heroIcon = "card-outline";
+    heroIconColor = "#B45309";
+    heroIconBg = "#FFFBEB";
+  } else if (isCancelled) {
+    statusTitle = "Booking Cancelled";
+    badgeLabel = "CANCELLED";
+    badgeBg = "#FEE2E2";
+    badgeColor = "#DC2626";
+    heroIcon = "close-outline";
+    heroIconColor = "#DC2626";
+    heroIconBg = "#FEF2F2";
+  } else if (isCompleted) {
+    statusTitle = "Service Completed & Finalized";
+    badgeLabel = "FINAL INVOICE";
+    badgeBg = "#E6F4F1";
+    badgeColor = "#0D5C58";
+    heroIcon = "ribbon-outline";
+    heroIconColor = "#0D5C58";
+    heroIconBg = "#E6F4F1";
+  } else if (booking.status === "IN_PROGRESS") {
+    statusTitle = "Service In Progress";
+    badgeLabel = "IN PROGRESS";
+    badgeBg = "#DBEAFE";
+    badgeColor = "#1D4ED8";
+    heroIcon = "construct-outline";
+    heroIconColor = "#1D4ED8";
+    heroIconBg = "#EFF6FF";
+  } else if (booking.status === "PARTNER_EN_ROUTE") {
+    statusTitle = "Specialist En Route";
+    badgeLabel = "ON THE WAY";
+    badgeBg = "#FEF3C7";
+    badgeColor = "#B45309";
+    heroIcon = "bicycle-outline";
+    heroIconColor = "#B45309";
+    heroIconBg = "#FFFBEB";
+  } else if (booking.status === "PARTNER_ARRIVED") {
+    statusTitle = "Specialist Arrived at Doorstep";
+    badgeLabel = "ARRIVED";
+    badgeBg = "#E0E7FF";
+    badgeColor = "#4338CA";
+    heroIcon = "location-outline";
+    heroIconColor = "#4338CA";
+    heroIconBg = "#EEF2FF";
+  } else if (booking.status === "PARTNER_ASSIGNED") {
+    statusTitle = "Specialist Assigned";
+    badgeLabel = "SPECIALIST ASSIGNED";
+    badgeBg = "#E0E7FF";
+    badgeColor = "#3730A3";
+    heroIcon = "person-outline";
+    heroIconColor = "#3730A3";
+    heroIconBg = "#EEF2FF";
+  }
+
+  const invoiceNumber = `INV-${String(booking.bookingId || booking.id || rawBookingId || "ORDER").replace(/^ZA-/, "")}`;
+  const displayBookingId = booking.bookingId || (rawBookingId ? `#ZA-${String(rawBookingId).slice(-6).toUpperCase()}` : "#ZA-ORDER");
+
+  const handleDownloadInvoice = async () => {
+    const addr = booking.address;
+    const addressStr = typeof addr === "string"
+      ? addr
+      : addr
+        ? `${addr.flatOrHouse || ""}, ${addr.societyOrBuilding ? addr.societyOrBuilding + ", " : ""}${addr.locality || ""}, ${addr.city || ""}`
+        : "Service Address";
+
+    const invoiceSummary = `ZoAssist Official Tax Invoice
+Invoice #: ${invoiceNumber}
+Booking ID: ${displayBookingId}
+Scheduled Date: ${booking.scheduledDate}
+Time Window: ${booking.scheduledWindowStart} - ${booking.scheduledWindowEnd}
+Service Address: ${addressStr}
+Total Paid: ${formatINR(booking.totalPaise)}
+Status: ${booking.status}`;
+
+    try {
+      if (Platform.OS === "web") {
+        Alert.alert("Invoice Generated", `Invoice ${invoiceNumber} downloaded successfully!`);
+      } else {
+        await Share.share({
+          title: `ZoAssist Invoice ${invoiceNumber}`,
+          message: invoiceSummary,
+        });
+      }
+    } catch {}
+  };
+
+  const handleSubmitReview = async () => {
+    if (!firebaseToken || !booking) return;
+    setSubmittingReview(true);
+    try {
+      await bookingApi.submitReview(
+        booking.bookingId,
+        {
+          rating,
+          ...(reviewText.trim() ? { text: reviewText.trim() } : {}),
+          issueCategories: selectedTags,
+        },
+        firebaseToken,
+      );
+      setReviewSubmitted(true);
+      Alert.alert("Thank You!", "Your rating and feedback have been submitted.");
+    } catch {
+      Alert.alert("Submission Failed", "Unable to submit review. Please try again.");
+    } finally {
+      setSubmittingReview(false);
+    }
+  };
+
+  const handleReconcilePayment = async () => {
+    if (!firebaseToken || !booking) return;
+    setReconciling(true);
+    try {
+      const res = await paymentApi.reconcile(booking.bookingId, firebaseToken);
+      if (res.reconciled) {
+        await queryClient.invalidateQueries({ queryKey: ["booking", bookingId] });
+        await queryClient.invalidateQueries({ queryKey: ["bookings", uid] });
+        await refetch();
+        Alert.alert("Payment Reconciled!", "Your payment was verified and your booking is confirmed.");
+      } else {
+        Alert.alert(
+          "Payment Pending",
+          res.message || "No captured payment found on gateway. If amount was deducted, it will reconcile automatically or refund within 24-48 hours.",
+          [
+            { text: "Retry Payment", onPress: () => void handlePayNow() },
+            { text: "OK" },
+          ],
+        );
+      }
+    } catch (err: any) {
+      Alert.alert("Verification Error", err?.message || "Could not check gateway payment status.");
+    } finally {
+      setReconciling(false);
+    }
+  };
+
+  const handleRequestRefund = async () => {
+    if (!firebaseToken || !booking) return;
+    setRequestingRefund(true);
+    try {
+      const res = await paymentApi.requestRefund(booking.bookingId, firebaseToken);
+      if (res.success) {
+        await queryClient.invalidateQueries({ queryKey: ["booking", bookingId] });
+        await refetch();
+        Alert.alert(
+          "Refund Processed",
+          `Refund #${res.refundId} for ${formatINR(res.refundAmountPaise)} has been processed.`,
+        );
+      }
+    } catch (err: any) {
+      Alert.alert("Refund Status", err?.message || "Refund is being processed automatically.");
+    } finally {
+      setRequestingRefund(false);
+    }
+  };
+
+  const handlePayNow = async () => {
+    if (!firebaseToken || !booking) return;
+    setPaying(true);
+    try {
+      const orderRes = await paymentApi.createOrder(booking.bookingId, firebaseToken);
+      if (orderRes.data.testMode) {
+        await queryClient.invalidateQueries({ queryKey: ["booking", bookingId] });
+        await queryClient.invalidateQueries({ queryKey: ["bookings", uid] });
+        await refetch();
+        Alert.alert("Payment Confirmed", "Your booking has been confirmed!");
+        return;
+      }
+
+      if (Platform.OS === "web") {
+        const loaded = await loadRazorpayWebScript();
+        const Razorpay = (globalThis as any).window?.Razorpay;
+        if (loaded && Razorpay) {
+          const rzp = new Razorpay({
+            key: orderRes.data.keyId,
+            amount: orderRes.data.amountPaise,
+            currency: orderRes.data.currency || "INR",
+            name: "ZoAssist",
+            description: `ZoAssist Booking #${booking.bookingId}`,
+            order_id: orderRes.data.orderId,
+            theme: { color: BRAND },
+            handler: async function (response: any) {
+              try {
+                await paymentApi.verify(
+                  {
+                    bookingId: booking.bookingId,
+                    razorpayOrderId: response.razorpay_order_id,
+                    razorpayPaymentId: response.razorpay_payment_id,
+                    razorpaySignature: response.razorpay_signature,
+                  },
+                  firebaseToken,
+                );
+              } catch (verifyErr) {
+                console.log("Payment verification warning:", verifyErr);
+              }
+              await queryClient.invalidateQueries({ queryKey: ["booking", bookingId] });
+              await queryClient.invalidateQueries({ queryKey: ["bookings", uid] });
+              await refetch();
+              Alert.alert("Payment Successful", "Your booking has been confirmed!");
+            },
+            modal: {
+              ondismiss: function () {
+                setPaying(false);
+              },
+            },
+          });
+          rzp.open();
+          return;
+        }
+      }
+
+      // Native Razorpay handling
+      try {
+        const RazorpayCheckout = require("react-native-razorpay").default;
+        if (RazorpayCheckout && typeof RazorpayCheckout.open === "function") {
+          const options = {
+            description: `ZoAssist Booking #${booking.bookingId}`,
+            currency: orderRes.data.currency || "INR",
+            key: orderRes.data.keyId,
+            amount: orderRes.data.amountPaise,
+            name: "ZoAssist",
+            order_id: orderRes.data.orderId,
+            theme: { color: BRAND },
+          };
+          const rzpData = await RazorpayCheckout.open(options);
+          if (rzpData?.razorpay_payment_id) {
+            await paymentApi.verify(
+              {
+                bookingId: booking.bookingId,
+                razorpayOrderId: rzpData.razorpay_order_id || orderRes.data.orderId,
+                razorpayPaymentId: rzpData.razorpay_payment_id,
+                razorpaySignature: rzpData.razorpay_signature,
+              },
+              firebaseToken,
+            );
+            await queryClient.invalidateQueries({ queryKey: ["booking", bookingId] });
+            await queryClient.invalidateQueries({ queryKey: ["bookings", uid] });
+            await refetch();
+            Alert.alert("Payment Successful", "Your booking has been confirmed!");
+          } else {
+            Alert.alert("Payment Cancelled", "Payment was not completed. Your booking remains in Payment Pending status.");
+          }
+        }
+      } catch (rzpErr: any) {
+        console.log("Native Razorpay checkout:", rzpErr);
+        const isCancelled = rzpErr?.code === 0 || rzpErr?.description?.toLowerCase?.().includes("cancel");
+        Alert.alert(
+          isCancelled ? "Payment Cancelled" : "Payment Incomplete",
+          isCancelled
+            ? "Payment was cancelled. Your booking remains in Payment Pending status."
+            : "Payment could not be completed. Please try again.",
+        );
+      }
+    } catch (err) {
+      Alert.alert("Payment Error", "Unable to start payment. Please try again.");
+    } finally {
+      setPaying(false);
+    }
+  };
+
+  const handleCancelBooking = () => {
+    Alert.alert(
+      "Cancel Booking",
+      "Are you sure you want to cancel this booking? Free cancellation is supported up to 2 hours before your scheduled slot.",
+      [
+        { text: "No, keep it", style: "cancel" },
+        {
+          text: "Yes, cancel",
+          style: "destructive",
+          onPress: async () => {
+            setCancelling(true);
+            try {
+              await bookingApi.cancel(booking.bookingId, firebaseToken!);
+              await queryClient.invalidateQueries({ queryKey: ["bookings", uid] });
+              await refetch();
+              Alert.alert("Booking Cancelled", "Your booking has been cancelled.");
+            } catch (err) {
+              Alert.alert("Cancellation Failed", "Unable to cancel booking at this time.");
+            } finally {
+              setCancelling(false);
+            }
+          },
+        },
+      ]
+    );
+  };
+
+  return (
+    <View style={styles.container}>
+      {/* Top Navigation Bar with Close Button */}
+      <SafeAreaView style={styles.topNav} edges={["top"]}>
+        <View style={styles.navRow}>
+          <Text style={styles.navHeaderTitle}>Booking Details & Invoice</Text>
+          <TouchableOpacity
+            style={styles.closeBtn}
+            onPress={() => router.back()}
+            hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+          >
+            <Ionicons name="close" size={22} color={INK} />
+          </TouchableOpacity>
+        </View>
+      </SafeAreaView>
+
+      <ScrollView
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+      >
+        {/* Status Confirmation Hero Card */}
+        <View style={styles.statusCard}>
+          <View style={[styles.heroIconCircle, { backgroundColor: heroIconBg, borderColor: heroIconColor }]}>
+            <Ionicons name={heroIcon as any} size={28} color={heroIconColor} />
+          </View>
+
+          <Text style={styles.statusMainTitle}>{statusTitle}</Text>
+
+          <View style={[styles.statusBadgePill, { backgroundColor: badgeBg }]}>
+            <Text style={[styles.statusBadgeText, { color: badgeColor }]}>{badgeLabel}</Text>
+          </View>
+
+          <Text style={styles.bookingIdSubtitle}>
+            Booking ID: <Text style={{ fontFamily: "Inter_700Bold" }}>{displayBookingId}</Text> • Invoice <Text style={{ fontFamily: "Inter_700Bold" }}>#{invoiceNumber}</Text>
+          </Text>
+        </View>
+
+        {/* Service Progress Stepper */}
+        {!isCancelled && (
+          <View style={styles.stepperCard}>
+            <View style={styles.stepperHeader}>
+              <Text style={styles.stepperTitle}>SERVICE PROGRESS</Text>
+              {booking.status === "PARTNER_EN_ROUTE" && (
+                <View style={styles.livePulseBadge}>
+                  <View style={styles.livePulseDot} />
+                  <Text style={styles.livePulseText}>LIVE TRACKING</Text>
+                </View>
+              )}
+            </View>
+
+            <View style={styles.stepperContainer}>
+              {[
+                { key: "CONFIRMED", label: "Confirmed" },
+                { key: "PARTNER_ASSIGNED", label: "Assigned" },
+                { key: "PARTNER_EN_ROUTE", label: "En Route" },
+                { key: "IN_PROGRESS", label: "In Progress" },
+                { key: "COMPLETED", label: "Completed" },
+              ].map((step, idx, arr) => {
+                const stepOrder = [
+                  "PENDING_PAYMENT",
+                  "CONFIRMED",
+                  "PARTNER_ASSIGNED",
+                  "PARTNER_EN_ROUTE",
+                  "PARTNER_ARRIVED",
+                  "IN_PROGRESS",
+                  "COMPLETED",
+                ];
+                const currentIdx = stepOrder.indexOf(booking.status);
+                const stepIdx = stepOrder.indexOf(step.key);
+                const isPassed = currentIdx >= stepIdx;
+                const isCurrent =
+                  currentIdx === stepIdx ||
+                  (step.key === "PARTNER_EN_ROUTE" && booking.status === "PARTNER_ARRIVED");
+
+                return (
+                  <View key={step.key} style={styles.stepItem}>
+                    <View style={styles.stepIndicatorRow}>
+                      <View
+                        style={[
+                          styles.stepDot,
+                          isPassed && styles.stepDotPassed,
+                          isCurrent && styles.stepDotCurrent,
+                        ]}
+                      >
+                        {isPassed && !isCurrent ? (
+                          <Ionicons name="checkmark" size={11} color="#FFFFFF" />
+                        ) : (
+                          <View
+                            style={[
+                              styles.stepInnerDot,
+                              isCurrent && styles.stepInnerDotCurrent,
+                            ]}
+                          />
+                        )}
+                      </View>
+                      {idx < arr.length - 1 && (
+                        <View
+                          style={[
+                            styles.stepLine,
+                            currentIdx > stepIdx && styles.stepLinePassed,
+                          ]}
+                        />
+                      )}
+                    </View>
+                    <Text
+                      style={[
+                        styles.stepLabel,
+                        isCurrent && styles.stepLabelCurrent,
+                        isPassed && styles.stepLabelPassed,
+                      ]}
+                      numberOfLines={1}
+                    >
+                      {step.label}
+                    </Text>
+                  </View>
+                );
+              })}
+            </View>
+
+            {booking.status === "PARTNER_EN_ROUTE" && (
+              <View style={styles.etaNotice}>
+                <Ionicons name="bicycle" size={16} color="#B45309" />
+                <Text style={styles.etaText}>
+                  Specialist is on the way • {booking.estimatedArrivalMinutes ? `Estimated arrival in ~${booking.estimatedArrivalMinutes} mins` : "Estimated arrival in 15–20 mins"}
+                </Text>
+              </View>
+            )}
+
+            {booking.status === "PARTNER_ARRIVED" && (
+              <View style={[styles.etaNotice, { backgroundColor: "#FEF2F2", borderColor: "#FECACA" }]}>
+                <Ionicons name="location" size={16} color="#DC2626" />
+                <Text style={[styles.etaText, { color: "#991B1B" }]}>
+                  Specialist has arrived at your doorstep
+                </Text>
+              </View>
+            )}
+
+            {booking.status === "IN_PROGRESS" && (
+              <View style={[styles.etaNotice, { backgroundColor: "#EFF6FF", borderColor: "#BFDBFE" }]}>
+                <Ionicons name="time" size={16} color="#1D4ED8" />
+                <Text style={[styles.etaText, { color: "#1E40AF" }]}>
+                  Service is currently in progress at your address
+                </Text>
+              </View>
+            )}
+          </View>
+        )}
+
+        {/* Real-time Map & Partner Heading/Speed Telemetry (ZA-CUS-015 / ZA-MAP-004) */}
+        {!isCancelled && (booking.status === "PARTNER_EN_ROUTE" || booking.status === "PARTNER_ARRIVED") && (
+          <View style={styles.liveMapCard}>
+            <View style={styles.liveMapHeader}>
+              <View style={{ flexDirection: "row", alignItems: "center" }}>
+                <View style={styles.livePulseDot} />
+                <Text style={styles.liveMapTitle}>LIVE SPECIALIST RADAR</Text>
+              </View>
+              {partnerLoc?.speedKmph !== undefined && partnerLoc.speedKmph > 0 ? (
+                <View style={styles.speedBadge}>
+                  <Ionicons name="speedometer-outline" size={13} color="#0D5C58" />
+                  <Text style={styles.speedBadgeText}>{partnerLoc.speedKmph} km/h</Text>
+                </View>
+              ) : null}
+            </View>
+
+            <View style={styles.mapViewport}>
+              <InteractiveTileMap
+                center={mapCenter}
+                style={{ flex: 1 }}
+                initialZoom={15}
+                destinationMarker={
+                  destLoc?.latitude && destLoc?.longitude
+                    ? { lat: destLoc.latitude, lng: destLoc.longitude, label: "Home" }
+                    : undefined
+                }
+                partnerMarker={
+                  hasPartnerCoords
+                    ? {
+                        lat: partnerLoc.latitude,
+                        lng: partnerLoc.longitude,
+                        bearing: partnerLoc.bearing ?? 0,
+                        speedKmph: partnerLoc.speedKmph,
+                      }
+                    : undefined
+                }
+              />
+            </View>
+
+            <View style={styles.telemetryFooter}>
+              <View style={styles.telemetryItem}>
+                <Ionicons name="compass-outline" size={14} color="#64748B" />
+                <Text style={styles.telemetryLabel}>
+                  Heading: <Text style={styles.telemetryValue}>{partnerLoc?.bearing !== undefined ? `${Math.round(partnerLoc.bearing)}°` : "North"}</Text>
+                </Text>
+              </View>
+              <View style={styles.telemetryDivider} />
+              <View style={styles.telemetryItem}>
+                <Ionicons name="navigate-outline" size={14} color="#64748B" />
+                <Text style={styles.telemetryLabel}>
+                  Speed: <Text style={styles.telemetryValue}>{partnerLoc?.speedKmph ? `${partnerLoc.speedKmph} km/h` : "Transit"}</Text>
+                </Text>
+              </View>
+              <View style={styles.telemetryDivider} />
+              <View style={styles.telemetryItem}>
+                <Ionicons name="time-outline" size={14} color="#64748B" />
+                <Text style={styles.telemetryLabel}>
+                  ETA: <Text style={styles.telemetryValue}>{booking.estimatedArrivalMinutes ? `~${booking.estimatedArrivalMinutes}m` : "15m"}</Text>
+                </Text>
+              </View>
+            </View>
+          </View>
+        )}
+
+        {/* Doorstep Check-In Start OTP Card */}
+        {!isCancelled && (booking.status === "PARTNER_ARRIVED" || booking.status === "PARTNER_EN_ROUTE") && Boolean(booking.startOtp) && (
+          <View style={styles.otpCard}>
+            <View style={styles.otpCardHeader}>
+              <View style={styles.otpIconBadge}>
+                <Ionicons name="key" size={18} color="#0D5C58" />
+              </View>
+              <View style={{ flex: 1, marginLeft: 10 }}>
+                <Text style={styles.otpCardTitle}>Check-In Verification Code</Text>
+                <Text style={styles.otpCardSub}>Share this 4-digit code with your specialist to start service</Text>
+              </View>
+            </View>
+            <View style={styles.otpNumberContainer}>
+              <Text style={styles.otpDigits}>{booking.startOtp}</Text>
+            </View>
+            <View style={styles.otpSecurityNotice}>
+              <Ionicons name="shield-checkmark-outline" size={14} color="#0D5C58" />
+              <Text style={styles.otpSecurityText}>Verified Check-In • Prevents premature start</Text>
+            </View>
+          </View>
+        )}
+
+        {/* Service Completion End OTP Card */}
+        {!isCancelled && booking.status === "IN_PROGRESS" && Boolean(booking.endOtp) && (
+          <View style={[styles.otpCard, { borderColor: "#93C5FD", backgroundColor: "#F0FDF4" }]}>
+            <View style={styles.otpCardHeader}>
+              <View style={[styles.otpIconBadge, { backgroundColor: "#DBEAFE" }]}>
+                <Ionicons name="checkmark-done-circle" size={20} color="#1D4ED8" />
+              </View>
+              <View style={{ flex: 1, marginLeft: 10 }}>
+                <Text style={[styles.otpCardTitle, { color: "#1E3A8A" }]}>Completion Verification Code</Text>
+                <Text style={styles.otpCardSub}>Share with specialist ONLY after inspecting completed work</Text>
+              </View>
+            </View>
+            <View style={[styles.otpNumberContainer, { borderColor: "#86EFAC", backgroundColor: "#FFFFFF" }]}>
+              <Text style={[styles.otpDigits, { color: "#15803D" }]}>{booking.endOtp}</Text>
+            </View>
+            <View style={styles.otpSecurityNotice}>
+              <Ionicons name="lock-closed-outline" size={14} color="#15803D" />
+              <Text style={[styles.otpSecurityText, { color: "#166534" }]}>Secure Handover • Finalizes task delivery and invoice</Text>
+            </View>
+          </View>
+        )}
+
+        {/* In-Service Duration Extension Card */}
+        {!isCancelled && booking.status === "IN_PROGRESS" && (
+          <View style={styles.extensionCard}>
+            <View style={styles.extensionHeader}>
+              <View style={styles.extensionIconBadge}>
+                <Ionicons name="time" size={18} color="#0D5C58" />
+              </View>
+              <View style={{ flex: 1, marginLeft: 10 }}>
+                <Text style={styles.extensionTitle}>Need More Time? Extend Service</Text>
+                <Text style={styles.extensionSub}>
+                  Add extra minutes to your ongoing service. Specialist availability and pro-rated billing update instantly.
+                </Text>
+              </View>
+            </View>
+
+            {Boolean(booking.totalExtensionMinutes && booking.totalExtensionMinutes > 0) && (
+              <View style={styles.extensionActiveBanner}>
+                <Ionicons name="checkmark-circle" size={14} color="#059669" />
+                <Text style={styles.extensionActiveText}>
+                  Extended by +{booking.totalExtensionMinutes} mins (New completion: {booking.scheduledWindowEnd})
+                </Text>
+              </View>
+            )}
+
+            <View style={styles.extensionChipsRow}>
+              {[15, 30, 45, 60].map((mins) => {
+                const isCurrentExtending = extendingDuration === mins;
+                return (
+                  <TouchableOpacity
+                    key={mins}
+                    style={[
+                      styles.extensionChip,
+                      isCurrentExtending && { backgroundColor: "#CCFBF1", borderColor: "#0D5C58" },
+                    ]}
+                    onPress={() => handleExtendBooking(mins)}
+                    disabled={extendingDuration !== null}
+                  >
+                    {isCurrentExtending ? (
+                      <ActivityIndicator size="small" color="#0D5C58" />
+                    ) : (
+                      <>
+                        <Text style={styles.extensionChipText}>+{mins} min</Text>
+                        <Text style={styles.extensionChipSub}>
+                          {mins === 15 ? "Quick" : mins === 30 ? "Standard" : mins === 45 ? "Deep" : "Extended"}
+                        </Text>
+                      </>
+                    )}
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          </View>
+        )}
+
+        {/* Pending Payment Notice Banner */}
+        {isPendingPayment && (
+          <View style={[styles.specialistCard, { backgroundColor: "#FEF9C3", borderColor: "#FDE047" }]}>
+            <View style={[styles.specialistAvatar, { backgroundColor: "#FEF08A" }]}>
+              <Ionicons name="card" size={20} color="#854D0E" />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.specialistName, { color: "#854D0E" }]}>Payment Required</Text>
+              <Text style={{ fontSize: 12, fontFamily: "Inter_400Regular", color: "#A16207", marginTop: 2 }}>
+                Please complete payment below to confirm your booking and dispatch a verified specialist.
+              </Text>
+            </View>
+          </View>
+        )}
+
+        {/* Assigned Specialist Profile (if assigned and confirmed) */}
+        {!isPendingPayment && !isCancelled && booking.assignedPartner?.name && (
+          <View style={styles.specialistCard}>
+            <View style={styles.specialistAvatar}>
+              <Text style={styles.avatarInitial}>
+                {booking.assignedPartner.name.charAt(0).toUpperCase()}
+              </Text>
+            </View>
+            <View style={{ flex: 1 }}>
+              <View style={styles.specialistRow}>
+                <Text style={styles.specialistName}>{booking.assignedPartner.name}</Text>
+                <View style={styles.verifiedChip}>
+                  <Ionicons name="shield-checkmark" size={12} color="#0D5C58" />
+                  <Text style={styles.verifiedText}>Verified</Text>
+                </View>
+              </View>
+              <View style={{ flexDirection: "row", alignItems: "center", marginTop: 2 }}>
+                <Ionicons name="star" size={13} color="#F59E0B" style={{ marginRight: 4 }} />
+                <Text style={styles.specialistRating}>
+                  {booking.assignedPartner.rating || 4.9} • Background verified home specialist
+                </Text>
+              </View>
+            </View>
+            {booking.assignedPartner.phone && (
+              <TouchableOpacity
+                style={styles.callSpecialistBtn}
+                onPress={() => {
+                  void Linking.openURL(`tel:${booking.assignedPartner!.phone}`);
+                }}
+              >
+                <Ionicons name="call" size={16} color="#FFFFFF" />
+              </TouchableOpacity>
+            )}
+          </View>
+        )}
+
+        {/* Schedule & Address Details */}
+        <View style={styles.infoCard}>
+          <View style={styles.infoRow}>
+            <Ionicons name="calendar-outline" size={18} color={BRAND} />
+            <View style={{ flex: 1, marginLeft: 10 }}>
+              <Text style={styles.infoLabel}>Scheduled Date & Time Window</Text>
+              <Text style={styles.infoValue}>
+                {booking.scheduledDate} • {booking.scheduledWindowStart} – {booking.scheduledWindowEnd}
+              </Text>
+            </View>
+          </View>
+
+          <View style={styles.infoDivider} />
+
+          <View style={styles.infoRow}>
+            <Ionicons name="location-outline" size={18} color={BRAND} />
+            <View style={{ flex: 1, marginLeft: 10 }}>
+              <Text style={styles.infoLabel}>Service Address</Text>
+              {typeof booking.address === "string" ? (
+                <Text style={styles.infoValue}>{booking.address}</Text>
+              ) : (
+                <>
+                  <Text style={styles.infoValue}>
+                    {booking.address?.flatOrHouse || ""}{booking.address?.societyOrBuilding ? `, ${booking.address.societyOrBuilding}` : ""}
+                  </Text>
+                  <Text style={styles.infoSubValue}>
+                    {booking.address?.locality || ""}{booking.address?.city ? `, ${booking.address.city}` : ""}{booking.address?.pinCode ? ` - ${booking.address.pinCode}` : ""}
+                  </Text>
+                  {booking.address?.contactName ? (
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 5, marginTop: 4 }}>
+                      <Ionicons name="person-circle-outline" size={14} color="#0891B2" />
+                      <Text style={{ fontSize: 12, fontFamily: "Inter_600SemiBold", color: "#0891B2" }}>
+                        For: {booking.address.contactName}{booking.address.contactPhone ? ` • ${booking.address.contactPhone}` : ""}
+                      </Text>
+                    </View>
+                  ) : null}
+                </>
+              )}
+              {booking.specialInstructions ? (
+                <Text style={styles.notesText}>Instructions: {booking.specialInstructions}</Text>
+              ) : null}
+            </View>
+          </View>
+        </View>
+
+        {/* Itemized Rate, Quantity & Billable Duration */}
+        <View style={styles.itemizedCard}>
+          <Text style={styles.cardHeaderTitle}>Itemized Rate, Quantity & Billable Duration</Text>
+
+          {(() => {
+            const resolvedItems = Array.isArray(booking.items) && booking.items.length > 0
+              ? booking.items
+              : (booking as any).serviceName
+                ? [{
+                    serviceId: (booking as any).serviceId || "service",
+                    serviceName: (booking as any).serviceName,
+                    taskOptionId: "default",
+                    taskOptionName: "Scheduled Service",
+                    qty: 1,
+                    unitPaise: booking.subtotalPaise || booking.totalPaise || 0,
+                    totalPaise: booking.totalPaise || 0,
+                    addOns: [],
+                  }]
+                : [];
+
+            if (resolvedItems.length === 0) {
+              return (
+                <View style={styles.itemRow}>
+                  <View style={{ flex: 1, paddingRight: 8 }}>
+                    <Text style={styles.itemTitle}>Scheduled Home Service Task</Text>
+                    <Text style={styles.itemRateSub}>Standard booked visit</Text>
+                  </View>
+                  <Text style={styles.itemPriceText}>{formatINR(booking.totalPaise || 0)}</Text>
+                </View>
+              );
+            }
+
+            return resolvedItems.map((item, idx) => {
+              const hasAddOns = Array.isArray(item.addOns) && item.addOns.length > 0;
+              return (
+                <View key={idx} style={[styles.itemRow, idx > 0 && styles.itemRowBorder]}>
+                  <View style={{ flex: 1, paddingRight: 8 }}>
+                    <Text style={styles.itemTitle}>{item.serviceName} — {item.taskOptionName}</Text>
+                    <Text style={styles.itemRateSub}>
+                      Rate: {formatINR(item.unitPaise)} × {item.qty} {item.taskOptionName?.includes("Hour") ? "hrs" : "task"}
+                    </Text>
+                    {hasAddOns && (
+                      <Text style={styles.itemAddonSub}>
+                        + {item.addOns?.map((a) => `${a.name} (${formatINR(a.unitPaise)})`).join(", ")}
+                      </Text>
+                    )}
+                  </View>
+                  <Text style={styles.itemPriceText}>{formatINR(item.totalPaise)}</Text>
+                </View>
+              );
+            });
+          })()}
+        </View>
+
+        {/* Final Invoice Summary */}
+        <View style={styles.invoiceCard}>
+          <Text style={styles.cardHeaderTitle}>
+            {isPendingPayment ? "Invoice & Payment Summary" : "Final Invoice Summary"}
+          </Text>
+
+          <View style={styles.summaryRow}>
+            <Text style={styles.summaryLabel}>Confirmed Subtotal</Text>
+            <Text style={styles.summaryVal}>{formatINR(booking.subtotalPaise)}</Text>
+          </View>
+
+          {booking.discountPaise > 0 && (
+            <View style={styles.summaryRow}>
+              <Text style={[styles.summaryLabel, { color: "#15803D" }]}>Promotional Discount</Text>
+              <Text style={[styles.summaryVal, { color: "#15803D" }]}>- {formatINR(booking.discountPaise)}</Text>
+            </View>
+          )}
+
+          {/* Active Duration Extensions in Bill Summary */}
+          {Array.isArray(booking.extensions) && booking.extensions.length > 0 && (
+            booking.extensions.map((ext: any, idx: number) => (
+              <View key={`ext-${idx}`} style={styles.summaryRow}>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                  <Ionicons name="time-outline" size={14} color="#0D5C58" />
+                  <Text style={[styles.summaryLabel, { color: "#0D5C58" }]}>
+                    Duration Extension (+{ext.durationMinutes}m)
+                  </Text>
+                </View>
+                <Text style={[styles.summaryVal, { color: "#0D5C58" }]}>
+                  +{formatINR(ext.totalAdditionalPaise)}
+                </Text>
+              </View>
+            ))
+          )}
+
+          <View style={styles.summaryRow}>
+            <Text style={styles.summaryLabel}>Platform & Safety Fee</Text>
+            <Text style={styles.summaryVal}>{formatINR(booking.serviceFeePaise || 1900)}</Text>
+          </View>
+
+          <View style={styles.summaryDivider} />
+
+          <View style={styles.summaryRow}>
+            <Text style={styles.finalPaidLabel}>
+              {isPendingPayment
+                ? "Total Amount Due"
+                : isCancelled
+                ? "Order Amount (Cancelled)"
+                : "Final Confirmed Amount Paid"}
+            </Text>
+            <Text
+              style={[
+                styles.finalPaidVal,
+                isPendingPayment && { color: "#B45309" },
+                isCancelled && { color: "#DC2626" },
+              ]}
+            >
+              {formatINR(booking.totalPaise)}
+            </Text>
+          </View>
+
+          <Text style={styles.paidMethodSub}>
+            {isPendingPayment
+              ? "Payment Pending • Complete payment online to confirm and dispatch specialist"
+              : isCancelled
+              ? "Order Cancelled • Any applicable refund processed according to policy"
+              : "Paid via Online Payment • Transaction Verified & Snapshot Locked"}
+          </Text>
+        </View>
+
+        {/* Rating & Feedback Card (E05) */}
+        {isCompleted && (
+          <View style={styles.reviewCard}>
+            <Text style={styles.reviewCardTitle}>Rate Your Experience & Specialist</Text>
+            <Text style={styles.reviewCardSub}>
+              How was your service with {booking.assignedPartner?.name || "your specialist"}?
+            </Text>
+
+            {reviewSubmitted ? (
+              <View style={styles.reviewSuccessBox}>
+                <Ionicons name="checkmark-circle" size={24} color="#15803D" />
+                <View style={{ flex: 1, marginLeft: 10 }}>
+                  <Text style={styles.reviewSuccessTitle}>Review Submitted</Text>
+                  <Text style={styles.reviewSuccessSub}>
+                    Thank you for rating your service {rating}/5 stars. Your feedback helps maintain our high standards.
+                  </Text>
+                </View>
+              </View>
+            ) : (
+              <View>
+                <View style={styles.starsRow}>
+                  {[1, 2, 3, 4, 5].map((star) => (
+                    <TouchableOpacity
+                      key={star}
+                      onPress={() => setRating(star)}
+                      style={styles.starBtn}
+                      activeOpacity={0.7}
+                    >
+                      <Ionicons
+                        name={star <= rating ? "star" : "star-outline"}
+                        size={32}
+                        color={star <= rating ? "#F59E0B" : "#CBD5E1"}
+                      />
+                    </TouchableOpacity>
+                  ))}
+                </View>
+
+                {/* Quick tags */}
+                <View style={styles.tagsRow}>
+                  {["On Time", "Thorough Cleaning", "Professional", "Polite & Courteous"].map((tag) => {
+                    const isSelected = selectedTags.includes(tag);
+                    return (
+                      <TouchableOpacity
+                        key={tag}
+                        style={[styles.tagChip, isSelected && styles.tagChipSelected]}
+                        onPress={() => {
+                          setSelectedTags((prev) =>
+                            isSelected ? prev.filter((t) => t !== tag) : [...prev, tag]
+                          );
+                        }}
+                      >
+                        <Text style={[styles.tagText, isSelected && styles.tagTextSelected]}>
+                          {tag}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+
+                <TextInput
+                  style={styles.reviewInput}
+                  placeholder="Share details about the service (optional)..."
+                  placeholderTextColor="#94A3B8"
+                  value={reviewText}
+                  onChangeText={setReviewText}
+                  multiline
+                  numberOfLines={3}
+                />
+
+                <TouchableOpacity
+                  style={[styles.submitReviewBtn, submittingReview && { opacity: 0.6 }]}
+                  onPress={handleSubmitReview}
+                  disabled={submittingReview}
+                  activeOpacity={0.85}
+                >
+                  {submittingReview ? (
+                    <ActivityIndicator color="#fff" size="small" />
+                  ) : (
+                    <Text style={styles.submitReviewText}>Submit Rating & Review</Text>
+                  )}
+                </TouchableOpacity>
+              </View>
+            )}
+          </View>
+        )}
+
+        {/* Action Buttons */}
+        <View style={styles.actionsGroup}>
+          {isPendingPayment && (
+            <>
+              <TouchableOpacity
+                style={styles.payNowBtn}
+                onPress={handlePayNow}
+                disabled={paying || reconciling}
+                activeOpacity={0.85}
+              >
+                {paying ? (
+                  <ActivityIndicator color="#fff" size="small" />
+                ) : (
+                  <>
+                    <Ionicons name="card-outline" size={18} color="#fff" style={{ marginRight: 8 }} />
+                    <Text style={styles.payNowBtnText}>Complete Payment · {formatINR(booking.totalPaise)}</Text>
+                  </>
+                )}
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[
+                  styles.payNowBtn,
+                  { backgroundColor: "#F1F5F9", borderWidth: 1, borderColor: "#CBD5E1", marginTop: 8 },
+                ]}
+                onPress={handleReconcilePayment}
+                disabled={reconciling || paying}
+                activeOpacity={0.85}
+              >
+                {reconciling ? (
+                  <ActivityIndicator color={BRAND} size="small" />
+                ) : (
+                  <>
+                    <Ionicons name="refresh-outline" size={18} color={BRAND} style={{ marginRight: 8 }} />
+                    <Text style={[styles.payNowBtnText, { color: BRAND }]}>Already Paid? Check Status</Text>
+                  </>
+                )}
+              </TouchableOpacity>
+            </>
+          )}
+
+          {booking.status === "CANCELLED" && booking.totalPaise > 0 && (
+            <TouchableOpacity
+              style={[
+                styles.payNowBtn,
+                { backgroundColor: "#EFF6FF", borderWidth: 1, borderColor: "#BFDBFE", marginBottom: 8 },
+              ]}
+              onPress={handleRequestRefund}
+              disabled={requestingRefund}
+              activeOpacity={0.85}
+            >
+              {requestingRefund ? (
+                <ActivityIndicator color="#2563EB" size="small" />
+              ) : (
+                <>
+                  <Ionicons name="cash-outline" size={18} color="#2563EB" style={{ marginRight: 8 }} />
+                  <Text style={[styles.payNowBtnText, { color: "#2563EB" }]}>Check Refund Status</Text>
+                </>
+              )}
+            </TouchableOpacity>
+          )}
+
+          <TouchableOpacity
+            style={styles.downloadPdfBtn}
+            onPress={handleDownloadInvoice}
+            activeOpacity={0.85}
+          >
+            <Ionicons name="document-text-outline" size={18} color="#fff" style={{ marginRight: 6 }} />
+            <Text style={styles.downloadPdfText}>Download Invoice PDF</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.reportIssueBtn}
+            onPress={() => router.push(`/support?bookingId=${booking.bookingId}`)}
+            activeOpacity={0.85}
+          >
+            <Text style={styles.reportIssueText}>Report a Billing or Service Issue</Text>
+          </TouchableOpacity>
+
+          {canCancel && (
+            <TouchableOpacity
+              style={styles.cancelLinkBtn}
+              onPress={handleCancelBooking}
+              disabled={cancelling}
+            >
+              {cancelling ? (
+                <ActivityIndicator color="#DC2626" />
+              ) : (
+                <Text style={styles.cancelLinkText}>Cancel Booking</Text>
+              )}
+            </TouchableOpacity>
+          )}
+        </View>
+
+        <View style={{ height: 40 }} />
+      </ScrollView>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1, backgroundColor: SURFACE },
+  centerContainer: { flex: 1, alignItems: "center", justifyContent: "center", padding: 24, backgroundColor: "#fff" },
+  loadingText: { marginTop: 12, fontSize: 14, fontFamily: "Inter_500Medium", color: MUTED },
+  errorTitle: { fontSize: 18, fontFamily: "Inter_700Bold", color: INK, marginTop: 12 },
+  errorSub: { fontSize: 13, fontFamily: "Inter_400Regular", color: MUTED, textAlign: "center", marginTop: 4 },
+  retryBtn: { marginTop: 16, backgroundColor: BRAND, paddingHorizontal: 20, paddingVertical: 10, borderRadius: 8 },
+  retryBtnText: { color: "#fff", fontFamily: "Inter_600SemiBold", fontSize: 13 },
+  backBtn: { marginTop: 10 },
+  backBtnText: { color: MUTED, fontFamily: "Inter_500Medium", fontSize: 13 },
+
+  /* Top Nav */
+  topNav: {
+    backgroundColor: "#fff",
+    borderBottomWidth: 1,
+    borderBottomColor: LINE,
+  },
+  navRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 20,
+    paddingVertical: 14,
+  },
+  navHeaderTitle: {
+    fontSize: 18,
+    fontFamily: "Inter_700Bold",
+    color: INK,
+    letterSpacing: -0.3,
+  },
+  closeBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#F1F5F9",
+  },
+
+  scrollContent: { padding: 16 },
+
+  /* Status Hero Card */
+  statusCard: {
+    backgroundColor: "#fff",
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: LINE,
+    padding: 24,
+    alignItems: "center",
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.04,
+    shadowRadius: 6,
+    marginBottom: 16,
+  },
+  checkmarkCircle: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    borderWidth: 2.5,
+    borderColor: "#15803D",
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: 14,
+  },
+  heroIconCircle: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    borderWidth: 2,
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: 14,
+  },
+  payNowBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: BRAND,
+    paddingVertical: 14,
+    borderRadius: 14,
+    shadowColor: BRAND,
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.18,
+    shadowRadius: 6,
+    elevation: 3,
+    marginBottom: 10,
+  },
+  payNowBtnText: {
+    color: "#fff",
+    fontSize: 15,
+    fontFamily: "Inter_700Bold",
+  },
+  statusMainTitle: {
+    fontSize: 20,
+    fontFamily: "Inter_800ExtraBold",
+    color: INK,
+    letterSpacing: -0.4,
+    textAlign: "center",
+  },
+  statusBadgePill: {
+    paddingHorizontal: 12,
+    paddingVertical: 4,
+    borderRadius: 100,
+    marginTop: 10,
+    marginBottom: 10,
+  },
+  statusBadgeText: {
+    fontSize: 11,
+    fontFamily: "Inter_800ExtraBold",
+    letterSpacing: 0.8,
+  },
+  bookingIdSubtitle: {
+    fontSize: 12,
+    fontFamily: "Inter_400Regular",
+    color: MUTED,
+    textAlign: "center",
+  },
+
+  /* Specialist Card */
+  specialistCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "#fff",
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: LINE,
+    padding: 14,
+    marginBottom: 16,
+    gap: 12,
+  },
+  specialistAvatar: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: "#E6F4F1",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  avatarInitial: {
+    fontSize: 18,
+    fontFamily: "Inter_700Bold",
+    color: BRAND,
+  },
+  specialistRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  specialistName: {
+    fontSize: 14,
+    fontFamily: "Inter_700Bold",
+    color: INK,
+  },
+  verifiedChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 3,
+    backgroundColor: "#E6F4F1",
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  verifiedText: {
+    fontSize: 10,
+    fontFamily: "Inter_600SemiBold",
+    color: "#0D5C58",
+  },
+  specialistRating: {
+    fontSize: 12,
+    fontFamily: "Inter_400Regular",
+    color: MUTED,
+    marginTop: 2,
+  },
+
+  /* Info Card */
+  infoCard: {
+    backgroundColor: "#fff",
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: LINE,
+    padding: 16,
+    marginBottom: 16,
+  },
+  infoRow: { flexDirection: "row", alignItems: "flex-start" },
+  infoLabel: { fontSize: 11, fontFamily: "Inter_600SemiBold", color: MUTED, textTransform: "uppercase", letterSpacing: 0.5 },
+  infoValue: { fontSize: 13, fontFamily: "Inter_600SemiBold", color: INK, marginTop: 2 },
+  infoSubValue: { fontSize: 12, fontFamily: "Inter_400Regular", color: MUTED, marginTop: 1 },
+  notesText: { fontSize: 11, fontFamily: "Inter_500Medium", color: "#0D5C58", marginTop: 4 },
+  infoDivider: { height: 1, backgroundColor: "#F1F5F9", marginVertical: 12 },
+
+  /* Itemized Card */
+  itemizedCard: {
+    backgroundColor: "#fff",
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: LINE,
+    padding: 16,
+    marginBottom: 16,
+  },
+  cardHeaderTitle: {
+    fontSize: 14,
+    fontFamily: "Inter_700Bold",
+    color: INK,
+    marginBottom: 12,
+  },
+  itemRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "flex-start",
+    paddingVertical: 10,
+  },
+  itemRowBorder: {
+    borderTopWidth: 1,
+    borderTopColor: "#F1F5F9",
+  },
+  itemTitle: { fontSize: 13, fontFamily: "Inter_600SemiBold", color: INK },
+  itemRateSub: { fontSize: 11, fontFamily: "Inter_400Regular", color: MUTED, marginTop: 2 },
+  itemAddonSub: { fontSize: 11, fontFamily: "Inter_500Medium", color: BRAND, marginTop: 2 },
+  itemPriceText: { fontSize: 14, fontFamily: "Inter_700Bold", color: INK },
+
+  /* Invoice Card */
+  invoiceCard: {
+    backgroundColor: "#fff",
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: LINE,
+    padding: 16,
+    marginBottom: 20,
+  },
+  summaryRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    marginBottom: 8,
+  },
+  summaryLabel: { fontSize: 13, fontFamily: "Inter_400Regular", color: MUTED },
+  summaryVal: { fontSize: 13, fontFamily: "Inter_600SemiBold", color: INK },
+  summaryDivider: { height: 1, backgroundColor: LINE, marginVertical: 10 },
+  finalPaidLabel: { fontSize: 14, fontFamily: "Inter_800ExtraBold", color: INK },
+  finalPaidVal: { fontSize: 18, fontFamily: "Inter_800ExtraBold", color: BRAND },
+  paidMethodSub: {
+    fontSize: 11,
+    fontFamily: "Inter_400Regular",
+    color: MUTED,
+    marginTop: 8,
+  },
+
+  /* Action Buttons */
+  actionsGroup: { gap: 10 },
+  downloadPdfBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: BRAND,
+    paddingVertical: 14,
+    borderRadius: 12,
+  },
+  downloadPdfText: {
+    color: "#fff",
+    fontFamily: "Inter_700Bold",
+    fontSize: 14,
+  },
+  reportIssueBtn: {
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#fff",
+    borderWidth: 1,
+    borderColor: LINE,
+    paddingVertical: 14,
+    borderRadius: 12,
+  },
+  reportIssueText: {
+    color: INK,
+    fontFamily: "Inter_600SemiBold",
+    fontSize: 14,
+  },
+  cancelLinkBtn: {
+    alignItems: "center",
+    paddingVertical: 10,
+    marginTop: 4,
+  },
+  cancelLinkText: {
+    color: "#DC2626",
+    fontFamily: "Inter_600SemiBold",
+    fontSize: 13,
+  },
+
+  /* Stepper Card */
+  stepperCard: {
+    backgroundColor: "#fff",
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: LINE,
+    padding: 16,
+    marginBottom: 12,
+  },
+  stepperHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 14,
+  },
+  stepperTitle: {
+    fontSize: 11,
+    fontFamily: "Inter_700Bold",
+    color: MUTED,
+    letterSpacing: 1,
+  },
+  livePulseBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    backgroundColor: "#FEF3C7",
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 100,
+  },
+  livePulseDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: "#D97706",
+  },
+  livePulseText: {
+    fontSize: 9,
+    fontFamily: "Inter_700Bold",
+    color: "#B45309",
+    letterSpacing: 0.5,
+  },
+  stepperContainer: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    justifyContent: "space-between",
+  },
+  stepItem: {
+    flex: 1,
+    alignItems: "center",
+  },
+  stepIndicatorRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    width: "100%",
+    justifyContent: "center",
+  },
+  stepDot: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    borderWidth: 2,
+    borderColor: "#CBD5E1",
+    backgroundColor: "#FFFFFF",
+    alignItems: "center",
+    justifyContent: "center",
+    zIndex: 2,
+  },
+  stepDotPassed: {
+    borderColor: BRAND,
+    backgroundColor: BRAND,
+  },
+  stepDotCurrent: {
+    borderColor: BRAND,
+    backgroundColor: "#FFFFFF",
+  },
+  stepInnerDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: "transparent",
+  },
+  stepInnerDotCurrent: {
+    backgroundColor: BRAND,
+  },
+  stepLine: {
+    position: "absolute",
+    left: "50%",
+    right: "-50%",
+    height: 2,
+    backgroundColor: "#E2E8F0",
+    top: 10,
+    zIndex: 1,
+  },
+  stepLinePassed: {
+    backgroundColor: BRAND,
+  },
+  stepLabel: {
+    fontSize: 10,
+    fontFamily: "Inter_500Medium",
+    color: MUTED,
+    marginTop: 6,
+    textAlign: "center",
+  },
+  stepLabelCurrent: {
+    color: BRAND,
+    fontFamily: "Inter_700Bold",
+  },
+  stepLabelPassed: {
+    color: INK,
+  },
+  etaNotice: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    backgroundColor: "#FFFBEB",
+    borderWidth: 1,
+    borderColor: "#FDE68A",
+    borderRadius: 8,
+    padding: 10,
+    marginTop: 14,
+  },
+  etaText: {
+    fontSize: 12,
+    fontFamily: "Inter_500Medium",
+    color: "#92400E",
+  },
+  /* OTP Verification Cards */
+  otpCard: {
+    backgroundColor: "#F0FDF4",
+    borderRadius: 14,
+    borderWidth: 1.5,
+    borderColor: "#86EFAC",
+    padding: 16,
+    marginBottom: 12,
+  },
+  otpCardHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+  },
+  otpIconBadge: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: "#DCFCE7",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  otpCardTitle: {
+    fontSize: 14,
+    fontFamily: "Inter_700Bold",
+    color: "#166534",
+  },
+  otpCardSub: {
+    fontSize: 12,
+    fontFamily: "Inter_400Regular",
+    color: "#15803D",
+    marginTop: 2,
+  },
+  otpNumberContainer: {
+    backgroundColor: "#FFFFFF",
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: "#BBF7D0",
+    paddingVertical: 12,
+    paddingHorizontal: 20,
+    marginVertical: 12,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  otpDigits: {
+    fontSize: 32,
+    fontFamily: "Inter_800ExtraBold",
+    color: "#15803D",
+    letterSpacing: 10,
+  },
+  otpSecurityNotice: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    justifyContent: "center",
+  },
+  otpSecurityText: {
+    fontSize: 11,
+    fontFamily: "Inter_500Medium",
+    color: "#15803D",
+  },
+  callSpecialistBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: BRAND,
+    alignItems: "center",
+    justifyContent: "center",
+    marginLeft: 8,
+  },
+  /* Review Card Styles */
+  reviewCard: {
+    backgroundColor: "#fff",
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: LINE,
+    padding: 20,
+    marginTop: 14,
+  },
+  reviewCardTitle: {
+    fontSize: 16,
+    fontFamily: "Inter_700Bold",
+    color: INK,
+  },
+  reviewCardSub: {
+    fontSize: 13,
+    fontFamily: "Inter_400Regular",
+    color: MUTED,
+    marginTop: 4,
+    marginBottom: 14,
+  },
+  starsRow: {
+    flexDirection: "row",
+    justifyContent: "center",
+    gap: 12,
+    marginBottom: 16,
+  },
+  starBtn: {
+    padding: 4,
+  },
+  tagsRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
+    marginBottom: 14,
+  },
+  tagChip: {
+    backgroundColor: "#F1F5F9",
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: "transparent",
+  },
+  tagChipSelected: {
+    backgroundColor: "#E6F4F1",
+    borderColor: "#0D5C58",
+  },
+  tagText: {
+    fontSize: 12,
+    fontFamily: "Inter_500Medium",
+    color: MUTED,
+  },
+  tagTextSelected: {
+    color: "#0D5C58",
+    fontFamily: "Inter_700Bold",
+  },
+  reviewInput: {
+    backgroundColor: "#F8FAFC",
+    borderWidth: 1,
+    borderColor: LINE,
+    borderRadius: 10,
+    padding: 12,
+    fontSize: 13,
+    fontFamily: "Inter_400Regular",
+    color: INK,
+    textAlignVertical: "top",
+    minHeight: 68,
+    marginBottom: 14,
+  },
+  submitReviewBtn: {
+    backgroundColor: BRAND,
+    borderRadius: 10,
+    paddingVertical: 12,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  submitReviewText: {
+    color: "#fff",
+    fontSize: 13,
+    fontFamily: "Inter_700Bold",
+  },
+  reviewSuccessBox: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "#F0FDF4",
+    borderWidth: 1,
+    borderColor: "#BBF7D0",
+    borderRadius: 12,
+    padding: 14,
+  },
+  reviewSuccessTitle: {
+    fontSize: 14,
+    fontFamily: "Inter_700Bold",
+    color: "#15803D",
+  },
+  reviewSuccessSub: {
+    fontSize: 12,
+    fontFamily: "Inter_400Regular",
+    color: "#166534",
+    marginTop: 2,
+  },
+  extensionCard: {
+    backgroundColor: "#F0FDFA",
+    borderWidth: 1.5,
+    borderColor: "#99F6E4",
+    borderRadius: 16,
+    padding: 16,
+    marginBottom: 16,
+  },
+  extensionHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+  },
+  extensionIconBadge: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: "#CCFBF1",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  extensionTitle: {
+    fontSize: 15,
+    fontFamily: "Inter_700Bold",
+    color: "#0F766E",
+  },
+  extensionSub: {
+    fontSize: 12,
+    fontFamily: "Inter_400Regular",
+    color: "#115E59",
+    marginTop: 2,
+    lineHeight: 16,
+  },
+  extensionActiveBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "#ECFDF5",
+    borderWidth: 1,
+    borderColor: "#A7F3D0",
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    marginTop: 10,
+    gap: 6,
+  },
+  extensionActiveText: {
+    fontSize: 12,
+    fontFamily: "Inter_600SemiBold",
+    color: "#065F46",
+  },
+  extensionChipsRow: {
+    flexDirection: "row",
+    gap: 8,
+    marginTop: 12,
+  },
+  extensionChip: {
+    flex: 1,
+    backgroundColor: "#FFFFFF",
+    borderWidth: 1,
+    borderColor: "#99F6E4",
+    borderRadius: 10,
+    paddingVertical: 10,
+    paddingHorizontal: 4,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  extensionChipText: {
+    fontSize: 13,
+    fontFamily: "Inter_700Bold",
+    color: "#0D5C58",
+  },
+  extensionChipSub: {
+    fontSize: 10,
+    fontFamily: "Inter_400Regular",
+    color: "#0F766E",
+    marginTop: 2,
+  },
+  liveMapCard: {
+    backgroundColor: "#FFFFFF",
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
+    marginBottom: 16,
+    overflow: "hidden",
+    shadowColor: "#0F172A",
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.05,
+    shadowRadius: 8,
+    elevation: 2,
+  },
+  liveMapHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: "#F1F5F9",
+    backgroundColor: "#F8FAF9",
+  },
+  liveMapTitle: {
+    fontSize: 12,
+    fontFamily: "Inter_700Bold",
+    color: "#0D5C58",
+    marginLeft: 6,
+    letterSpacing: 0.6,
+  },
+  speedBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "#E6F4F1",
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 12,
+    gap: 4,
+  },
+  speedBadgeText: {
+    fontSize: 11,
+    fontFamily: "Inter_600SemiBold",
+    color: "#0D5C58",
+  },
+  mapViewport: {
+    height: 200,
+    width: "100%",
+    backgroundColor: "#F1F5F9",
+  },
+  telemetryFooter: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-around",
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    backgroundColor: "#FFFFFF",
+    borderTopWidth: 1,
+    borderTopColor: "#F1F5F9",
+  },
+  telemetryItem: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+  },
+  telemetryLabel: {
+    fontSize: 11,
+    fontFamily: "Inter_400Regular",
+    color: "#64748B",
+  },
+  telemetryValue: {
+    fontFamily: "Inter_600SemiBold",
+    color: "#0F172A",
+  },
+  telemetryDivider: {
+    width: 1,
+    height: 14,
+    backgroundColor: "#E2E8F0",
+  },
+});

@@ -1,0 +1,131 @@
+import { Schema, model } from "mongoose";
+
+const bookingItemSchema = new Schema(
+  {
+    serviceId: { type: String, required: true },
+    serviceName: { type: String, required: true },
+    taskOptionId: { type: String, required: true },
+    taskOptionName: { type: String, required: true },
+    qty: { type: Number, required: true, min: 1 },
+    unitPaise: { type: Number, required: true, min: 0 },
+    totalPaise: { type: Number, required: true, min: 0 },
+    addOns: [{ id: String, name: String, unitPaise: Number }],
+  },
+  { _id: false },
+);
+
+const savedAddressSchema = new Schema(
+  {
+    label: { type: String, required: true },
+    flatOrHouse: { type: String, required: true, trim: true },
+    societyOrBuilding: { type: String, default: "", trim: true },
+    locality: { type: String, required: true, trim: true },
+    city: { type: String, required: true, trim: true },
+    state: { type: String, required: true, trim: true },
+    pinCode: { type: String, required: true, trim: true },
+    landmark: { type: String, default: "", trim: true },
+    latitude: { type: Number, required: true },
+    longitude: { type: Number, required: true },
+    serviceInstructions: { type: String, default: "", trim: true },
+    contactName: { type: String, default: "", trim: true },
+    contactPhone: { type: String, default: "", trim: true },
+    bookingFor: { type: String, enum: ["SELF", "SOMEONE_ELSE"], default: "SELF" },
+  },
+  { _id: false },
+);
+
+const bookingExtensionSchema = new Schema(
+  {
+    extensionId: { type: String, required: true },
+    durationMinutes: { type: Number, required: true, enum: [15, 30, 45, 60] },
+    additionalPaise: { type: Number, required: true, min: 0 },
+    serviceFeePaise: { type: Number, default: 0, min: 0 },
+    totalAdditionalPaise: { type: Number, required: true, min: 0 },
+    previousWindowEnd: { type: String, required: true },
+    newWindowEnd: { type: String, required: true },
+    requestedBy: { type: String, enum: ["CUSTOMER", "PARTNER", "ADMIN"], default: "CUSTOMER" },
+    status: { type: String, enum: ["PENDING", "APPROVED", "COMPLETED", "REJECTED"], default: "APPROVED" },
+    reason: { type: String, default: "" },
+    paymentStatus: { type: String, enum: ["PENDING", "PAID", "WAIVED"], default: "PENDING" },
+    razorpayOrderId: { type: String, default: null },
+    createdAt: { type: Date, default: Date.now },
+  },
+  { _id: false },
+);
+
+const bookingSchema = new Schema(
+  {
+    bookingId: { type: String, required: true, unique: true, index: true },
+    customerUid: { type: String, required: true, index: true },
+    serviceAreaId: { type: String, required: true, index: true },
+    items: { type: [bookingItemSchema], required: true, default: [] },
+    address: { type: savedAddressSchema, required: true },
+    location: {
+      type: { type: String, enum: ["Point"], required: true },
+      coordinates: { type: [Number], required: true },
+    },
+    scheduledDate: { type: String, required: true }, // "YYYY-MM-DD"
+    scheduledWindowStart: { type: String, required: true }, // "HH:MM"
+    scheduledWindowEnd: { type: String, required: true }, // "HH:MM"
+    originalScheduledWindowEnd: { type: String, default: null }, // Initial window end prior to extensions
+    totalExtensionMinutes: { type: Number, default: 0, min: 0 },
+    extensions: { type: [bookingExtensionSchema], default: [] },
+    availabilitySlotId: { type: String, required: true, index: true },
+    subtotalPaise: { type: Number, required: true, min: 0 },
+    discountPaise: { type: Number, required: true, min: 0, default: 0 },
+    serviceFeePaise: { type: Number, required: true, min: 0 },
+    totalPaise: { type: Number, required: true, min: 0 },
+    currency: { type: String, enum: ["INR"], default: "INR" },
+    status: {
+      type: String,
+      enum: [
+        "PENDING_PAYMENT",
+        "CONFIRMED",
+        "PARTNER_ASSIGNED",
+        "PARTNER_EN_ROUTE",
+        "PARTNER_ARRIVED",
+        "IN_PROGRESS",
+        "COMPLETED",
+        "CANCELLED",
+        "ASSIGNMENT_FAILED",
+        "REFUND_PENDING",
+        "REFUNDED",
+      ],
+      default: "PENDING_PAYMENT",
+      index: true,
+    },
+    assignedPartner: {
+      partnerUid: { type: String, default: null },
+      name: { type: String, default: null },
+      phone: { type: String, default: null },
+      rating: { type: Number, default: 4.9 },
+      avatarUrl: { type: String, default: null },
+      verificationStatus: { type: String, default: "VERIFIED" },
+    },
+    startOtp: { type: String, default: null },
+    endOtp: { type: String, default: null },
+    startOtpAttempts: { type: Number, default: 0 },
+    endOtpAttempts: { type: Number, default: 0 },
+    startedAt: { type: Date, default: null },
+    completedAt: { type: Date, default: null },
+    partnerLocation: {
+      latitude: { type: Number, default: null },
+      longitude: { type: Number, default: null },
+      updatedAt: { type: Date, default: null },
+    },
+    estimatedArrivalMinutes: { type: Number, default: null },
+    quoteId: { type: String, required: true, index: true },
+    couponCode: { type: String, default: null, index: true },
+    poolCommitmentId: { type: String, default: null, index: true },
+    appliedPool: { type: Schema.Types.Mixed, default: null },
+    specialInstructions: { type: String, default: "", trim: true, maxlength: 500 },
+    idempotencyKey: { type: String, unique: true, sparse: true, index: true },
+  },
+  { timestamps: true },
+);
+
+bookingSchema.index({ location: "2dsphere" });
+bookingSchema.index({ customerUid: 1, createdAt: -1 });
+bookingSchema.index({ status: 1, createdAt: -1 });
+
+export const Booking = model("Booking", bookingSchema);

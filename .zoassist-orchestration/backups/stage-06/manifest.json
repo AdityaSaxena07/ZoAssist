@@ -1,0 +1,27 @@
+{
+  "stage": "stage-06",
+  "description": "Payment Reconciliation (Razorpay recovery, webhooks, refunds, orphan-order healing)",
+  "timestamp": "2026-11-14T18:00:40+05:30",
+  "files": [
+    {
+      "path": "apps/backend/src/models/Payment.ts",
+      "sha256": "8ce83ae423b447a50ac8746269e495ecbe11279be3815300e534be42c69c4730"
+    },
+    {
+      "path": "apps/backend/src/lib/razorpay.ts",
+      "sha256": "b1172af41dcfd48a6d0792f60b359cf75b962b120215095452692f6a54b66d1e"
+    },
+    {
+      "path": "apps/backend/src/routes/payments.ts",
+      "sha256": "9c21ab21fff4d304ba32bb6a1d342d7ce12a1447542a93e26f5cfbe15a092125"
+    },
+    {
+      "path": "apps/mobile/src/lib/api.ts",
+      "sha256": "c62d3df27e7c2aac62e7eb1dcd61ee206e707c4ec474b546c407ec8f54aaccb7"
+    },
+    {
+      "path": "apps/mobile/app/booking/[bookingId].tsx",
+      "sha256": "597fdab5cc8fff25459a1ecfd34d2256e2433f1687ba4f89b2a4968cb81bb054"
+    }
+  ]
+}

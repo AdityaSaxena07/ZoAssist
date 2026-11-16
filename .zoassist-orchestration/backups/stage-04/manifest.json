@@ -1,0 +1,36 @@
+{
+  "stage": "stage-04",
+  "name": "Society Geofencing (GeoJSON polygon boundaries, search, tower/flat picker, gate instructions)",
+  "timestamp": "2026-11-14T11:41:00Z",
+  "files": [
+    {
+      "path": "apps/backend/src/models/Society.ts",
+      "action": "CREATE"
+    },
+    {
+      "path": "apps/backend/src/routes/service-areas.ts",
+      "backupPath": ".zoassist-orchestration/backups/stage-04/service-areas.ts.bak",
+      "sha256": "bf322fd2f2a09be440493259b33574d5e8946a7e63e6fd724a7395f455ddbac7"
+    },
+    {
+      "path": "apps/mobile/src/ui/InteractiveTileMap.tsx",
+      "backupPath": ".zoassist-orchestration/backups/stage-04/InteractiveTileMap.tsx.bak",
+      "sha256": "d082d9ae8599eb46cd208b379be22da9a517be6eac79a9d26c942ae821df4995"
+    },
+    {
+      "path": "apps/mobile/app/checkout/address.tsx",
+      "backupPath": ".zoassist-orchestration/backups/stage-04/address.tsx.bak",
+      "sha256": "2a23302224ad6af3b709f84325f706add5b59d357685b90ba545e977764b6539"
+    },
+    {
+      "path": "apps/mobile/app/location/map.tsx",
+      "backupPath": ".zoassist-orchestration/backups/stage-04/map.tsx.bak",
+      "sha256": "2e21153ec021e5baa47647eb3a5487dd82398fd1f355c72bf3f19650b7c4f447"
+    },
+    {
+      "path": "apps/mobile/src/lib/api.ts",
+      "backupPath": ".zoassist-orchestration/backups/stage-04/api.ts.bak",
+      "sha256": "067831838e5f6ba5d521e2305d53b0a3202f1e154333d231354dccffc8b0bc66"
+    }
+  ]
+}

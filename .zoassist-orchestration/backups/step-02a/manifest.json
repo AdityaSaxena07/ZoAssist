@@ -1,0 +1,27 @@
+{
+  "step": "step-02a",
+  "task": "Phase 0 Step 2, Proposal A: Admin API-Key Hardening",
+  "timestamp": "2026-11-14T14:52:45+05:30",
+  "files": [
+    {
+      "target": "apps/backend/src/lib/env-validator.ts",
+      "backup": ".zoassist-orchestration/backups/step-02a/env-validator.ts.bak",
+      "preSha256": "b3d8af823f6c62beb2b231d97eb1bb8a118f1ec1e89ee055528b8ba2cb852147"
+    },
+    {
+      "target": "apps/backend/src/routes/admin.ts",
+      "backup": ".zoassist-orchestration/backups/step-02a/admin.ts.bak",
+      "preSha256": "c8dc2f4237b26b11c52502b3666b049f21a7d6872e7a5f4a44fff2585e2c23fd"
+    },
+    {
+      "target": "apps/backend/vitest.config.ts",
+      "backup": ".zoassist-orchestration/backups/step-02a/vitest.config.ts.bak",
+      "preSha256": "39a2bebc0395724c916c98d42d91793d6f16949c60f22b9f2285d1d80659918f"
+    },
+    {
+      "target": "apps/backend/.env.example",
+      "backup": ".zoassist-orchestration/backups/step-02a/env.example.bak",
+      "preSha256": "1b4b9943e134549724f429da756cce15c8b3901dbb90bf22b0525db744527c86"
+    }
+  ]
+}
