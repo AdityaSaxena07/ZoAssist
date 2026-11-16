@@ -1,6 +1,8 @@
 import { Booking } from "../models/Booking.js";
 import { PartnerProfile } from "../models/Other.js";
 import { Assignment } from "../models/Assignment.js";
+import { AvailabilitySlot } from "../models/Catalogue.js";
+import { revertCouponRedemption } from "./coupon-engine.js";
 import { randomBytes } from "node:crypto";
 import { isProduction, isTestModeEnabled } from "../lib/env-validator.js";
 
@@ -339,6 +341,37 @@ export async function sweepExpiredOffers(): Promise<number> {
   return sweptCount;
 }
 
+/**
+ * Sweeps abandoned checkout bookings (status: PENDING_PAYMENT older than maxAgeMs, default 10 mins).
+ * Transitions them to CANCELLED / FAILED and decrements AvailabilitySlot bookedCount,
+ * restoring slot inventory back to the platform.
+ */
+export async function sweepExpiredPendingBookings(maxAgeMs = 10 * 60 * 1000): Promise<number> {
+  const cutoff = new Date(Date.now() - maxAgeMs);
+  const expiredBookings = await Booking.find({
+    status: "PENDING_PAYMENT",
+    createdAt: { $lt: cutoff },
+  });
+
+  let sweptCount = 0;
+  for (const b of expiredBookings) {
+    b.status = "CANCELLED";
+    b.paymentStatus = "FAILED";
+    await b.save();
+
+    if (b.availabilitySlotId) {
+      await AvailabilitySlot.findByIdAndUpdate(b.availabilitySlotId, {
+        $inc: { bookedCount: -1 },
+      }).catch(() => {});
+    }
+
+    await revertCouponRedemption(b.bookingId).catch(() => {});
+    sweptCount++;
+  }
+
+  return sweptCount;
+}
+
 let sweeperInterval: NodeJS.Timeout | null = null;
 
 /**
@@ -348,8 +381,10 @@ export function startAssignmentSweeper(intervalMs = 10000): void {
   if (sweeperInterval) return;
   // Run once immediately on start (recovering from server restart)
   sweepExpiredOffers().catch(() => {});
+  sweepExpiredPendingBookings().catch(() => {});
   sweeperInterval = setInterval(() => {
     sweepExpiredOffers().catch(() => {});
+    sweepExpiredPendingBookings().catch(() => {});
   }, intervalMs);
   if (sweeperInterval.unref) {
     sweeperInterval.unref();

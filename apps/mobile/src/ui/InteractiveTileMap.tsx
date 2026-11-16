@@ -164,7 +164,7 @@ export function InteractiveTileMap({
   polygonBoundary,
   partnerMarker,
   destinationMarker,
-  provider = "CARTO_VOYAGER",
+  provider = "OPEN_STREET_MAP",
 }: InteractiveTileMapProps) {
   const [zoom, setZoom] = useState(initialZoom);
   const [layoutSize, setLayoutSize] = useState({ width: 0, height: 0 });
@@ -271,7 +271,7 @@ export function InteractiveTileMap({
     const minY = Math.floor((worldCenterY - screenHalfH - 100) / TILE_SIZE);
     const maxY = Math.floor((worldCenterY + screenHalfH + 100) / TILE_SIZE);
 
-    const providerConfig = MAP_PROVIDERS[provider] || MAP_PROVIDERS.CARTO_VOYAGER;
+    const providerConfig = MAP_PROVIDERS[provider] || MAP_PROVIDERS.OPEN_STREET_MAP;
     const maxCoord = Math.pow(2, zoom);
     const tileList: Array<{
       key: string;
@@ -481,7 +481,7 @@ export function InteractiveTileMap({
       {/* Attribution Watermark */}
       <View style={styles.attributionBadge}>
         <Text style={styles.attributionText}>
-          {(MAP_PROVIDERS[provider] || MAP_PROVIDERS.CARTO_VOYAGER).attribution}
+          {(MAP_PROVIDERS[provider] || MAP_PROVIDERS.OPEN_STREET_MAP).attribution}
         </Text>
       </View>
     </View>

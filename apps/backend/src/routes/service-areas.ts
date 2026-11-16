@@ -70,6 +70,13 @@ const reverseGeocodeSchema = z.object({
   lng: z.coerce.number().finite(),
 });
 
+interface CachedGeocode {
+  data: any;
+  timestamp: number;
+}
+export const geocodeCache = new Map<string, CachedGeocode>();
+export const GEOCODE_CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+
 router.get("/reverse-geocode", async (req: Request, res: Response): Promise<void> => {
   const parsed = reverseGeocodeSchema.safeParse(req.query);
   if (!parsed.success) {
@@ -77,6 +84,14 @@ router.get("/reverse-geocode", async (req: Request, res: Response): Promise<void
     return;
   }
   const { lat, lng } = parsed.data;
+
+  // Check 24-hour in-memory geocode cache
+  const cacheKey = `${lat.toFixed(4)},${lng.toFixed(4)}`;
+  const cached = geocodeCache.get(cacheKey);
+  if (cached && Date.now() - cached.timestamp < GEOCODE_CACHE_TTL_MS) {
+    res.json({ data: cached.data });
+    return;
+  }
 
   // 1. Authoritative reverse geocode via Nominatim (server-side, valid User-Agent allowed)
   try {
@@ -110,12 +125,29 @@ router.get("/reverse-geocode", async (req: Request, res: Response): Promise<void
         locality = locality.replace(/\bSector\s*\d+\b/gi, "").trim();
       }
 
-      let city = (a.city || a.town || "Greater Noida").trim();
+      let city = (a.city || a.town || a.municipality || a.county || "").trim();
+      let state = (a.state || "").trim();
+
+      // If city or state are missing from Nominatim, look up matching ServiceArea spatially before fallback
+      if (!city || !state) {
+        try {
+          await connectMongo();
+          const areas = await ServiceArea.find({}).lean();
+          const matchedArea = areas.find((sa) =>
+            isInsideBoundingBox({ latitude: lat, longitude: lng }, sa.boundingBox),
+          );
+          if (matchedArea) {
+            if (!city) city = matchedArea.displayName || matchedArea.cityId;
+            if (!state) state = matchedArea.state;
+          }
+        } catch {}
+      }
+
       if (city.toLowerCase().includes("greater noida")) {
         city = "Greater Noida";
       }
-
-      const state = (a.state || "Uttar Pradesh").trim();
+      city = city || "Selected Area";
+      state = state || "";
       let pinCode = (a.postcode || "").replace(/\s/g, "");
 
       // In Greater Noida, urban sectors use 201310. Normalize obsolete rural codes like 201215 or 201308 to 201310
@@ -158,18 +190,19 @@ router.get("/reverse-geocode", async (req: Request, res: Response): Promise<void
         fullFormatted += ` - ${pinCode}`;
       }
 
-      res.json({
-        data: {
-          displayTitle,
-          fullFormatted,
-          locality: locality || city || "Selected Area",
-          city,
-          state,
-          pinCode,
-          latitude: lat,
-          longitude: lng,
-        },
-      });
+      const resData = {
+        displayTitle,
+        fullFormatted,
+        locality: locality || city || "Selected Area",
+        city,
+        state,
+        pinCode,
+        latitude: lat,
+        longitude: lng,
+      };
+      geocodeCache.set(cacheKey, { data: resData, timestamp: Date.now() });
+
+      res.json({ data: resData });
       return;
     }
   } catch {
@@ -187,21 +220,22 @@ router.get("/reverse-geocode", async (req: Request, res: Response): Promise<void
     if (matchedArea) {
       const localityName = cleanLocalityText(matchedArea.localities?.[0]?.name || matchedArea.displayName);
       const pinCode = matchedArea.localities?.[0]?.pinCode || (matchedArea.displayName === "Greater Noida" ? "201310" : "");
-      const state = matchedArea.state || "Uttar Pradesh";
+      const state = matchedArea.state || "";
       const city = matchedArea.displayName;
 
-      res.json({
-        data: {
-          displayTitle: localityName,
-          fullFormatted: `${localityName}, ${city}, ${state}${pinCode ? ` - ${pinCode}` : ""}`,
-          locality: localityName,
-          city,
-          state,
-          pinCode,
-          latitude: lat,
-          longitude: lng,
-        },
-      });
+      const fallbackData = {
+        displayTitle: localityName,
+        fullFormatted: `${localityName}, ${city}${state ? `, ${state}` : ""}${pinCode ? ` - ${pinCode}` : ""}`,
+        locality: localityName,
+        city,
+        state,
+        pinCode,
+        latitude: lat,
+        longitude: lng,
+      };
+      geocodeCache.set(cacheKey, { data: fallbackData, timestamp: Date.now() });
+
+      res.json({ data: fallbackData });
       return;
     }
   } catch {

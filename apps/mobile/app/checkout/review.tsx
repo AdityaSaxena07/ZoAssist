@@ -70,6 +70,7 @@ export default function CheckoutReviewScreen() {
 
   const [availablePasses, setAvailablePasses] = useState<any[]>([]);
   const [selectedPassId, setSelectedPassId] = useState<string | null>(null);
+  const [createdBookingId, setCreatedBookingId] = useState<string | null>(null);
 
   const effectiveAuthToken = firebaseToken || getEffectiveAuthToken();
 
@@ -146,12 +147,14 @@ export default function CheckoutReviewScreen() {
     const trimmed = code.trim().toUpperCase();
     if (!trimmed) return;
     setCouponError(null);
+    setCreatedBookingId(null);
     setAppliedCoupon(trimmed);
   }
 
   function handleRemoveCoupon() {
     setAppliedCoupon(null);
     setCouponError(null);
+    setCreatedBookingId(null);
     setCouponInput("");
   }
 
@@ -268,43 +271,48 @@ export default function CheckoutReviewScreen() {
 
     setIsSubmitting(true);
     try {
-      // 1. Create booking on backend
-      const bookingPayload = {
-        serviceAreaId,
-        items: quote.items.map((i) => ({
-          serviceId: i.serviceId,
-          serviceName: i.serviceName,
-          taskOptionId: i.taskOptionId,
-          taskOptionName: i.taskOptionName,
-          qty: i.qty,
-          unitPaise: i.unitPaise,
-          totalPaise: i.subtotalPaise,
-          addOns: i.addOns ?? [],
-        })),
-        address: effectiveAddress!,
-        scheduledDate: slot!.date,
-        availabilitySlotId: slot!.id,
-        subtotalPaise: quote.subtotalPaise,
-        discountPaise: quote.discountPaise,
-        serviceFeePaise: quote.serviceFeePaise,
-        totalPaise: quote.totalPaise,
-        quoteId: quote.quoteId,
-        quoteToken: quote.quoteToken,
-        quoteExpiresAt: quote.expiresAt,
-        ...(appliedCoupon || (quote as any).appliedCoupon?.code ? { couponCode: appliedCoupon || (quote as any).appliedCoupon?.code } : {}),
-        ...(selectedPassId ? { appliedUserPassId: selectedPassId } : {}),
-        specialInstructions: specialInstructions ?? "",
-        ...(poolCommitmentId ? { poolCommitmentId } : {}),
-        ...(quote.appliedPool ? { appliedPool: quote.appliedPool } : {}),
-      };
+      let bookingId = createdBookingId;
 
-      const bookingRes = await bookingApi.create(bookingPayload, token);
-      const bookingId = bookingRes.data.id;
+      if (!bookingId) {
+        // 1. Create booking on backend (deduplicated on retries)
+        const bookingPayload = {
+          serviceAreaId,
+          items: quote.items.map((i) => ({
+            serviceId: i.serviceId,
+            serviceName: i.serviceName,
+            taskOptionId: i.taskOptionId,
+            taskOptionName: i.taskOptionName,
+            qty: i.qty,
+            unitPaise: i.unitPaise,
+            totalPaise: i.subtotalPaise,
+            addOns: i.addOns ?? [],
+          })),
+          address: effectiveAddress!,
+          scheduledDate: slot!.date,
+          availabilitySlotId: slot!.id,
+          subtotalPaise: quote.subtotalPaise,
+          discountPaise: quote.discountPaise,
+          serviceFeePaise: quote.serviceFeePaise,
+          totalPaise: quote.totalPaise,
+          quoteId: quote.quoteId,
+          quoteToken: quote.quoteToken,
+          quoteExpiresAt: quote.expiresAt,
+          ...(appliedCoupon || (quote as any).appliedCoupon?.code ? { couponCode: appliedCoupon || (quote as any).appliedCoupon?.code } : {}),
+          ...(selectedPassId ? { appliedUserPassId: selectedPassId } : {}),
+          specialInstructions: specialInstructions ?? "",
+          ...(poolCommitmentId ? { poolCommitmentId } : {}),
+          ...(quote.appliedPool ? { appliedPool: quote.appliedPool } : {}),
+        };
 
-      // If fully covered by pre-purchased pass or confirmed, navigate straight to confirmation
-      if (bookingRes.data.status === "CONFIRMED" || quote.totalPaise === 0) {
-        navigateToConfirmation(bookingId);
-        return;
+        const bookingRes = await bookingApi.create(bookingPayload, token);
+        bookingId = bookingRes.data.id;
+        setCreatedBookingId(bookingId);
+
+        // If fully covered by pre-purchased pass or confirmed, navigate straight to confirmation
+        if (bookingRes.data.status === "CONFIRMED" || quote.totalPaise === 0) {
+          navigateToConfirmation(bookingId);
+          return;
+        }
       }
 
       // 2. Initialize payment
