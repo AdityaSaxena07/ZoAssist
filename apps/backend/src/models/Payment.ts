@@ -6,9 +6,12 @@ export interface IPayment extends Document {
   provider: "razorpay";
   providerOrderId?: string | null;
   providerPaymentId?: string | null;
+  gatewayPaymentId?: string | null;
+  method?: string | null;
   amountPaise: number;
   currency: "INR";
   status: "ORDER_CREATED" | "AUTHORIZED" | "CAPTURED" | "FAILED" | "REFUNDED";
+  refundStatus: "NONE" | "REQUESTED" | "PROCESSING" | "COMPLETED" | "FAILED";
   eventIds: string[];
   refundId?: string | null;
   refundAmountPaise: number;
@@ -28,12 +31,20 @@ const paymentSchema = new Schema<IPayment>(
     provider: { type: String, enum: ["razorpay"], default: "razorpay" },
     providerOrderId: { type: String, unique: true, sparse: true, index: true },
     providerPaymentId: { type: String, unique: true, sparse: true, index: true },
+    gatewayPaymentId: { type: String, default: null, index: true },
+    method: { type: String, default: null },
     amountPaise: { type: Number, required: true, min: 0 },
     currency: { type: String, enum: ["INR"], default: "INR" },
     status: {
       type: String,
       enum: ["ORDER_CREATED", "AUTHORIZED", "CAPTURED", "FAILED", "REFUNDED"],
       default: "ORDER_CREATED",
+      index: true,
+    },
+    refundStatus: {
+      type: String,
+      enum: ["NONE", "REQUESTED", "PROCESSING", "COMPLETED", "FAILED"],
+      default: "NONE",
       index: true,
     },
     eventIds: { type: [String], default: [] }, // for idempotency — processed webhook event IDs

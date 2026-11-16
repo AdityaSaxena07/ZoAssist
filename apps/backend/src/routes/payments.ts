@@ -4,6 +4,7 @@ import { connectMongo } from "../lib/mongodb.js";
 import { getParam } from "../lib/params.js";
 import { Booking } from "../models/Booking.js";
 import { Payment } from "../models/Payment.js";
+import { WebhookEvent } from "../models/WebhookEvent.js";
 import {
   createRazorpayOrder,
   fetchRazorpayOrder,
@@ -89,8 +90,9 @@ router.post("/verify", requireAuth, async (req: AuthRequest, res: Response): Pro
   }
 
   // Verify payment order binding & prevent cross-booking replay (PAY-01)
+  let payment: any = null;
   if (razorpayOrderId) {
-    const payment = await Payment.findOne({ providerOrderId: razorpayOrderId });
+    payment = await Payment.findOne({ providerOrderId: razorpayOrderId });
     if (!payment) {
       res.status(400).json({
         error: "Payment order record not found.",
@@ -145,6 +147,7 @@ router.post("/verify", requireAuth, async (req: AuthRequest, res: Response): Pro
             status: "CONFIRMED",
             paymentStatus: "PAID",
             amountPaidPaise: booking.totalPaise,
+            paymentId: payment._id.toString(),
           },
         },
         { returnDocument: "after" },
@@ -168,6 +171,7 @@ router.post("/verify", requireAuth, async (req: AuthRequest, res: Response): Pro
     // Capture payment record
     payment.status = "CAPTURED";
     payment.providerPaymentId = razorpayPaymentId || "pay_verified";
+    payment.gatewayPaymentId = razorpayPaymentId || payment.gatewayPaymentId || null;
     await payment.save();
   }
 
@@ -182,6 +186,7 @@ router.post("/verify", requireAuth, async (req: AuthRequest, res: Response): Pro
         status: "CONFIRMED",
         paymentStatus: testMode && !razorpayOrderId ? "WAIVED" : "PAID",
         amountPaidPaise: testMode && !razorpayOrderId ? 0 : booking.totalPaise,
+        paymentId: payment ? payment._id.toString() : null,
         ...(testMode && !razorpayOrderId ? { isTestBooking: true, waivedAmountPaise: booking.totalPaise } : {}),
       },
     },
@@ -336,7 +341,7 @@ router.post("/webhook", async (req: Request, res: Response): Promise<void> => {
   const event = req.body as {
     event: string;
     payload?: {
-      payment?: { entity?: { id?: string; order_id?: string; amount?: number; receipt?: string } };
+      payment?: { entity?: { id?: string; order_id?: string; amount?: number; receipt?: string; method?: string } };
       order?: { entity?: { id?: string; receipt?: string; amount?: number } };
       refund?: { entity?: { id?: string; payment_id?: string; amount?: number; notes?: Record<string, string> } };
     };
@@ -352,6 +357,29 @@ router.post("/webhook", async (req: Request, res: Response): Promise<void> => {
   const receipt = paymentEntity?.receipt || orderEntity?.receipt;
 
   await connectMongo();
+
+  // Deduplicate webhook delivery via durable WebhookEvent collection (PAY-03)
+  const rawEventId =
+    (req.headers["x-razorpay-event-id"] as string | undefined) ||
+    (event as any).id ||
+    `${eventType}:${paymentId || orderId || Date.now()}`;
+
+  try {
+    await WebhookEvent.create({
+      eventId: rawEventId,
+      source: "razorpay",
+      eventType,
+      payload: event,
+      processedAt: new Date(),
+      status: "SUCCESS",
+    });
+  } catch (err: any) {
+    if (err?.code === 11000 || err?.name === "MongoServerError") {
+      res.json({ received: true, duplicate: true });
+      return;
+    }
+    throw err;
+  }
 
   // ─── 1. PAYMENT CAPTURED / ORDER PAID ─────────────────────────────────────
   if (
@@ -375,13 +403,15 @@ router.post("/webhook", async (req: Request, res: Response): Promise<void> => {
           customerUid: booking.customerUid,
           providerOrderId: orderId,
           providerPaymentId: paymentId || null,
+          gatewayPaymentId: paymentId || null,
+          method: paymentEntity?.method || null,
           amountPaise: paymentEntity?.amount || booking.totalPaise,
           currency: "INR",
           status: "CAPTURED",
           isOrphanReconciled: true,
           reconciledAt: new Date(),
           reconciliationNotes: "Recovered via webhook receipt correlation",
-          eventIds: [],
+          eventIds: [rawEventId],
         });
       }
     }
@@ -391,16 +421,13 @@ router.post("/webhook", async (req: Request, res: Response): Promise<void> => {
       return;
     }
 
-    // Idempotency check — skip already processed events
-    const eventId = `${eventType}:${paymentId ?? orderId}`;
-    if (payment.eventIds.includes(eventId)) {
-      res.json({ received: true, duplicate: true });
-      return;
-    }
-
     payment.status = "CAPTURED";
     payment.providerPaymentId = paymentId ?? payment.providerPaymentId ?? null;
-    payment.eventIds.push(eventId);
+    payment.gatewayPaymentId = paymentId ?? payment.gatewayPaymentId ?? null;
+    payment.method = paymentEntity?.method ?? payment.method ?? null;
+    if (!payment.eventIds.includes(rawEventId)) {
+      payment.eventIds.push(rawEventId);
+    }
     await payment.save();
 
     // Confirm booking and auto-assign partner only if booking is in pending or confirmable status
@@ -418,6 +445,7 @@ router.post("/webhook", async (req: Request, res: Response): Promise<void> => {
               status: "CONFIRMED",
               paymentStatus: "PAID",
               amountPaidPaise: payment.amountPaise,
+              paymentId: payment._id.toString(),
             },
           },
         );
@@ -431,6 +459,7 @@ router.post("/webhook", async (req: Request, res: Response): Promise<void> => {
             $set: {
               paymentStatus: "PAID",
               amountPaidPaise: payment.amountPaise,
+              paymentId: payment._id.toString(),
             },
           },
         );
@@ -450,54 +479,85 @@ router.post("/webhook", async (req: Request, res: Response): Promise<void> => {
     }
     const payment = await Payment.findOne({ providerOrderId: orderId });
     if (payment) {
-      const eventId = `${eventType}:${paymentId ?? orderId}`;
-      if (!payment.eventIds.includes(eventId)) {
-        payment.status = "FAILED";
-        payment.eventIds.push(eventId);
-        await payment.save();
+      payment.status = "FAILED";
+      if (!payment.eventIds.includes(rawEventId)) {
+        payment.eventIds.push(rawEventId);
       }
+      await payment.save();
     }
     res.json({ received: true });
     return;
   }
 
-  // ─── 3. REFUND PROCESSED / CREATED ────────────────────────────────────────
-  if (
-    eventType === RAZORPAY_WEBHOOK_EVENT.REFUND_PROCESSED ||
-    eventType === RAZORPAY_WEBHOOK_EVENT.REFUND_CREATED
-  ) {
+  // ─── 3. REFUND CREATED (PAY-05, PAY-06) ──────────────────────────────────
+  if (eventType === RAZORPAY_WEBHOOK_EVENT.REFUND_CREATED) {
     const rPaymentId = refundEntity?.payment_id;
     const rId = refundEntity?.id;
     const rAmount = refundEntity?.amount;
 
-    if (!rPaymentId) {
+    if (!rPaymentId && !orderId) {
       res.json({ received: true });
       return;
     }
 
     const orConditions: any[] = [];
-    if (rPaymentId) orConditions.push({ providerPaymentId: rPaymentId });
+    if (rPaymentId) orConditions.push({ providerPaymentId: rPaymentId }, { gatewayPaymentId: rPaymentId });
     if (orderId) orConditions.push({ providerOrderId: orderId });
     const payment = orConditions.length > 0 ? await Payment.findOne({ $or: orConditions }) : null;
 
     if (payment) {
-      const eventId = `${eventType}:${rId ?? rPaymentId}`;
-      if (!payment.eventIds.includes(eventId)) {
-        payment.status = "REFUNDED";
-        payment.refundId = rId || payment.refundId || null;
-        payment.refundAmountPaise = rAmount || payment.amountPaise;
-        payment.refundedAt = new Date();
-        payment.eventIds.push(eventId);
-        await payment.save();
-
-        // Update booking status to REFUNDED
-        await Booking.findOneAndUpdate(
-          { bookingId: payment.bookingId },
-          { status: "REFUNDED" },
-        );
+      payment.refundStatus = "PROCESSING";
+      payment.refundId = rId || payment.refundId || null;
+      payment.refundAmountPaise = rAmount || payment.amountPaise;
+      if (!payment.eventIds.includes(rawEventId)) {
+        payment.eventIds.push(rawEventId);
       }
+      await payment.save();
+      // Notice: payment.status remains untouched and booking.status remains untouched
     }
-    res.json({ received: true });
+    res.json({ received: true, status: "PROCESSING" });
+    return;
+  }
+
+  // ─── 4. REFUND PROCESSED (PAY-05, PAY-06, PAY-11) ─────────────────────────
+  if (eventType === RAZORPAY_WEBHOOK_EVENT.REFUND_PROCESSED) {
+    const rPaymentId = refundEntity?.payment_id;
+    const rId = refundEntity?.id;
+    const rAmount = refundEntity?.amount;
+
+    if (!rPaymentId && !orderId) {
+      res.json({ received: true });
+      return;
+    }
+
+    const orConditions: any[] = [];
+    if (rPaymentId) orConditions.push({ providerPaymentId: rPaymentId }, { gatewayPaymentId: rPaymentId });
+    if (orderId) orConditions.push({ providerOrderId: orderId });
+    const payment = orConditions.length > 0 ? await Payment.findOne({ $or: orConditions }) : null;
+
+    if (payment) {
+      payment.status = "REFUNDED";
+      payment.refundStatus = "COMPLETED";
+      payment.refundId = rId || payment.refundId || null;
+      payment.refundAmountPaise = rAmount || payment.amountPaise;
+      payment.refundedAt = new Date();
+      if (!payment.eventIds.includes(rawEventId)) {
+        payment.eventIds.push(rawEventId);
+      }
+      await payment.save();
+
+      // Update booking status and paymentStatus to REFUNDED
+      await Booking.findOneAndUpdate(
+        { bookingId: payment.bookingId },
+        {
+          $set: {
+            status: "REFUNDED",
+            paymentStatus: "REFUNDED",
+          },
+        },
+      );
+    }
+    res.json({ received: true, status: "REFUNDED" });
     return;
   }
 

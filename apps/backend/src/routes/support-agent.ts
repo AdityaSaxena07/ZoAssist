@@ -6,8 +6,12 @@ import { Payment } from "../models/Payment.js";
 import { AvailabilitySlot } from "../models/Catalogue.js";
 import { SupportTicket } from "../models/SupportTicket.js";
 import { ServiceArea } from "../models/ServiceArea.js";
+import { UserPass } from "../models/VisitPack.js";
 import { requireAuth, type AuthRequest } from "../middleware/auth.js";
 import { autoAssignPartner } from "../services/partner-assignment.js";
+import { revertCouponRedemption } from "../services/coupon-engine.js";
+import { createRazorpayRefund, isRazorpayConfigured } from "../lib/razorpay.js";
+import { isTestModeEnabled } from "../lib/env-validator.js";
 import { formatINR } from "@zoassist/shared";
 
 export const supportAgentRouter = Router();
@@ -132,17 +136,38 @@ supportAgentRouter.post("/chat", requireAuth, async (req: AuthRequest, res: Resp
     if (!targetBooking) {
       replyText =
         "We checked your account, but there are no active or recent bookings found to cancel. If you have a specific booking reference number, please share it or connect directly with our support team.";
-    } else if (targetBooking.status === "CANCELLED") {
-      // Real situation: already cancelled
-      replyText = `Booking #${targetBooking.bookingId} has already been cancelled. A 100% full refund of ${formatINR(targetBooking.totalPaise)} was initiated to your payment source. Bank settlement generally reflects within 24 to 48 hours.`;
-      actionCard = {
-        type: "REFUND_STATUS",
-        title: "Refund Already Initiated",
-        bookingId: targetBooking.bookingId,
-        amount: formatINR(targetBooking.totalPaise),
-        status: "REFUND_IN_PROCESS",
-        description: `Full refund of ${formatINR(targetBooking.totalPaise)} is in transit. Zero cancellation charges applied.`,
-      };
+    } else if (targetBooking.status === "CANCELLED" || targetBooking.status === "REFUNDED") {
+      // Real situation: already cancelled or refunded
+      if (targetBooking.paymentStatus === "PASS_COVERED") {
+        replyText = `Booking #${targetBooking.bookingId} has already been cancelled. 1 visit credit was restored to your pass.`;
+        actionCard = {
+          type: "REFUND_STATUS",
+          title: "Booking Already Cancelled",
+          bookingId: targetBooking.bookingId,
+          status: "PASS_RESTORED",
+          description: "This booking was covered by a visit pass and the visit credit was restored.",
+        };
+      } else if (targetBooking.paymentStatus === "PAID" || targetBooking.status === "REFUNDED") {
+        replyText = `Booking #${targetBooking.bookingId} has already been cancelled. A 100% full refund of ${formatINR(targetBooking.totalPaise)} was initiated to your payment source. Bank settlement generally reflects within 24 to 48 hours.`;
+        actionCard = {
+          type: "REFUND_STATUS",
+          title: "Refund Already Initiated",
+          bookingId: targetBooking.bookingId,
+          amount: formatINR(targetBooking.totalPaise),
+          status: "REFUND_IN_PROCESS",
+          description: `Full refund of ${formatINR(targetBooking.totalPaise)} is in transit. Zero cancellation charges applied.`,
+        };
+      } else {
+        replyText = `Booking #${targetBooking.bookingId} has already been cancelled. As this booking was unpaid, no refund is due.`;
+        actionCard = {
+          type: "REFUND_STATUS",
+          title: "Booking Already Cancelled",
+          bookingId: targetBooking.bookingId,
+          amount: "₹0",
+          status: "NO_PAYMENT_DUE",
+          description: "This booking was unpaid. Zero charges applied.",
+        };
+      }
     } else if (targetBooking.status === "COMPLETED") {
       // Completed booking: Cannot do simple pre-service cancellation; must escalate dispute
       const ticketId = `TKT-${Date.now().toString(36).toUpperCase()}`;
@@ -176,34 +201,177 @@ supportAgentRouter.post("/chat", requireAuth, async (req: AuthRequest, res: Resp
 
       replyText = `Booking #${targetBooking.bookingId} was marked as completed. Because this is a post-service refund request, I have escalated the dispute directly to Support Executive Priya Sen (Ticket #${ticketId}). She will review partner verification logs and contact you within 15 minutes to resolve the refund.`;
     } else {
-      // Real pre-service cancellation: Execute in database immediately
-      targetBooking.status = "CANCELLED";
-      await targetBooking.save();
-
-      // Release slot capacity
+      // Real pre-service cancellation: Execute in database immediately based on truthful payment status
       if (targetBooking.availabilitySlotId) {
         await AvailabilitySlot.findByIdAndUpdate(targetBooking.availabilitySlotId, {
           $inc: { bookedCount: -1 },
         }).catch(() => {});
       }
 
-      // Mark payment refunded
-      await Payment.findOneAndUpdate(
-        { bookingId: targetBooking.bookingId },
-        { status: "REFUND_INITIATED" },
-      ).catch(() => {});
+      await revertCouponRedemption(targetBooking.bookingId).catch(() => {});
 
-      actionTaken = "BOOKING_CANCELLED_AND_REFUNDED";
-      actionCard = {
-        type: "REFUND_PROCESSED",
-        title: "Booking Cancelled & 100% Refund Issued",
-        bookingId: targetBooking.bookingId,
-        amount: formatINR(targetBooking.totalPaise),
-        status: "INSTANT_REFUND",
-        description: `Full refund of ${formatINR(targetBooking.totalPaise)} has been initiated to your original payment mode with zero cancellation fee.`,
-      };
+      const isPassCovered =
+        targetBooking.paymentStatus === "PASS_COVERED" ||
+        Boolean(targetBooking.appliedUserPassId && targetBooking.totalPaise === 0);
 
-      replyText = `I have cancelled Booking #${targetBooking.bookingId} as requested. Under our fair cancellation policy, a 100% full refund of ${formatINR(targetBooking.totalPaise)} has been initiated with zero cancellation fee.`;
+      const isUnpaid =
+        targetBooking.status === "PENDING_PAYMENT" ||
+        (!isPassCovered && targetBooking.paymentStatus !== "PAID" && targetBooking.totalPaise === 0);
+
+      if (isUnpaid) {
+        // Case A: Unpaid booking (PAY-07)
+        targetBooking.status = "CANCELLED";
+        await targetBooking.save();
+
+        actionTaken = "BOOKING_CANCELLED_NO_REFUND";
+        actionCard = {
+          type: "CANCELLATION_CONFIRMED",
+          title: "Booking Cancelled",
+          bookingId: targetBooking.bookingId,
+          amount: "₹0",
+          status: "NO_PAYMENT_DUE",
+          description: "Your booking has been cancelled. As this booking was unpaid, no refund is due.",
+        };
+        replyText = `Booking #${targetBooking.bookingId} has been cancelled. As this booking was unpaid, no refund is due.`;
+      } else if (isPassCovered) {
+        // Case B: Pass-covered booking (PAY-07)
+        targetBooking.status = "CANCELLED";
+        if (targetBooking.appliedUserPassId) {
+          await UserPass.findOneAndUpdate(
+            { userPassId: targetBooking.appliedUserPassId },
+            { $inc: { remainingVisits: 1 } },
+          ).catch(() => {});
+          targetBooking.isPassRestored = true;
+        }
+        await targetBooking.save();
+
+        actionTaken = "BOOKING_CANCELLED_PASS_RESTORED";
+        actionCard = {
+          type: "PASS_RESTORED",
+          title: "Booking Cancelled & Pass Restored",
+          bookingId: targetBooking.bookingId,
+          status: "PASS_RESTORED",
+          description: "1 visit credit has been restored to your pass.",
+        };
+        replyText = `Booking #${targetBooking.bookingId} has been cancelled. 1 visit credit has been restored to your pass.`;
+      } else {
+        // Case C: Paid booking (PAY-08)
+        const payment = await Payment.findOne({
+          bookingId: targetBooking.bookingId,
+          status: "CAPTURED",
+        });
+
+        if (payment) {
+          let refundId = `rfnd_test_${Date.now()}`;
+          let refundSuccess = true;
+
+          const testMode = isTestModeEnabled();
+          if (isRazorpayConfigured() && !testMode) {
+            try {
+              const pId = payment.providerPaymentId || payment.gatewayPaymentId;
+              if (pId) {
+                const rfnd = await createRazorpayRefund({
+                  paymentId: pId,
+                  amountPaise: payment.amountPaise,
+                  notes: { bookingId: targetBooking.bookingId, reason: "Customer Support cancellation" },
+                });
+                refundId = rfnd.id;
+              } else {
+                refundSuccess = false;
+              }
+            } catch (err) {
+              console.error("[SUPPORT-AGENT] Razorpay refund failed:", err);
+              refundSuccess = false;
+            }
+          }
+
+          if (refundSuccess) {
+            payment.status = "REFUNDED";
+            payment.refundStatus = "COMPLETED";
+            payment.refundId = refundId;
+            payment.refundAmountPaise = payment.amountPaise;
+            payment.refundedAt = new Date();
+            await payment.save();
+
+            targetBooking.status = "REFUNDED";
+            targetBooking.paymentStatus = "REFUNDED";
+            await targetBooking.save();
+
+            actionTaken = "BOOKING_CANCELLED_AND_REFUNDED";
+            actionCard = {
+              type: "REFUND_PROCESSED",
+              title: "Booking Cancelled & Refund Issued",
+              bookingId: targetBooking.bookingId,
+              amount: formatINR(targetBooking.totalPaise),
+              status: "REFUND_COMPLETED",
+              description: `Full refund of ${formatINR(targetBooking.totalPaise)} has been initiated to your original payment mode.`,
+            };
+            replyText = `I have cancelled Booking #${targetBooking.bookingId} and initiated a full refund of ${formatINR(targetBooking.totalPaise)} to your original payment mode.`;
+          } else {
+            // Refund call failed — escalate for finance review
+            targetBooking.status = "CANCELLED";
+            await targetBooking.save();
+
+            const ticketId = `TKT-${Date.now().toString(36).toUpperCase()}`;
+            await SupportTicket.create({
+              ticketId,
+              customerUid: userUid,
+              customerName: userName,
+              customerPhone: userPhone,
+              bookingId: targetBooking.bookingId,
+              category: "PAYMENT_REFUND",
+              subject: `Refund verification required for cancelled booking #${targetBooking.bookingId}`,
+              description: `Customer cancelled paid booking #${targetBooking.bookingId} but gateway refund could not be verified automatically. Escalated for manual finance review.`,
+              status: "OPEN",
+              priority: "HIGH",
+              assignedAgent: "Finance & Accounts Desk",
+              sla: "15 minutes",
+            }).catch(() => {});
+
+            actionTaken = "CANCELLED_ESCALATED_TO_FINANCE";
+            actionCard = {
+              type: "ESCALATED_TO_FINANCE",
+              title: "Booking Cancelled & Refund Escalated",
+              bookingId: targetBooking.bookingId,
+              ticketId,
+              status: "FINANCE_REVIEW",
+              description: "Your cancellation was processed and escalated to our finance desk for refund verification.",
+            };
+            replyText = `Your booking has been cancelled and escalated to our finance team (Ticket #${ticketId}) for refund verification.`;
+          }
+        } else {
+          // No captured payment found on file — escalate to finance
+          targetBooking.status = "CANCELLED";
+          await targetBooking.save();
+
+          const ticketId = `TKT-${Date.now().toString(36).toUpperCase()}`;
+          await SupportTicket.create({
+            ticketId,
+            customerUid: userUid,
+            customerName: userName,
+            customerPhone: userPhone,
+            bookingId: targetBooking.bookingId,
+            category: "PAYMENT_REFUND",
+            subject: `Refund verification required for cancelled booking #${targetBooking.bookingId}`,
+            description: `Customer requested refund for booking #${targetBooking.bookingId} but no captured payment was found. Escalated for manual finance review.`,
+            status: "OPEN",
+            priority: "HIGH",
+            assignedAgent: "Finance & Accounts Desk",
+            sla: "15 minutes",
+          }).catch(() => {});
+
+          actionTaken = "CANCELLED_ESCALATED_TO_FINANCE";
+          actionCard = {
+            type: "ESCALATED_TO_FINANCE",
+            title: "Booking Cancelled & Refund Escalated",
+            bookingId: targetBooking.bookingId,
+            ticketId,
+            status: "FINANCE_REVIEW",
+            description: "Your cancellation was processed and escalated to our finance desk for refund verification.",
+          };
+          replyText = `Your booking has been cancelled and escalated to our finance team (Ticket #${ticketId}) for refund verification.`;
+        }
+      }
     }
   }
 

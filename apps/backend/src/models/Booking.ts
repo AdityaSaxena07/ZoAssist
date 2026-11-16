@@ -100,6 +100,7 @@ const bookingSchema = new Schema(
       default: "PENDING",
       index: true,
     },
+    paymentId: { type: String, default: null, index: true },
     isTestBooking: { type: Boolean, default: false, index: true },
     amountPaidPaise: { type: Number, default: 0, min: 0 },
     passAmountRedeemedPaise: { type: Number, default: 0, min: 0 },
