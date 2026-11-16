@@ -126,10 +126,19 @@ router.post("/verify", requireAuth, async (req: AuthRequest, res: Response): Pro
       return;
     }
 
+    // Terminal state protection: refuse to capture a payment that is FAILED or REFUNDED
+    if (payment.status === "FAILED" || payment.status === "REFUNDED") {
+      res.status(400).json({
+        error: `Payment is already in terminal state "${payment.status}" and cannot be captured.`,
+        code: "PAYMENT_TERMINAL_STATE",
+      });
+      return;
+    }
+
     // Webhook-first race condition handling:
     // If payment was already CAPTURED for this same booking (e.g. by webhook milliseconds ago)
     if (payment.status === "CAPTURED") {
-      await Booking.findOneAndUpdate(
+      const updated = await Booking.findOneAndUpdate(
         { bookingId: booking.bookingId, status: "PENDING_PAYMENT" },
         {
           $set: {
@@ -138,8 +147,21 @@ router.post("/verify", requireAuth, async (req: AuthRequest, res: Response): Pro
             amountPaidPaise: booking.totalPaise,
           },
         },
+        { returnDocument: "after" },
       );
-      res.json({ data: { bookingId: booking.bookingId, status: "CONFIRMED" } });
+      const freshBooking = updated || (await Booking.findOne({ bookingId: booking.bookingId }));
+      if (
+        freshBooking &&
+        ["CONFIRMED", "PARTNER_ASSIGNED", "PARTNER_EN_ROUTE", "PARTNER_ARRIVED", "IN_PROGRESS", "COMPLETED"].includes(
+          freshBooking.status,
+        )
+      ) {
+        res.json({ data: { bookingId: freshBooking.bookingId, status: freshBooking.status } });
+        return;
+      }
+      res.status(409).json({
+        error: `Cannot confirm booking with status "${freshBooking?.status || booking.status}".`,
+      });
       return;
     }
 
@@ -381,27 +403,40 @@ router.post("/webhook", async (req: Request, res: Response): Promise<void> => {
     payment.eventIds.push(eventId);
     await payment.save();
 
-    // Confirm booking and auto-assign partner
-    await Booking.findOneAndUpdate(
-      { bookingId: payment.bookingId, status: "PENDING_PAYMENT" },
-      {
-        $set: {
-          status: "CONFIRMED",
-          paymentStatus: "PAID",
-          amountPaidPaise: payment.amountPaise,
-        },
-      },
-    );
-    await Booking.findOneAndUpdate(
-      { bookingId: payment.bookingId, paymentStatus: { $ne: "PAID" } },
-      {
-        $set: {
-          paymentStatus: "PAID",
-          amountPaidPaise: payment.amountPaise,
-        },
-      },
-    );
-    await autoAssignPartner(payment.bookingId).catch(() => {});
+    // Confirm booking and auto-assign partner only if booking is in pending or confirmable status
+    const targetBooking = await Booking.findOne({ bookingId: payment.bookingId });
+    if (targetBooking) {
+      if (["CANCELLED", "REFUNDED"].includes(targetBooking.status)) {
+        payment.isOrphanReconciled = true;
+        payment.reconciliationNotes = `Payment captured after booking was already in terminal status "${targetBooking.status}". Requires admin triage.`;
+        await payment.save();
+      } else {
+        await Booking.findOneAndUpdate(
+          { bookingId: payment.bookingId, status: "PENDING_PAYMENT" },
+          {
+            $set: {
+              status: "CONFIRMED",
+              paymentStatus: "PAID",
+              amountPaidPaise: payment.amountPaise,
+            },
+          },
+        );
+        await Booking.findOneAndUpdate(
+          {
+            bookingId: payment.bookingId,
+            status: { $in: ["CONFIRMED", "PARTNER_ASSIGNED"] },
+            paymentStatus: { $ne: "PAID" },
+          },
+          {
+            $set: {
+              paymentStatus: "PAID",
+              amountPaidPaise: payment.amountPaise,
+            },
+          },
+        );
+        await autoAssignPartner(payment.bookingId).catch(() => {});
+      }
+    }
 
     res.json({ received: true, status: "CAPTURED", bookingId: payment.bookingId });
     return;
@@ -487,13 +522,33 @@ router.post("/reconcile/:bookingId", requireAuth, async (req: AuthRequest, res: 
       return;
     }
 
-    // If already confirmed, return current state
-    if (booking.status === "CONFIRMED") {
+    // If already confirmed or active, return current state
+    if (
+      booking.status === "CONFIRMED" ||
+      ["PARTNER_ASSIGNED", "PARTNER_EN_ROUTE", "PARTNER_ARRIVED", "IN_PROGRESS", "COMPLETED"].includes(
+        booking.status,
+      )
+    ) {
       res.json({
         reconciled: true,
-        status: "CONFIRMED",
+        status: booking.status,
         bookingId: booking.bookingId,
         message: "Booking is already confirmed.",
+      });
+      return;
+    }
+
+    // Terminal statuses can NEVER be reconciled
+    if (["CANCELLED", "REFUNDED"].includes(booking.status)) {
+      res.status(409).json({
+        error: `Cannot reconcile payment for a booking with status "${booking.status}".`,
+      });
+      return;
+    }
+
+    if (booking.status !== "PENDING_PAYMENT") {
+      res.status(409).json({
+        error: `Cannot reconcile payment for a booking with status "${booking.status}".`,
       });
       return;
     }
@@ -502,19 +557,36 @@ router.post("/reconcile/:bookingId", requireAuth, async (req: AuthRequest, res: 
     let payment = await Payment.findOne({ bookingId: booking.bookingId });
 
     if (testMode) {
-      booking.status = "CONFIRMED";
-      await booking.save();
-      if (payment) {
-        payment.status = "CAPTURED";
-        payment.reconciledAt = new Date();
-        await payment.save();
+      const updatedBooking = await Booking.findOneAndUpdate(
+        { bookingId: booking.bookingId, status: "PENDING_PAYMENT" },
+        {
+          $set: {
+            status: "CONFIRMED",
+            paymentStatus: "WAIVED",
+            isTestBooking: true,
+            waivedAmountPaise: booking.totalPaise,
+          },
+        },
+        { returnDocument: "after" },
+      );
+
+      if (updatedBooking) {
+        if (payment) {
+          payment.status = "CAPTURED";
+          payment.reconciledAt = new Date();
+          await payment.save();
+        }
+        await autoAssignPartner(booking.bookingId).catch(() => {});
+        res.json({
+          reconciled: true,
+          status: "CONFIRMED",
+          bookingId: booking.bookingId,
+          message: "Reconciled successfully in test mode.",
+        });
+        return;
       }
-      await autoAssignPartner(booking.bookingId).catch(() => {});
-      res.json({
-        reconciled: true,
-        status: "CONFIRMED",
-        bookingId: booking.bookingId,
-        message: "Reconciled successfully in test mode.",
+      res.status(409).json({
+        error: `Cannot reconcile payment for a booking with status "${booking.status}".`,
       });
       return;
     }
@@ -533,14 +605,56 @@ router.post("/reconcile/:bookingId", requireAuth, async (req: AuthRequest, res: 
     const capturedItem = (paymentsList.items || []).find((p: any) => p.status === "captured");
 
     if (capturedItem) {
+      // Invariant: captured amount must match booking totalPaise
+      if (capturedItem.amount !== booking.totalPaise) {
+        res.status(400).json({
+          error: `Payment amount (${capturedItem.amount} paise) does not match booking total (${booking.totalPaise} paise).`,
+          code: "PAYMENT_AMOUNT_MISMATCH",
+        });
+        return;
+      }
+
       payment.status = "CAPTURED";
       payment.providerPaymentId = capturedItem.id;
       payment.reconciledAt = new Date();
       payment.reconciliationNotes = "Reconciled via active gateway poll";
       await payment.save();
 
-      booking.status = "CONFIRMED";
-      await booking.save();
+      const updatedBooking = await Booking.findOneAndUpdate(
+        { bookingId: booking.bookingId, status: "PENDING_PAYMENT" },
+        {
+          $set: {
+            status: "CONFIRMED",
+            paymentStatus: "PAID",
+            amountPaidPaise: booking.totalPaise,
+          },
+        },
+        { returnDocument: "after" },
+      );
+
+      if (!updatedBooking) {
+        const fresh = await Booking.findOne({ bookingId: booking.bookingId });
+        if (
+          fresh &&
+          ["CONFIRMED", "PARTNER_ASSIGNED", "PARTNER_EN_ROUTE", "PARTNER_ARRIVED", "IN_PROGRESS", "COMPLETED"].includes(
+            fresh.status,
+          )
+        ) {
+          res.json({
+            reconciled: true,
+            status: fresh.status,
+            bookingId: fresh.bookingId,
+            providerPaymentId: capturedItem.id,
+            message: "Payment successfully reconciled.",
+          });
+          return;
+        }
+        res.status(409).json({
+          error: `Cannot confirm booking with status "${fresh?.status || booking.status}".`,
+        });
+        return;
+      }
+
       await autoAssignPartner(booking.bookingId).catch(() => {});
 
       res.json({
@@ -559,7 +673,8 @@ router.post("/reconcile/:bookingId", requireAuth, async (req: AuthRequest, res: 
       message: "No captured payment found on gateway for this order.",
     });
   } catch (err: any) {
-    res.status(500).json({ error: "Reconciliation failed.", details: err?.message });
+    console.error("[PAYMENTS-RECONCILE] Reconciliation failed:", err?.message);
+    res.status(500).json({ error: "Reconciliation failed." });
   }
 });
 

@@ -10,7 +10,7 @@ import { calculateTierStatus } from "../services/demand-pooling.js";
 import { evaluateCoupon } from "../services/coupon-engine.js";
 import { optionalAuth, type AuthRequest } from "../middleware/auth.js";
 import { signQuote, QUOTE_TTL_MS, newQuoteId } from "../lib/quote-token.js";
-import { isProduction } from "../lib/env-validator.js";
+import { isProduction, isTestModeEnabled } from "../lib/env-validator.js";
 import { isInsideBoundingBox, SERVICE_FEE_PAISE, sumPaise, multiplyPaise, type PoolQuoteDetail } from "@zoassist/shared";
 
 const router = Router();
@@ -46,7 +46,7 @@ router.post("/", optionalAuth as any, async (req: AuthRequest, res: Response): P
   }
 
   const { serviceAreaId, latitude, longitude, items } = parsed.data;
-  const testMode = process.env["ZOASSIST_TEST_MODE"] === "true" && !isProduction();
+  const testMode = isTestModeEnabled();
 
   await connectMongo();
 

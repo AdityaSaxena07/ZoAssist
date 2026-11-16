@@ -24,7 +24,7 @@ import { Coupon, PromotionBanner } from "../models/Promotion.js";
 import { ServicePlan } from "../models/Subscription.js";
 import { PartnerProfile, SupportTicket, Review } from "../models/Other.js";
 import { DemandPool, PoolCommitment } from "../models/DemandPool.js";
-import { isProduction } from "../lib/env-validator.js";
+import { isProduction, isLocalDev } from "../lib/env-validator.js";
 
 const MONGODB_URI = process.env["MONGODB_URI"];
 if (!MONGODB_URI) {
@@ -32,15 +32,15 @@ if (!MONGODB_URI) {
   process.exit(1);
 }
 
-if (isProduction()) {
-  console.error("FATAL: Database seed script is strictly prohibited from running in production.");
+if (!isLocalDev()) {
+  console.error("FATAL: Database seed script is strictly prohibited from running in deployed or non-development environments.");
   process.exit(1);
 }
 
 await mongoose.connect(MONGODB_URI, { dbName: "zoassist" });
 console.log("✅  Connected to MongoDB Atlas");
 
-const isDevOrTest = process.env["NODE_ENV"] !== "production" || process.env["ZOASSIST_TEST_MODE"] === "true";
+const isDevOrTest = isLocalDev();
 
 // ─── Service areas ────────────────────────────────────────────────────────────
 

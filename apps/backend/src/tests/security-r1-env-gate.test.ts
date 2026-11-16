@@ -21,10 +21,27 @@ describe("Remediation Wave 1 (R1): Canonical Environment Gate & OTP Security", (
   const originalEnv = { ...process.env };
 
   beforeAll(async () => {
-    const mongoUri = process.env["MONGODB_URI"] || "mongodb://127.0.0.1:27017/zoassist";
+    const mongoUri = process.env["MONGODB_URI"] || "mongodb://127.0.0.1:27017/zoassist_test";
+    const dbName = process.env["MONGODB_DB_NAME"] || "zoassist_test";
     if (mongoose.connection.readyState === 0) {
-      await mongoose.connect(mongoUri, { dbName: "zoassist" });
+      await mongoose.connect(mongoUri, { dbName });
     }
+    await PartnerProfile.updateOne(
+      { phone: "+919876543210" },
+      {
+        $set: {
+          partnerUid: "part_test_r1_01",
+          name: "Test Specialist",
+          phone: "+919876543210",
+          status: "APPROVED",
+          isActive: true,
+          verificationStatus: "APPROVED",
+          skills: ["cleaning-regular"],
+          serviceAreaId: "bengaluru",
+        },
+      },
+      { upsert: true },
+    );
   });
 
   afterAll(async () => {
@@ -218,6 +235,40 @@ describe("Remediation Wave 1 (R1): Canonical Environment Gate & OTP Security", (
           expect(partner.phone).not.toMatch(/^\+91\s*\d{10}$/);
         }
       }
+    });
+
+    it("GET /admin/config.js returns null when NODE_ENV is unset or set to unknown environment (qa)", async () => {
+      delete process.env["NODE_ENV"];
+      const resUnset = await request(app).get("/admin/config.js");
+      expect(resUnset.status).toBe(200);
+      expect(resUnset.text).toContain("__ADMIN_KEY__ = null;");
+
+      process.env["NODE_ENV"] = "qa";
+      const resQa = await request(app).get("/admin/config.js");
+      expect(resQa.status).toBe(200);
+      expect(resQa.text).toContain("__ADMIN_KEY__ = null;");
+    });
+
+    it("POST /v1/auth/firebase-session strictly requires ID token when NODE_ENV is unset or qa (even with test flag)", async () => {
+      delete process.env["NODE_ENV"];
+      process.env["ZOASSIST_TEST_MODE"] = "true";
+
+      const resUnset = await request(app)
+        .post("/v1/auth/firebase-session")
+        .send({ phone: DESIGNATED_DEMO_PHONE });
+
+      expect([400, 503]).toContain(resUnset.status);
+      expect(resUnset.body.token).toBeUndefined();
+
+      process.env["NODE_ENV"] = "qa";
+      process.env["ZOASSIST_TEST_MODE"] = "true";
+
+      const resQa = await request(app)
+        .post("/v1/auth/firebase-session")
+        .send({ phone: DESIGNATED_DEMO_PHONE });
+
+      expect([400, 503]).toContain(resQa.status);
+      expect(resQa.body.token).toBeUndefined();
     });
   });
 });

@@ -11,7 +11,7 @@ import { LocationSession, Review, PartnerProfile } from "../models/Other.js";
 import { UserPass } from "../models/VisitPack.js";
 import { requireAuth, type AuthRequest } from "../middleware/auth.js";
 import { verifyQuoteToken } from "../lib/quote-token.js";
-import { isProduction } from "../lib/env-validator.js";
+import { isProduction, isTestModeEnabled } from "../lib/env-validator.js";
 import { isInsideBoundingBox } from "@zoassist/shared";
 import { autoAssignPartner } from "../services/partner-assignment.js";
 import { PoolCommitment } from "../models/DemandPool.js";
@@ -482,7 +482,7 @@ router.post("/", requireAuth, async (req: AuthRequest, res: Response): Promise<v
   }
 
   const body = parsed.data;
-  const testMode = process.env["ZOASSIST_TEST_MODE"] === "true" && !isProduction();
+  const testMode = isTestModeEnabled();
 
   await connectMongo();
 

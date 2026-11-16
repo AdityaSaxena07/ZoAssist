@@ -1,16 +1,43 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 
-const keyId = process.env["RAZORPAY_KEY_ID"];
-const keySecret = process.env["RAZORPAY_KEY_SECRET"];
-const webhookSecret = process.env["RAZORPAY_WEBHOOK_SECRET"];
+export interface RazorpayCredentials {
+  keyId: string;
+  keySecret: string;
+}
 
+/**
+ * Authoritative helper for reading Razorpay credentials dynamically.
+ * Fails fast with descriptive error if credentials are not configured.
+ */
+export function getRazorpayCredentials(): RazorpayCredentials {
+  const kId = (process.env["RAZORPAY_KEY_ID"] ?? "").trim();
+  const kSec = (process.env["RAZORPAY_KEY_SECRET"] ?? "").trim();
+  if (!kId || !kSec) {
+    throw new Error("Razorpay credentials are not configured.");
+  }
+  return { keyId: kId, keySecret: kSec };
+}
+
+/**
+ * Returns true if Razorpay key ID and secret are configured.
+ */
 export function isRazorpayConfigured(): boolean {
-  const kId = process.env["RAZORPAY_KEY_ID"] || keyId;
-  const kSec = process.env["RAZORPAY_KEY_SECRET"] || keySecret;
+  const kId = (process.env["RAZORPAY_KEY_ID"] ?? "").trim();
+  const kSec = (process.env["RAZORPAY_KEY_SECRET"] ?? "").trim();
   return Boolean(kId && kSec);
 }
 
-export const razorpayConfigured = Boolean(keyId && keySecret);
+export const razorpayConfigured = isRazorpayConfigured();
+
+export function getRazorpayKeyId(): string {
+  const { keyId } = getRazorpayCredentials();
+  return keyId;
+}
+
+export function getRazorpayWebhookSecret(): string | null {
+  const secret = (process.env["RAZORPAY_WEBHOOK_SECRET"] ?? "").trim();
+  return secret.length > 0 ? secret : null;
+}
 
 export interface RazorpayOrder {
   id: string;
@@ -37,9 +64,7 @@ export async function createRazorpayOrder(input: {
   amountPaise: number;
   receipt: string;
 }): Promise<RazorpayOrder> {
-  if (!keyId || !keySecret) {
-    throw new Error("Razorpay credentials are not configured.");
-  }
+  const { keyId, keySecret } = getRazorpayCredentials();
   const response = await fetch("https://api.razorpay.com/v1/orders", {
     method: "POST",
     headers: {
@@ -65,9 +90,7 @@ export async function createRazorpayOrder(input: {
  * Fetches an existing order from Razorpay to verify live status.
  */
 export async function fetchRazorpayOrder(orderId: string): Promise<RazorpayOrder> {
-  if (!keyId || !keySecret) {
-    throw new Error("Razorpay credentials are not configured.");
-  }
+  const { keyId, keySecret } = getRazorpayCredentials();
   const response = await fetch(`https://api.razorpay.com/v1/orders/${orderId}`, {
     method: "GET",
     headers: {
@@ -84,9 +107,7 @@ export async function fetchRazorpayOrder(orderId: string): Promise<RazorpayOrder
  * Fetches payments associated with a Razorpay order.
  */
 export async function fetchRazorpayOrderPayments(orderId: string): Promise<{ items: any[] }> {
-  if (!keyId || !keySecret) {
-    throw new Error("Razorpay credentials are not configured.");
-  }
+  const { keyId, keySecret } = getRazorpayCredentials();
   const response = await fetch(`https://api.razorpay.com/v1/orders/${orderId}/payments`, {
     method: "GET",
     headers: {
@@ -107,9 +128,7 @@ export async function createRazorpayRefund(input: {
   amountPaise?: number;
   notes?: Record<string, string>;
 }): Promise<RazorpayRefund> {
-  if (!keyId || !keySecret) {
-    throw new Error("Razorpay credentials are not configured.");
-  }
+  const { keyId, keySecret } = getRazorpayCredentials();
   const response = await fetch(`https://api.razorpay.com/v1/payments/${input.paymentId}/refund`, {
     method: "POST",
     headers: {
@@ -135,7 +154,7 @@ export function verifyRazorpayWebhook(
   rawBody: string,
   signature: string | null,
 ): boolean {
-  const secret = process.env["RAZORPAY_WEBHOOK_SECRET"] || webhookSecret;
+  const secret = getRazorpayWebhookSecret();
   if (!secret || !signature) return false;
   const expected = createHmac("sha256", secret)
     .update(rawBody)
@@ -146,19 +165,18 @@ export function verifyRazorpayWebhook(
   return timingSafeEqual(expectedBuf, signatureBuf);
 }
 
-export function getRazorpayKeyId(): string {
-  const id = process.env["RAZORPAY_KEY_ID"] || keyId;
-  if (!id) throw new Error("Razorpay key ID is not configured.");
-  return id;
-}
-
 export function verifyRazorpayPaymentSignature(
   orderId: string,
   paymentId: string,
   signature: string,
 ): boolean {
-  const secret = process.env["RAZORPAY_KEY_SECRET"] || keySecret;
-  if (!secret || !signature) return false;
+  if (!signature) return false;
+  let secret: string;
+  try {
+    secret = getRazorpayCredentials().keySecret;
+  } catch {
+    return false;
+  }
   const payload = `${orderId}|${paymentId}`;
   const expected = createHmac("sha256", secret).update(payload).digest("hex");
   const expectedBuf = Buffer.from(expected, "hex");

@@ -35,9 +35,10 @@ describe("Remediation Wave 2 (R2): Payment Verification Integrity & Replay Defen
   }
 
   beforeAll(async () => {
-    const mongoUri = process.env["MONGODB_URI"] || "mongodb://127.0.0.1:27017/zoassist";
+    const mongoUri = process.env["MONGODB_URI"] || "mongodb://127.0.0.1:27017/zoassist_test";
+    const dbName = process.env["MONGODB_DB_NAME"] || "zoassist_test";
     if (mongoose.connection.readyState === 0) {
-      await mongoose.connect(mongoUri, { dbName: "zoassist" });
+      await mongoose.connect(mongoUri, { dbName });
     }
   });
 
@@ -45,6 +46,9 @@ describe("Remediation Wave 2 (R2): Payment Verification Integrity & Replay Defen
     // Clean up test data
     await Booking.deleteMany({ bookingId: /^ZA-R2TEST-/ });
     await Payment.deleteMany({ bookingId: /^ZA-R2TEST-/ });
+    if (mongoose.connection.readyState !== 0) {
+      await mongoose.connection.collection("assignments").deleteMany({ bookingId: /^ZA-R2TEST-/ });
+    }
   });
 
   beforeEach(() => {
@@ -63,8 +67,8 @@ describe("Remediation Wave 2 (R2): Payment Verification Integrity & Replay Defen
     bookingId: string;
     customerUid: string;
     totalPaise?: number;
-    status?: string;
-    paymentStatus?: string;
+    status?: any;
+    paymentStatus?: any;
   }) {
     await Booking.deleteOne({ bookingId: props.bookingId });
     await Payment.deleteOne({ bookingId: props.bookingId });
@@ -468,6 +472,203 @@ describe("Remediation Wave 2 (R2): Payment Verification Integrity & Replay Defen
 
       expect(verifyRes.status).toBe(503);
       expect(verifyRes.body.error).toContain("Payment gateway is not configured");
+    });
+  });
+
+  // ─── 8. Reconciliation Security & Invariants (/reconcile/:bookingId) ────────
+  describe("8. Reconciliation Security & Anti-Bypass (/reconcile/:bookingId)", () => {
+    it("strictly rejects reconcile on CANCELLED booking with 409 (even in test mode)", async () => {
+      process.env["ZOASSIST_TEST_MODE"] = "true";
+      const bookingId = "ZA-R2TEST-RECON-CANCELLED-01";
+      await createTestBooking({
+        bookingId,
+        customerUid: customerUidA,
+        status: "CANCELLED",
+      });
+
+      await Payment.create({
+        bookingId,
+        customerUid: customerUidA,
+        providerOrderId: "order_r2_recon_cancel_01",
+        amountPaise: 16800,
+        status: "ORDER_CREATED",
+      });
+
+      const res = await request(app)
+        .post(`/v1/payments/reconcile/${bookingId}`)
+        .set("Authorization", `Bearer ${customerTokenA}`);
+
+      expect(res.status).toBe(409);
+      expect(res.body.error).toContain("Cannot reconcile payment for a booking with status \"CANCELLED\"");
+
+      const booking = await Booking.findOne({ bookingId });
+      expect(booking?.status).toBe("CANCELLED"); // Must NOT be flipped to CONFIRMED!
+    });
+
+    it("rejects reconcile when captured payment amount does not match booking total", async () => {
+      process.env["ZOASSIST_TEST_MODE"] = "false";
+      const bookingId = "ZA-R2TEST-RECON-AMT-01";
+      await createTestBooking({
+        bookingId,
+        customerUid: customerUidA,
+        totalPaise: 25000, // ₹250
+        status: "PENDING_PAYMENT",
+      });
+
+      const orderId = "order_r2_recon_amt_01";
+      await Payment.create({
+        bookingId,
+        customerUid: customerUidA,
+        providerOrderId: orderId,
+        amountPaise: 10000, // ₹100 order created
+        status: "ORDER_CREATED",
+      });
+
+      // Mock fetch global to simulate Razorpay returning captured payment of 10000 paise
+      const originalFetch = globalThis.fetch;
+      globalThis.fetch = async (url: any) => {
+        if (String(url).includes("/payments")) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              items: [{ id: "pay_captured_underpaid", status: "captured", amount: 10000 }],
+            }),
+          } as any;
+        }
+        return { ok: true, status: 200, json: async () => ({}) } as any;
+      };
+
+      try {
+        const res = await request(app)
+          .post(`/v1/payments/reconcile/${bookingId}`)
+          .set("Authorization", `Bearer ${customerTokenA}`);
+
+        expect(res.status).toBe(400);
+        expect(res.body.code).toBe("PAYMENT_AMOUNT_MISMATCH");
+
+        const booking = await Booking.findOne({ bookingId });
+        expect(booking?.status).toBe("PENDING_PAYMENT");
+      } finally {
+        globalThis.fetch = originalFetch;
+      }
+    });
+  });
+
+  // ─── 9. Terminal State Protection & Concurrent /verify Defense ──────────────
+  describe("9. Terminal State Protection & Concurrent /verify Defense", () => {
+    it("refuses to transition a FAILED or REFUNDED payment to CAPTURED", async () => {
+      const bookingId = "ZA-R2TEST-TERMINAL-01";
+      await createTestBooking({ bookingId, customerUid: customerUidA });
+
+      const orderId = "order_r2_terminal_01";
+      const paymentId = "pay_r2_terminal_01";
+      const signature = generateSignature(orderId, paymentId);
+
+      await Payment.create({
+        bookingId,
+        customerUid: customerUidA,
+        providerOrderId: orderId,
+        amountPaise: 16800,
+        status: "FAILED", // Already marked FAILED
+      });
+
+      const res = await request(app)
+        .post("/v1/payments/verify")
+        .set("Authorization", `Bearer ${customerTokenA}`)
+        .send({
+          bookingId,
+          razorpayOrderId: orderId,
+          razorpayPaymentId: paymentId,
+          razorpaySignature: signature,
+        });
+
+      expect(res.status).toBe(400);
+      expect(res.body.code).toBe("PAYMENT_TERMINAL_STATE");
+
+      const payment = await Payment.findOne({ providerOrderId: orderId });
+      expect(payment?.status).toBe("FAILED");
+    });
+
+    it("handles two concurrent /verify calls safely without race condition", async () => {
+      const bookingId = "ZA-R2TEST-CONCURRENT-01";
+      await createTestBooking({ bookingId, customerUid: customerUidA });
+
+      const orderId = "order_r2_concurrent_01";
+      const paymentId = "pay_r2_concurrent_01";
+      const signature = generateSignature(orderId, paymentId);
+
+      await Payment.create({
+        bookingId,
+        customerUid: customerUidA,
+        providerOrderId: orderId,
+        amountPaise: 16800,
+        status: "ORDER_CREATED",
+      });
+
+      // Execute two simultaneous /verify requests
+      const [res1, res2] = await Promise.all([
+        request(app)
+          .post("/v1/payments/verify")
+          .set("Authorization", `Bearer ${customerTokenA}`)
+          .send({
+            bookingId,
+            razorpayOrderId: orderId,
+            razorpayPaymentId: paymentId,
+            razorpaySignature: signature,
+          }),
+        request(app)
+          .post("/v1/payments/verify")
+          .set("Authorization", `Bearer ${customerTokenA}`)
+          .send({
+            bookingId,
+            razorpayOrderId: orderId,
+            razorpayPaymentId: paymentId,
+            razorpaySignature: signature,
+          }),
+      ]);
+
+      expect(res1.status).toBe(200);
+      expect(res2.status).toBe(200);
+
+      const booking = await Booking.findOne({ bookingId });
+      expect(["CONFIRMED", "PARTNER_ASSIGNED"]).toContain(booking?.status);
+      expect(booking?.paymentStatus).toBe("PAID");
+    });
+  });
+
+  // ─── 10. Production Immunity with Test Flag Enabled ─────────────────────────
+  describe("10. Production Immunity with Test Flag Enabled", () => {
+    it("POST /orders and POST /verify in production strictly ignore testMode flag", async () => {
+      process.env["NODE_ENV"] = "production";
+      process.env["ZOASSIST_TEST_MODE"] = "true"; // Dangerous attempt to enable test mode in production
+
+      delete process.env["RAZORPAY_KEY_ID"];
+      delete process.env["RAZORPAY_KEY_SECRET"];
+
+      const bookingId = "ZA-R2TEST-PROD-IMMUNITY-01";
+      await createTestBooking({ bookingId, customerUid: customerUidA });
+
+      const orderRes = await request(app)
+        .post("/v1/payments/orders")
+        .set("Authorization", `Bearer ${customerTokenA}`)
+        .send({ bookingId });
+
+      // Must NOT return test_order or auto-confirm! Must fail closed with 503
+      expect(orderRes.status).toBe(503);
+      expect(orderRes.body.data?.testMode).toBeUndefined();
+
+      const verifyRes = await request(app)
+        .post("/v1/payments/verify")
+        .set("Authorization", `Bearer ${customerTokenA}`)
+        .send({
+          bookingId,
+          razorpayOrderId: "order_mock",
+          razorpayPaymentId: "pay_mock",
+          razorpaySignature: "sig_mock",
+        });
+
+      expect(verifyRes.status).toBe(503);
     });
   });
 });

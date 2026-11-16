@@ -158,16 +158,16 @@ Between Milestone C (Application-Wide QA baseline: 32 UI + 79 Automated = 111 ve
 
 ### 3.9 Commercial Systems & Payments (ZA-PAY)
 - `ZA-PAY-001` [LIVE_UI_VERIFIED]: Razorpay checkout modal loading and response event listeners.
-- `ZA-PAY-002` [BLOCKED_REMEDIATION]: Test-mode order creation and capture contract (`/v1/payments/orders`) — Blocked by Audit Finding `PAY-02` (test-mode payments permitted outside strict non-production gate).
+- `ZA-PAY-002` [REMEDIATED_R1_R2_VERIFIED]: Test-mode order creation and capture contract (`/v1/payments/orders`) — Audit Finding `PAY-02` (Test-mode payments in production) closed by canonical environment gate and fail-closed boot validator; `POST /orders` and `/verify` blocked in production with 503.
 - `ZA-PAY-003` [BLOCKED_PRODUCTION_GATE]: Live Razorpay production merchant keys (`GATE-2` human authorization required).
 - `ZA-PAY-004` [BLOCKED_PRODUCTION_GATE]: Live payment collection across UPI, Net Banking, and Cards (`GATE-2` human authorization required).
-- `ZA-PAY-005` [BLOCKED_REMEDIATION]: Webhook signature verification and idempotency — Blocked by Audit Findings `PAY-03` (in-memory non-durable webhook deduplication), `PAY-05` (collapsed refund events), and `PAY-06` (refund reported before gateway confirmation).
-- `ZA-PAY-006` [BLOCKED_REMEDIATION]: Multi-visit pass purchase and redemption — Blocked by Audit Findings `QTE-01` (free visit pack issuance without payment and unvalidated pass booking confirmation) and `PAY-10` (packs issued without gateway transaction).
-- `ZA-PAY-007` [BLOCKED_REMEDIATION]: Automatic pass visit balance decrement — Blocked by Audit Finding `QTE-05` (concurrency and scoping gaps in pass restore/redemption guards).
+- `ZA-PAY-005` [BLOCKED_REMEDIATION]: Webhook signature verification and idempotency — Blocked by Audit Findings `PAY-03` (Webhook idempotency not durable — deferred to R5), `PAY-05` (Refund events collapsed — deferred to R5), and `PAY-06` (Refund reported before gateway confirms — deferred to R5).
+- `ZA-PAY-006` [BLOCKED_REMEDIATION]: Multi-visit pass purchase and redemption — Blocked by Audit Findings `QTE-01` (free visit pack issuance without payment and unvalidated pass booking confirmation) and `PAY-10` (packs issued without gateway transaction) — targeted for R3.
+- `ZA-PAY-007` [BLOCKED_REMEDIATION]: Automatic pass visit balance decrement — Blocked by Audit Finding `QTE-05` (concurrency and scoping gaps in pass restore/redemption guards) — targeted for R3.
 - `ZA-PAY-008` [AUTOMATED_TEST_VERIFIED]: Tax invoice generation with line-item GST calculations.
 
 ### 3.10 Security Controls & Integrity (ZA-SEC)
-- `ZA-SEC-001` [BLOCKED_REMEDIATION]: OWASP API Security Top 10 compliance — Blocked by Audit Findings `PAY-01` (BOLA: payment signature replay across bookings), `QTE-01` (Broken Function Level Auth on free passes), `AUTH-09` (Broken Object Property Auth: client header role override), and `QTE-07` (unscoped idempotency keys).
+- `ZA-SEC-001` [PARTIALLY_REMEDIATED]: OWASP API Security Top 10 compliance — Audit Finding `PAY-01` (Payment signature replay across bookings) CLOSED in R2; `PAY-04` (No amount verification) CLOSED on /verify & /reconcile in R2; `PAY-09` (Confirmation without payment) CLOSED on /reconcile in R2 (admin path in R8); remaining blocks: `QTE-01` (Broken Function Level Auth on free passes — R3), `AUTH-09` (Broken Object Property Auth: client header role override — R8), and `QTE-07` (unscoped idempotency keys — R7).
 - `ZA-SEC-002` [REMEDIATED_R1_VERIFIED]: Production fail-closed precedence over test mode — Canonical `isProduction()` supports `production` and `prod`; `validateBootEnvironment` terminates process on `ZOASSIST_TEST_MODE=true` in production/staging (`security-r1-env-gate.test.ts`).
 - `ZA-SEC-003` [REMEDIATED_R1_VERIFIED]: Timing-safe OTP comparison — Partner static OTP bypass completely excised; customer bypass strictly restricted to designated demo number `+919999999999` in local dev; `crypto.timingSafeEqual` enforced with stored `OtpSession`.
 - `ZA-SEC-004` [BLOCKED_REMEDIATION]: Fail-closed authorization middleware (`requireAuth`, `requireRole`) — Blocked by Audit Findings `AUTH-06` (fail-open revocation) and `AUTH-09` (admin role elevation via header).

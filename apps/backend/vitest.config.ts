@@ -11,6 +11,8 @@ export default defineConfig({
       FIREBASE_ADMIN_PROJECT_ID: "zoassist-vitest-project",
       FIREBASE_ADMIN_CLIENT_EMAIL: "firebase-adminsdk@zoassist-vitest.iam.gserviceaccount.com",
       FIREBASE_ADMIN_PRIVATE_KEY: "-----BEGIN PRIVATE KEY-----\\nMIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKgwggSkAgEAAoIBAQC6\\n-----END PRIVATE KEY-----\\n",
+      MONGODB_DB_NAME: "zoassist_test",
+      MONGODB_URI: "mongodb://127.0.0.1:27017/zoassist_test",
     },
     include: ["src/**/*.test.ts"],
     coverage: {

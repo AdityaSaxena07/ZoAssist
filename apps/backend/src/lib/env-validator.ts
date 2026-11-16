@@ -20,11 +20,31 @@ export function isProduction(): boolean {
 }
 
 /**
+ * Explicit set of permitted local development and testing environment names.
+ * All other values (including unset, empty string, staging, qa, preview, etc.)
+ * are treated as deployed environments and fail closed.
+ */
+const PERMITTED_LOCAL_DEV_ENVS = new Set(["development", "dev", "local", "test"]);
+
+/**
+ * Returns true if running in a verified local development or test environment.
+ * Staging, preview, QA, unset, and deployed environments return false.
+ */
+export function isLocalDev(): boolean {
+  if (isProduction()) return false;
+  const env = (process.env["NODE_ENV"] ?? "").trim().toLowerCase();
+  return PERMITTED_LOCAL_DEV_ENVS.has(env);
+}
+
+/**
  * Returns true if test-mode operations are permitted.
- * Invariant: NEVER allowed in production or deployed environments.
+ * Invariant: NEVER allowed in production, staging, QA, preview, or unset environments.
+ * Strictly requires both:
+ * 1. NODE_ENV explicitly set to a permitted local/test environment
+ * 2. ZOASSIST_TEST_MODE=true
  */
 export function isTestModeEnabled(): boolean {
-  if (isProduction()) {
+  if (!isLocalDev()) {
     return false;
   }
   const testMode = (process.env["ZOASSIST_TEST_MODE"] ?? "").trim().toLowerCase();
@@ -32,27 +52,10 @@ export function isTestModeEnabled(): boolean {
 }
 
 /**
- * Returns true if running in a verified local development or test environment.
- * Staging, preview, and deployed environments return false.
- */
-export function isLocalDev(): boolean {
-  if (isProduction()) return false;
-  const env = (process.env["NODE_ENV"] ?? "").trim().toLowerCase();
-  return (
-    env === "development" ||
-    env === "dev" ||
-    env === "local" ||
-    env === "test" ||
-    env === ""
-  );
-}
-
-/**
  * Canonical test/dev indicator. Enforces fail-closed behavior for unknown environments.
  */
 export function isExplicitDevOrTest(): boolean {
-  if (isProduction()) return false;
-  return isLocalDev() || isTestModeEnabled();
+  return isLocalDev();
 }
 
 /**

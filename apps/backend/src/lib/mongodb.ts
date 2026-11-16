@@ -13,8 +13,13 @@ export async function connectMongo(): Promise<typeof mongoose> {
     throw new Error("MONGODB_URI is not configured.");
   }
   if (!globalForMongoose.mongooseConnection) {
+    const dbName =
+      process.env["MONGODB_DB_NAME"] ||
+      (process.env["NODE_ENV"] === "test" || process.env["VITEST"] === "true"
+        ? "zoassist_test"
+        : "zoassist");
     globalForMongoose.mongooseConnection = mongoose.connect(uri, {
-      dbName: "zoassist",
+      dbName,
     });
   }
   return globalForMongoose.mongooseConnection;
