@@ -93,3 +93,53 @@ It also shows the schedule and total, and makes the reference selectable.
 - After: full mobile suite 12 suites, 84 tests, exit 0. tsc exit 0.
 
 **Not changed:** checkout and payment logic in `review.tsx`.
+
+## B1 — Partner offer countdown and dashboard reliability (`76fb470`)
+
+**Objective:** partners on duty see an accurate offer timer and know when they are not receiving updates.
+
+**Graphify context:** `app/partner/dashboard.tsx` polls `partnerApi.getDashboard` every 5 s and passes the offer to `src/ui/PartnerAcceptanceModal.tsx`. Both read `PartnerPendingOffer` from `src/store/index.ts`. The backend (`routes/partner.ts`) sends both `expiresAt` and a server-computed `remainingSeconds`.
+
+**Defects found:**
+- **Clock skew:** the modal counted down from `expiresAt` against the phone's clock, so a phone with a wrong clock showed the wrong time left or expired the offer early.
+- **Repeated buzz:** each 5-second poll replaced the offer object, which re-ran the modal's "new offer" effect: a haptic buzz and an error reset every 5 seconds.
+- **Drift after backgrounding:** the countdown decremented a counter, so after the app had been in the background it showed too much time left.
+- **Expiry inside a state updater:** `onExpired` was called from inside a React state updater, which React can run twice in development.
+- **Silent failures:** the dashboard swallowed every sync error except 401, so an on-duty partner saw stale data with no warning.
+- **No refresh on resume:** returning to the app did not refresh the dashboard.
+- **Jumpy banner:** the offer banner's "Ns left" only changed when a poll landed.
+
+**Files:**
+- new `src/lib/offer-countdown.ts`
+- `src/ui/PartnerAcceptanceModal.tsx`
+- `app/partner/dashboard.tsx`
+- new `src/__tests__/offer-countdown.test.tsx`
+- new `src/__tests__/partner-offer-reliability.test.tsx`
+
+**Changes:**
+- **Shared countdown hook:** `useOfferCountdown` anchors to the server's `remainingSeconds` when each poll arrives, recomputes from elapsed time on every tick, and fires expiry once per offer.
+- **Modal:** the haptic and error reset happen once per offer. Urgency nudges at 10 s and 5 s are kept.
+- **Dashboard:**
+  - a connection notice with Retry when a sync fails
+  - a refetch whenever the app returns to the foreground
+  - a live banner countdown (amber, turning red under 10 s)
+  - a humanised active-job status
+  - accessibility labels on the duty switch and the offer banner
+
+**Tests:** 5 hook tests and 5 modal and dashboard tests.
+
+**Results:**
+- Before: all 5 modal and dashboard tests fail on `2fc4430`. On that commit the old code's timers also kept Jest running after the tests finished.
+- After: full mobile suite 14 suites, 94 tests, exit 0. tsc exit 0.
+- The existing `partner-acceptance.test.tsx` still passes unchanged.
+
+**Not changed:** the server stays authoritative for offer expiry, acceptance, rejection and job status.
+
+---
+
+## Queue (not started)
+
+- **B2:** partner active job (`app/partner/active-job.tsx`, 1,009 lines) and earnings screen. Covers network-interruption handling, step guidance, and empty and error states.
+- **C:** admin dashboard presentation, after confirming which admin portal files TSK-056 / R8 own.
+- **D:** backend observability (request correlation, readiness check, structured errors), outside `app.ts` while TSK-056 holds it.
+- **Debt from the earlier handover:** D8 (26 deprecated `new: true` options) and D4 (migrate test fixtures to session-bound tokens).

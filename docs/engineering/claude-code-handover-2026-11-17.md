@@ -150,3 +150,16 @@ Notes:
 4. **SMS provider (D13)** and the **Razorpay sandbox end-to-end pass** remain open gates.
 
 **Release status:** unchanged. Local development only; production release is not supported by the evidence yet.
+
+## Update — Continuous Product Enhancement Program
+
+Later product batches are recorded in [claude-code-engineering-log.md](claude-code-engineering-log.md):
+
+| Batch | Commit | Change |
+|---|---|---|
+| A1 | `5942ad9` | Bookings tab |
+| A2 | `619b122` | Checkout schedule; stale restored slots fixed |
+| A3 | `288aa1e` | Confirmation screen reflects the real booking status |
+| B1 | `76fb470` | Partner offer countdown and dashboard reliability |
+
+None of these touched TSK-056 or R8 files.
