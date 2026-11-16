@@ -394,7 +394,9 @@ export const useCartStore = create<CartState>()(
   ),
 );
 
-// ─── Checkout store (transient — never persisted) ──────────────────────────────
+// ─── Checkout store ────────────────────────────────────────────────────────────
+// Persisted: address, slot and pool details survive app restarts (the quote does
+// not). Screens must treat a restored slot as possibly stale; see checkout/schedule.
 
 import type { PriceQuote } from "@zoassist/shared";
 

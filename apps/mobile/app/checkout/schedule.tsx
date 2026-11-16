@@ -1,4 +1,4 @@
-import { useMemo, useState, useEffect } from "react";
+import { useMemo, useState, useEffect, useRef } from "react";
 import { ActivityIndicator, ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
@@ -6,6 +6,10 @@ import { useQuery } from "@tanstack/react-query";
 import { availabilityApi } from "@/lib/api";
 import { useCartStore, useCheckoutStore, useLocationStore } from "@/store";
 import { BRAND, ErrorNotice, INK, LINE, MUTED, PrimaryButton, Screen, triggerHaptic } from "@/ui";
+import { formatBookingSchedule, formatTime12h } from "@/lib/booking-status";
+
+/** Show a scarcity note when this many spots or fewer remain in a slot. */
+const LOW_CAPACITY_THRESHOLD = 2;
 
 const DAYS = 7;
 const DOW = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -61,12 +65,26 @@ export default function CheckoutScheduleScreen() {
           dow: DOW[d.getDay()] ?? "",
           dom: d.getDate(),
           label: i === 0 ? "Tomorrow" : `${DOW[d.getDay()]}, ${d.getDate()}`,
+          a11yLabel: `${i === 0 ? "Tomorrow, " : ""}${formatBookingSchedule(iso)}`,
         };
       }),
     [],
   );
 
-  const [date, setDate] = useState(slot?.date ?? days[0]!.iso);
+  // The checkout store is persisted, so a slot saved in an earlier session can be
+  // outside this week's picker or belong to the other (monthly / one-time) flow.
+  // Only reuse it when it still fits; otherwise start from tomorrow with no slot.
+  const savedSlotUsable = Boolean(
+    slot && days.some((d) => d.iso === slot.date) && Boolean(slot.isMonthly) === isMonthly,
+  );
+  const [date, setDate] = useState(savedSlotUsable ? slot!.date : days[0]!.iso);
+  const discardStaleSlot = useRef(Boolean(slot) && !savedSlotUsable);
+  useEffect(() => {
+    if (discardStaleSlot.current) {
+      discardStaleSlot.current = false;
+      setSlot(null);
+    }
+  }, [setSlot]);
 
   // Monthly subscription specific state
   const [meal1, setMeal1] = useState(slot?.mealSlots?.meal1 || MEAL1_SLOTS[1]!.time);
@@ -129,11 +147,20 @@ export default function CheckoutScheduleScreen() {
     <Screen
       title={isMonthly ? "Monthly Service Schedule" : "Choose a time slot"}
       footer={
-        <PrimaryButton
-          label={isMonthly ? "Review Monthly Plan" : "Review order"}
-          onPress={handleProceedToReview}
-          disabled={!slot}
-        />
+        <View>
+          {!isMonthly ? (
+            <Text style={styles.footerSummary} testID="schedule-footer-summary">
+              {slot
+                ? formatBookingSchedule(slot.date, slot.windowStart, slot.windowEnd)
+                : "Pick a time slot to continue"}
+            </Text>
+          ) : null}
+          <PrimaryButton
+            label={isMonthly ? "Review Monthly Plan" : "Review order"}
+            onPress={handleProceedToReview}
+            disabled={!slot}
+          />
+        </View>
       }
     >
       {effectiveAddress && (
@@ -306,11 +333,17 @@ export default function CheckoutScheduleScreen() {
                 return (
                   <TouchableOpacity
                     key={d.iso}
+                    testID={`schedule-day-${d.iso}`}
                     style={[styles.day, active && styles.dayActive]}
                     onPress={() => {
+                      if (d.iso === date) return;
+                      triggerHaptic("light");
                       setDate(d.iso);
                       setSlot(null);
                     }}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: active }}
+                    accessibilityLabel={d.a11yLabel}
                   >
                     <Text style={[styles.dow, active && styles.dayTextActive]}>{d.dow}</Text>
                     <Text style={[styles.dom, active && styles.dayTextActive]}>{d.dom}</Text>
@@ -320,8 +353,12 @@ export default function CheckoutScheduleScreen() {
             </ScrollView>
           </View>
 
+          <Text style={styles.slotsHeading} accessibilityRole="header">
+            Available slots · {formatBookingSchedule(date)}
+          </Text>
+
           {isLoading ? (
-            <ActivityIndicator color={BRAND} style={{ marginTop: 32 }} />
+            <ActivityIndicator color={BRAND} style={{ marginTop: 32 }} accessibilityLabel="Loading time slots" />
           ) : error ? (
             <ErrorNotice message="Could not load time slots." onRetry={() => void refetch()} />
           ) : slots.length === 0 ? (
@@ -330,24 +367,39 @@ export default function CheckoutScheduleScreen() {
               <Text style={styles.emptyDesc}>Try another day — slots open up as partner capacity is confirmed.</Text>
             </View>
           ) : (
-            <View style={{ padding: 16, gap: 10 }}>
+            <View style={{ paddingHorizontal: 16, paddingTop: 4, gap: 10 }}>
               {slots.map((s) => {
                 const active = slot?.id === s.id;
+                const window = `${formatTime12h(s.windowStart)} – ${formatTime12h(s.windowEnd)}`;
+                const remaining =
+                  typeof s.capacity === "number" && typeof s.bookedCount === "number"
+                    ? s.capacity - s.bookedCount
+                    : null;
+                const lowCapacity = remaining !== null && remaining > 0 && remaining <= LOW_CAPACITY_THRESHOLD;
                 return (
                   <TouchableOpacity
                     key={s.id}
+                    testID={`schedule-slot-${s.id}`}
                     style={[styles.slot, active && styles.slotActive]}
-                    onPress={() =>
-                      setSlot({ id: s.id, date: s.date, windowStart: s.windowStart, windowEnd: s.windowEnd })
-                    }
+                    onPress={() => {
+                      triggerHaptic("light");
+                      setSlot({ id: s.id, date: s.date, windowStart: s.windowStart, windowEnd: s.windowEnd });
+                    }}
                     activeOpacity={0.8}
                     accessibilityRole="button"
-                    accessibilityLabel={`Select slot ${s.windowStart} to ${s.windowEnd}`}
+                    accessibilityState={{ selected: active }}
+                    accessibilityLabel={`Arrival window ${window}${lowCapacity ? `, only ${remaining} left` : ""}`}
                   >
-                    <Text style={[styles.slotText, active && { color: BRAND }]}>
-                      {s.windowStart} – {s.windowEnd}
-                    </Text>
+                    <View style={styles.slotRow}>
+                      <Text style={[styles.slotText, active && { color: BRAND }]}>{window}</Text>
+                      {active ? <Ionicons name="checkmark-circle" size={20} color={BRAND} /> : null}
+                    </View>
                     <Text style={styles.slotNote}>Partner arrives within this window</Text>
+                    {lowCapacity ? (
+                      <Text style={styles.lowCapacity}>
+                        Only {remaining} {remaining === 1 ? "spot" : "spots"} left
+                      </Text>
+                    ) : null}
                   </TouchableOpacity>
                 );
               })}
@@ -537,10 +589,36 @@ const styles = StyleSheet.create({
     borderColor: BRAND,
     backgroundColor: "#f1f8f5",
   },
+  slotRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
   slotText: {
     fontSize: 15,
     fontFamily: "Inter_700Bold",
     color: INK,
+  },
+  slotsHeading: {
+    fontSize: 13,
+    fontFamily: "Inter_700Bold",
+    color: INK,
+    paddingHorizontal: 16,
+    paddingTop: 16,
+    paddingBottom: 8,
+  },
+  lowCapacity: {
+    marginTop: 6,
+    fontSize: 12,
+    fontFamily: "Inter_600SemiBold",
+    color: "#B45309",
+  },
+  footerSummary: {
+    textAlign: "center",
+    fontSize: 13,
+    fontFamily: "Inter_600SemiBold",
+    color: MUTED,
+    marginBottom: 8,
   },
   slotNote: {
     marginTop: 3,
