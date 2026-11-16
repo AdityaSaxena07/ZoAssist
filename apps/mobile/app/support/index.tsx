@@ -476,6 +476,7 @@ export default function SupportScreen() {
       >
         <ScrollView
           ref={scrollViewRef}
+          style={{ flex: 1 }}
           contentContainerStyle={styles.scrollContent}
           showsVerticalScrollIndicator={false}
         >

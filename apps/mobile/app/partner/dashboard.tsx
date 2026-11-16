@@ -200,13 +200,16 @@ export default function PartnerDashboardScreen() {
   return (
     <SafeAreaView style={styles.safeArea}>
       <ScrollView
+        style={{ flex: 1 }}
         contentContainerStyle={styles.scrollContent}
         refreshControl={
-          <RefreshControl
-            refreshing={isRefreshing}
-            onRefresh={handleRefresh}
-            tintColor={BRAND}
-          />
+          Platform.OS === "web" ? undefined : (
+            <RefreshControl
+              refreshing={isRefreshing}
+              onRefresh={handleRefresh}
+              tintColor={BRAND}
+            />
+          )
         }
       >
         {/* Top Header Card */}

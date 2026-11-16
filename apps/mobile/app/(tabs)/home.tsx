@@ -363,14 +363,17 @@ export default function HomeScreen() {
       </TouchableOpacity>
 
       <ScrollView
+        style={{ flex: 1 }}
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
         refreshControl={
-          <RefreshControl
-            refreshing={isRefetchingServices}
-            onRefresh={() => void refetchServices()}
-            tintColor={BRAND}
-          />
+          Platform.OS === "web" ? undefined : (
+            <RefreshControl
+              refreshing={isRefetchingServices}
+              onRefresh={() => void refetchServices()}
+              tintColor={BRAND}
+            />
+          )
         }
       >
         {/* ── Search Bar ── */}

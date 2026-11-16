@@ -473,6 +473,7 @@ Status: ${booking.status}`;
       </SafeAreaView>
 
       <ScrollView
+        style={{ flex: 1 }}
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >

@@ -68,9 +68,11 @@ export default function RootLayout() {
   const isAppReady = Boolean(fontsReady && splashDone);
 
   // Ensure uniform typography on Web across inputs, buttons, and text without breaking icon fonts
+  // and enable desktop mouse drag-to-scroll
   useEffect(() => {
     if (Platform.OS === "web") {
       const doc = typeof globalThis !== "undefined" ? (globalThis as any).document : undefined;
+      const win = typeof globalThis !== "undefined" ? (globalThis as any).window : undefined;
       if (!doc) return;
 
       const fontId = "za-inter-web-font";
@@ -97,9 +99,139 @@ export default function RootLayout() {
             pointer-events: none !important;
             display: none !important;
           }
+          ::-webkit-scrollbar {
+            width: 8px !important;
+            height: 8px !important;
+            display: block !important;
+          }
+          ::-webkit-scrollbar-track {
+            background: #f1f5f9 !important;
+          }
+          ::-webkit-scrollbar-thumb {
+            background: #cbd5e1 !important;
+            border-radius: 4px !important;
+          }
+          ::-webkit-scrollbar-thumb:hover {
+            background: #0D5C58 !important;
+          }
+          * {
+            scrollbar-width: thin !important;
+            scrollbar-color: #cbd5e1 #f1f5f9 !important;
+          }
         `;
         doc.head.appendChild(style);
       }
+
+      if (!win) return;
+
+      // Desktop mouse-drag-to-scroll handler
+      let isDown = false;
+      let startY = 0;
+      let startX = 0;
+      let startScrollTop = 0;
+      let startScrollLeft = 0;
+      let scrollTarget: any = null;
+      let dragDistance = 0;
+
+      const findScrollableContainer = (node: any): any => {
+        let current: any = node;
+        while (current && current !== doc.body && current !== doc.documentElement) {
+          try {
+            const style = win.getComputedStyle(current);
+            const overflowY = style.overflowY;
+            const overflowX = style.overflowX;
+            const canScrollY =
+              (overflowY === "auto" || overflowY === "scroll") &&
+              current.scrollHeight > current.clientHeight;
+            const canScrollX =
+              (overflowX === "auto" || overflowX === "scroll") &&
+              current.scrollWidth > current.clientWidth;
+            if (canScrollY || canScrollX) {
+              return current;
+            }
+          } catch {
+            // Ignore cross-origin / detached DOM read errors
+          }
+          current = current.parentElement;
+        }
+
+        const scrollingElem: any = doc.scrollingElement || doc.documentElement || doc.body;
+        if (
+          scrollingElem &&
+          (scrollingElem.scrollHeight > scrollingElem.clientHeight ||
+            scrollingElem.scrollWidth > scrollingElem.clientWidth)
+        ) {
+          return scrollingElem;
+        }
+        return null;
+      };
+
+      const onMouseDown = (e: any) => {
+        if (e.button !== 0) return; // Only primary mouse button
+        const target: any = e.target;
+        if (!target) return;
+
+        // Skip inputs, textareas, selects, options, contenteditables so selection/typing works normally
+        const tag = target.tagName;
+        if (
+          tag === "INPUT" ||
+          tag === "TEXTAREA" ||
+          tag === "SELECT" ||
+          tag === "OPTION" ||
+          target.isContentEditable
+        ) {
+          return;
+        }
+
+        const container = findScrollableContainer(target);
+        if (!container) return;
+
+        isDown = true;
+        dragDistance = 0;
+        startX = e.pageX;
+        startY = e.pageY;
+        startScrollLeft = container.scrollLeft;
+        startScrollTop = container.scrollTop;
+        scrollTarget = container;
+      };
+
+      const onMouseMove = (e: any) => {
+        if (!isDown || !scrollTarget) return;
+        const dx = e.pageX - startX;
+        const dy = e.pageY - startY;
+        const dist = Math.hypot(dx, dy);
+
+        if (dist > 4) {
+          dragDistance = dist;
+          scrollTarget.scrollTop = startScrollTop - dy;
+          scrollTarget.scrollLeft = startScrollLeft - dx;
+        }
+      };
+
+      const onMouseUp = () => {
+        isDown = false;
+        scrollTarget = null;
+      };
+
+      const onClick = (e: any) => {
+        if (dragDistance > 4) {
+          e.preventDefault();
+          e.stopPropagation();
+          dragDistance = 0;
+        }
+      };
+
+      win.addEventListener("mousedown", onMouseDown);
+      win.addEventListener("mousemove", onMouseMove);
+      win.addEventListener("mouseup", onMouseUp);
+      win.addEventListener("click", onClick, true);
+
+      return () => {
+        win.removeEventListener("mousedown", onMouseDown);
+        win.removeEventListener("mousemove", onMouseMove);
+        win.removeEventListener("mouseup", onMouseUp);
+        win.removeEventListener("click", onClick, true);
+      };
     }
   }, []);
 

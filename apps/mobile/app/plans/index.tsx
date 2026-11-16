@@ -305,7 +305,7 @@ export default function PlansScreen() {
         ))}
       </View>
 
-      <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
+      <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
         {/* Active Pre-Purchased Passes Banner */}
         {myPasses.length > 0 && selectedFrequency !== "PACKS" && (
           <TouchableOpacity
