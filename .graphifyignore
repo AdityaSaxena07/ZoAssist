@@ -1,3 +1,6 @@
 # Graphify ignore patterns
 rea-main 2/
 reference-apk/
+# Point-in-time copies of source; they duplicate live modules in the graph
+.zoassist-orchestration/backups/
+*bak*

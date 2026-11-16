@@ -73,6 +73,5 @@ const userProfileSchema = new Schema(
 );
 
 userProfileSchema.index({ phone: 1 });
-userProfileSchema.index({ householdId: 1 });
 
 export const UserProfile = model<IUserProfile>("UserProfile", userProfileSchema);
