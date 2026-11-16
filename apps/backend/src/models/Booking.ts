@@ -132,6 +132,7 @@ const bookingSchema = new Schema(
     appliedPool: { type: Schema.Types.Mixed, default: null },
     appliedUserPassId: { type: String, default: null, index: true },
     passDiscountPaise: { type: Number, default: 0 },
+    isPassRestored: { type: Boolean, default: false },
     specialInstructions: { type: String, default: "", trim: true, maxlength: 500 },
     idempotencyKey: { type: String, unique: true, sparse: true, index: true },
   },

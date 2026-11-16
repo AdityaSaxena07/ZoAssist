@@ -584,13 +584,32 @@ router.post("/", requireAuth, async (req: AuthRequest, res: Response): Promise<v
   // Atomically claim visit from pre-purchased pass if applied
   let redeemedUserPass = null;
   if (body.appliedUserPassId) {
+    const pass = await UserPass.findOne({
+      userPassId: body.appliedUserPassId,
+      customerUid: req.user!.uid,
+      status: "ACTIVE",
+      remainingVisits: { $gt: 0 },
+      validUntil: { $gt: new Date() },
+    }).lean();
+
+    if (!pass) {
+      await AvailabilitySlot.findByIdAndUpdate(body.availabilitySlotId, { $inc: { bookedCount: -1 } });
+      res.status(409).json({ error: "Selected visit pass is no longer valid or has no remaining visits." });
+      return;
+    }
+
+    const isEligible = pass.serviceId === "all" || body.items.some((i: any) => i.serviceId === pass.serviceId);
+    if (!isEligible) {
+      await AvailabilitySlot.findByIdAndUpdate(body.availabilitySlotId, { $inc: { bookedCount: -1 } });
+      res.status(422).json({ error: "This visit pass does not cover the selected service category." });
+      return;
+    }
+
     redeemedUserPass = await UserPass.findOneAndUpdate(
       {
-        userPassId: body.appliedUserPassId,
-        customerUid: req.user!.uid,
-        status: "ACTIVE",
+        _id: pass._id,
         remainingVisits: { $gt: 0 },
-        validUntil: { $gt: new Date() },
+        status: "ACTIVE",
       },
       {
         $inc: { remainingVisits: -1 },
@@ -618,19 +637,25 @@ router.post("/", requireAuth, async (req: AuthRequest, res: Response): Promise<v
 
   let booking;
   try {
-    const isPaidByPass = Boolean(body.appliedUserPassId && redeemedUserPass);
+    const isFullyCovered = Boolean(body.appliedUserPassId && redeemedUserPass && body.totalPaise === 0);
 
     let amountPaidPaise = 0;
     let passAmountRedeemedPaise = 0;
     let waivedAmountPaise = 0;
+    let status: "PENDING_PAYMENT" | "CONFIRMED" = "PENDING_PAYMENT";
     let paymentStatus: "PENDING" | "PAID" | "PASS_COVERED" | "WAIVED" = "PENDING";
 
-    if (isPaidByPass) {
-      passAmountRedeemedPaise = body.totalPaise;
+    if (isFullyCovered) {
+      status = "CONFIRMED";
       paymentStatus = "PASS_COVERED";
+      passAmountRedeemedPaise = body.subtotalPaise;
     } else if (testMode) {
-      waivedAmountPaise = body.totalPaise;
+      status = "CONFIRMED";
       paymentStatus = "WAIVED";
+      waivedAmountPaise = body.totalPaise;
+    } else {
+      status = "PENDING_PAYMENT";
+      paymentStatus = "PENDING";
     }
 
     booking = await Booking.create({
@@ -652,12 +677,13 @@ router.post("/", requireAuth, async (req: AuthRequest, res: Response): Promise<v
       serviceFeePaise: body.serviceFeePaise,
       totalPaise: body.totalPaise,
       currency: "INR",
-      status: (testMode || isPaidByPass) ? "CONFIRMED" : "PENDING_PAYMENT",
+      status,
       paymentStatus,
       isTestBooking: testMode,
       amountPaidPaise,
       passAmountRedeemedPaise,
       waivedAmountPaise,
+      isPassRestored: false,
       startOtp,
       endOtp,
       estimatedArrivalMinutes: 15,
@@ -702,20 +728,23 @@ router.post("/", requireAuth, async (req: AuthRequest, res: Response): Promise<v
     }
   } catch (err) {
     await AvailabilitySlot.findByIdAndUpdate(body.availabilitySlotId, { $inc: { bookedCount: -1 } });
-    if (body.appliedUserPassId) {
-      await UserPass.findOneAndUpdate(
-        { userPassId: body.appliedUserPassId },
-        {
-          $inc: { remainingVisits: 1 },
-          $pull: { history: { bookingId } },
-          $set: { status: "ACTIVE" },
-        }
-      ).catch(() => {});
+    if (body.appliedUserPassId && redeemedUserPass) {
+      await UserPass.findByIdAndUpdate(redeemedUserPass._id, {
+        $inc: { remainingVisits: 1 },
+        $pull: { history: { bookingId } },
+        $set: { status: "ACTIVE" },
+      }).catch(() => {});
     }
     throw err;
   }
 
-  res.status(201).json({ data: { id: booking.bookingId, status: booking.status } });
+  res.status(201).json({
+    data: {
+      id: booking.bookingId,
+      status: booking.status,
+      paymentStatus: booking.paymentStatus,
+    },
+  });
 });
 
 // POST /v1/bookings/:bookingId/cancel
@@ -735,7 +764,17 @@ router.post("/:bookingId/cancel", requireAuth, async (req: AuthRequest, res: Res
     return;
   }
 
+  // Atomically check if pre-purchased visit pass should be restored
+  const shouldRestorePass = Boolean(
+    booking.appliedUserPassId &&
+    booking.paymentStatus === "PASS_COVERED" &&
+    !(booking as any).isPassRestored
+  );
+
   booking.status = "CANCELLED";
+  if (shouldRestorePass) {
+    (booking as any).isPassRestored = true;
+  }
   await booking.save();
 
   // Cancel any active assignment so the specialist is freed
@@ -764,8 +803,8 @@ router.post("/:bookingId/cancel", requireAuth, async (req: AuthRequest, res: Res
   // Revert coupon redemption if applied
   await revertCouponRedemption(booking.bookingId).catch(() => {});
 
-  // Revert pre-purchased visit pass deduction if applied
-  if (booking.appliedUserPassId) {
+  // Revert pre-purchased visit pass deduction strictly once if applied and pass-covered
+  if (shouldRestorePass && booking.appliedUserPassId) {
     await UserPass.findOneAndUpdate(
       { userPassId: booking.appliedUserPassId },
       {

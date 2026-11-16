@@ -63,7 +63,7 @@ const subscriptionSchema = new Schema(
     pricePaise: { type: Number, required: true, min: 0 },
     paymentStatus: {
       type: String,
-      enum: ["PENDING", "PAID", "FAILED"],
+      enum: ["PENDING", "PAID", "WAIVED", "FAILED"],
       default: "PENDING",
     },
     paymentId: { type: String, default: null },

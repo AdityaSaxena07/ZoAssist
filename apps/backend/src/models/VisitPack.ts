@@ -45,6 +45,7 @@ const userPassSchema = new Schema(
       index: true,
     },
     paymentId: { type: String, default: null },
+    isTestPass: { type: Boolean, default: false },
     history: [
       {
         bookingId: { type: String, required: true },

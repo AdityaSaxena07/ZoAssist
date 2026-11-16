@@ -7,6 +7,8 @@ import { VisitPack, UserPass } from "../models/VisitPack.js";
 import { PartnerProfile } from "../models/Other.js";
 import { requireAuth, requireRole, type AuthRequest } from "../middleware/auth.js";
 import { calculateDistanceKm } from "../services/partner-assignment.js";
+import { isTestModeEnabled } from "../lib/env-validator.js";
+import { verifyRazorpayPaymentSignature } from "../lib/razorpay.js";
 
 const router = Router();
 
@@ -227,6 +229,7 @@ router.post("/", requireAuth, async (req: AuthRequest, res: Response): Promise<v
     }
     const endDateStr = end.toISOString().split("T")[0]!;
 
+    const testMode = isTestModeEnabled();
     const subscription = new Subscription({
       userId,
       planId: plan._id,
@@ -234,7 +237,7 @@ router.post("/", requireAuth, async (req: AuthRequest, res: Response): Promise<v
       serviceId: plan.serviceId,
       address,
       serviceAreaId,
-      status: "ACTIVE",
+      status: testMode ? "ACTIVE" : "PENDING",
       startDate,
       endDate: endDateStr,
       preferredSlot,
@@ -243,7 +246,7 @@ router.post("/", requireAuth, async (req: AuthRequest, res: Response): Promise<v
       visitsTotal: plan.totalVisits,
       visitsCompleted: 0,
       pricePaise: finalPricePaise,
-      paymentStatus: "PAID", // Test mode or pre-paid
+      paymentStatus: testMode ? "WAIVED" : "PENDING",
     });
 
     await subscription.save();
@@ -392,7 +395,7 @@ router.get("/packs", async (req: Request, res: Response): Promise<void> => {
 router.post("/packs/purchase", requireAuth, async (req: AuthRequest, res: Response): Promise<void> => {
   try {
     await connectMongo();
-    const { packId, paymentMethod } = req.body;
+    const { packId, paymentMethod, razorpayOrderId, razorpayPaymentId, razorpaySignature } = req.body;
     if (!packId || typeof packId !== "string") {
       res.status(400).json({ error: "Valid packId is required." });
       return;
@@ -406,6 +409,30 @@ router.post("/packs/purchase", requireAuth, async (req: AuthRequest, res: Respon
     if (!pack) {
       res.status(404).json({ error: "Multi-visit pack not found." });
       return;
+    }
+
+    const testMode = isTestModeEnabled();
+    let paymentId: string | null = null;
+    let isTestPass = false;
+
+    if (testMode) {
+      paymentId = paymentMethod ? `PAY-${randomUUID().slice(0, 8).toUpperCase()}` : "PAY-TEST-WAIVED";
+      isTestPass = true;
+    } else {
+      if (razorpayOrderId && razorpayPaymentId && razorpaySignature) {
+        const isValid = verifyRazorpayPaymentSignature(razorpayOrderId, razorpayPaymentId, razorpaySignature);
+        if (!isValid) {
+          res.status(400).json({ error: "Invalid payment signature." });
+          return;
+        }
+        paymentId = razorpayPaymentId;
+      } else {
+        res.status(402).json({
+          error: "Payment verification required to purchase a visit pack.",
+          pack: { packId: pack.packId, pricePaise: pack.pricePaise },
+        });
+        return;
+      }
     }
 
     const validityDays = pack.validityDays || 30;
@@ -424,7 +451,8 @@ router.post("/packs/purchase", requireAuth, async (req: AuthRequest, res: Respon
       purchasedAt: new Date(),
       validUntil,
       status: "ACTIVE",
-      paymentId: paymentMethod ? `PAY-${randomUUID().slice(0, 8).toUpperCase()}` : null,
+      paymentId,
+      isTestPass,
       history: [],
     });
 
