@@ -14,6 +14,7 @@ import {
   getRazorpayKeyId,
   RAZORPAY_WEBHOOK_EVENT,
   razorpayConfigured,
+  isRazorpayConfigured,
 } from "../lib/razorpay.js";
 import { requireAuth, requireRole, type AuthRequest } from "../middleware/auth.js";
 import { autoAssignPartner } from "../services/partner-assignment.js";
@@ -39,23 +40,40 @@ router.post("/verify", requireAuth, async (req: AuthRequest, res: Response): Pro
   const testMode = isTestModeEnabled();
   await connectMongo();
 
-  const booking = await Booking.findOne({
-    bookingId,
-    customerUid: req.user!.uid,
-  });
+  const query: any = { bookingId };
+  if (req.user!.role !== "ADMIN") {
+    query.customerUid = req.user!.uid;
+  }
+  const booking = await Booking.findOne(query);
 
   if (!booking) {
     res.status(404).json({ error: "Booking not found." });
     return;
   }
 
-  if (booking.status === "CONFIRMED") {
+  // Idempotency: If booking is already confirmed, verify order binding if provided, then return idempotent success
+  if (
+    booking.status === "CONFIRMED" ||
+    ["PARTNER_ASSIGNED", "PARTNER_EN_ROUTE", "PARTNER_ARRIVED", "IN_PROGRESS", "COMPLETED"].includes(
+      booking.status,
+    )
+  ) {
+    if (razorpayOrderId) {
+      const existingPayment = await Payment.findOne({ providerOrderId: razorpayOrderId });
+      if (existingPayment && existingPayment.bookingId !== booking.bookingId) {
+        res.status(400).json({
+          error: "Payment order is not associated with this booking.",
+          code: "PAYMENT_BOOKING_MISMATCH",
+        });
+        return;
+      }
+    }
     res.json({ data: { bookingId: booking.bookingId, status: booking.status } });
     return;
   }
 
   // Strict verification: require all Razorpay parameters if gateway is active
-  if (razorpayConfigured) {
+  if (isRazorpayConfigured()) {
     if (!razorpayOrderId || !razorpayPaymentId || !razorpaySignature) {
       res.status(400).json({ error: "Missing required Razorpay payment verification details." });
       return;
@@ -70,23 +88,104 @@ router.post("/verify", requireAuth, async (req: AuthRequest, res: Response): Pro
     return;
   }
 
-  // Update payment record if exists or upsert
+  // Verify payment order binding & prevent cross-booking replay (PAY-01)
   if (razorpayOrderId) {
-    await Payment.findOneAndUpdate(
-      { providerOrderId: razorpayOrderId },
-      {
-        status: "CAPTURED",
-        providerPaymentId: razorpayPaymentId || "pay_verified",
-      },
-    );
+    const payment = await Payment.findOne({ providerOrderId: razorpayOrderId });
+    if (!payment) {
+      res.status(400).json({
+        error: "Payment order record not found.",
+        code: "PAYMENT_ORDER_NOT_FOUND",
+      });
+      return;
+    }
+
+    // CRITICAL: Order must belong strictly to this booking
+    if (payment.bookingId !== booking.bookingId) {
+      res.status(400).json({
+        error: "Payment order is not associated with this booking.",
+        code: "PAYMENT_BOOKING_MISMATCH",
+      });
+      return;
+    }
+
+    // Verify customer ownership (unless admin)
+    if (payment.customerUid !== req.user!.uid && req.user!.role !== "ADMIN") {
+      res.status(403).json({
+        error: "Payment order belongs to a different customer.",
+        code: "PAYMENT_CUSTOMER_MISMATCH",
+      });
+      return;
+    }
+
+    // Verify payment amount matches booking totalPaise
+    if (payment.amountPaise !== booking.totalPaise) {
+      res.status(400).json({
+        error: `Payment amount (${payment.amountPaise} paise) does not match booking total (${booking.totalPaise} paise).`,
+        code: "PAYMENT_AMOUNT_MISMATCH",
+      });
+      return;
+    }
+
+    // Webhook-first race condition handling:
+    // If payment was already CAPTURED for this same booking (e.g. by webhook milliseconds ago)
+    if (payment.status === "CAPTURED") {
+      await Booking.findOneAndUpdate(
+        { bookingId: booking.bookingId, status: "PENDING_PAYMENT" },
+        {
+          $set: {
+            status: "CONFIRMED",
+            paymentStatus: "PAID",
+            amountPaidPaise: booking.totalPaise,
+          },
+        },
+      );
+      res.json({ data: { bookingId: booking.bookingId, status: "CONFIRMED" } });
+      return;
+    }
+
+    // Capture payment record
+    payment.status = "CAPTURED";
+    payment.providerPaymentId = razorpayPaymentId || "pay_verified";
+    await payment.save();
   }
 
-  // Confirm booking
-  booking.status = "CONFIRMED";
-  await booking.save();
-  await autoAssignPartner(booking.bookingId).catch(() => {});
+  // Atomic state transition for Booking: conditionally transition only from PENDING_PAYMENT
+  const updatedBooking = await Booking.findOneAndUpdate(
+    {
+      bookingId: booking.bookingId,
+      status: "PENDING_PAYMENT",
+    },
+    {
+      $set: {
+        status: "CONFIRMED",
+        paymentStatus: testMode && !razorpayOrderId ? "WAIVED" : "PAID",
+        amountPaidPaise: testMode && !razorpayOrderId ? 0 : booking.totalPaise,
+        ...(testMode && !razorpayOrderId ? { isTestBooking: true, waivedAmountPaise: booking.totalPaise } : {}),
+      },
+    },
+    { returnDocument: "after" },
+  );
 
-  res.json({ data: { bookingId: booking.bookingId, status: booking.status } });
+  if (!updatedBooking) {
+    // Check if booking was already transitioned by a concurrent process (e.g. webhook)
+    const freshBooking = await Booking.findOne({ bookingId: booking.bookingId });
+    if (
+      freshBooking &&
+      ["CONFIRMED", "PARTNER_ASSIGNED", "PARTNER_EN_ROUTE", "PARTNER_ARRIVED", "IN_PROGRESS", "COMPLETED"].includes(
+        freshBooking.status,
+      )
+    ) {
+      res.json({ data: { bookingId: freshBooking.bookingId, status: freshBooking.status } });
+      return;
+    }
+    res.status(409).json({
+      error: `Cannot confirm booking with status "${freshBooking?.status || booking.status}".`,
+    });
+    return;
+  }
+
+  await autoAssignPartner(booking.bookingId).catch(() => {});
+  res.json({ data: { bookingId: updatedBooking.bookingId, status: updatedBooking.status } });
 });
 
 // POST /v1/payments/orders — create Razorpay order for a pending booking
@@ -116,14 +215,12 @@ router.post("/orders", requireAuth, async (req: AuthRequest, res: Response): Pro
     bookingId: booking.bookingId,
     status: "CAPTURED",
   });
-  if (existingCapturedPayment) {
+  if (existingCapturedPayment || booking.paymentStatus === "PAID" || booking.status === "CONFIRMED") {
     res.status(409).json({ error: "Booking has already been paid." });
     return;
   }
 
-  const nonPayableStatuses = ["COMPLETED", "CANCELLED", "REFUNDED"];
-  const payable = !nonPayableStatuses.includes(booking.status);
-  if (!payable) {
+  if (booking.status !== "PENDING_PAYMENT") {
     res.status(409).json({
       error: `Cannot initiate payment for a booking with status "${booking.status}".`,
     });
@@ -133,6 +230,9 @@ router.post("/orders", requireAuth, async (req: AuthRequest, res: Response): Pro
   // Test mode — skip Razorpay
   if (testMode) {
     booking.status = "CONFIRMED";
+    booking.paymentStatus = "WAIVED";
+    booking.isTestBooking = true;
+    booking.waivedAmountPaise = booking.totalPaise;
     await booking.save();
     await autoAssignPartner(booking.bookingId).catch(() => {});
     res.json({
@@ -147,14 +247,18 @@ router.post("/orders", requireAuth, async (req: AuthRequest, res: Response): Pro
     return;
   }
 
-  if (!razorpayConfigured) {
+  if (!isRazorpayConfigured()) {
     res.status(503).json({ error: "Payment service is not configured." });
     return;
   }
 
-  // Idempotent — reuse existing order if already created
+  // Idempotent — reuse existing order if already created and amount matches
   const existingPayment = await Payment.findOne({ bookingId: booking.bookingId });
-  if (existingPayment?.providerOrderId && existingPayment.status === "ORDER_CREATED") {
+  if (
+    existingPayment?.providerOrderId &&
+    existingPayment.status === "ORDER_CREATED" &&
+    existingPayment.amountPaise === booking.totalPaise
+  ) {
     res.json({
       data: {
         orderId: existingPayment.providerOrderId,
@@ -279,8 +383,23 @@ router.post("/webhook", async (req: Request, res: Response): Promise<void> => {
 
     // Confirm booking and auto-assign partner
     await Booking.findOneAndUpdate(
-      { bookingId: payment.bookingId, status: { $in: ["PENDING_PAYMENT", "PARTNER_ASSIGNED"] } },
-      { status: "CONFIRMED" },
+      { bookingId: payment.bookingId, status: "PENDING_PAYMENT" },
+      {
+        $set: {
+          status: "CONFIRMED",
+          paymentStatus: "PAID",
+          amountPaidPaise: payment.amountPaise,
+        },
+      },
+    );
+    await Booking.findOneAndUpdate(
+      { bookingId: payment.bookingId, paymentStatus: { $ne: "PAID" } },
+      {
+        $set: {
+          paymentStatus: "PAID",
+          amountPaidPaise: payment.amountPaise,
+        },
+      },
     );
     await autoAssignPartner(payment.bookingId).catch(() => {});
 
@@ -400,7 +519,7 @@ router.post("/reconcile/:bookingId", requireAuth, async (req: AuthRequest, res: 
       return;
     }
 
-    if (!razorpayConfigured || !payment?.providerOrderId) {
+    if (!isRazorpayConfigured() || !payment?.providerOrderId) {
       res.status(422).json({
         reconciled: false,
         status: booking.status,
@@ -487,7 +606,7 @@ router.post("/:bookingId/refund", requireAuth, async (req: AuthRequest, res: Res
     let refundId = `mock_rfnd_${Date.now()}`;
     let refundAmount = payment.amountPaise;
 
-    if (razorpayConfigured && !testMode && payment.providerPaymentId) {
+    if (isRazorpayConfigured() && !testMode && payment.providerPaymentId) {
       const rfnd = await createRazorpayRefund({
         paymentId: payment.providerPaymentId,
         amountPaise: payment.amountPaise,

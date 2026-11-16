@@ -4,6 +4,12 @@ const keyId = process.env["RAZORPAY_KEY_ID"];
 const keySecret = process.env["RAZORPAY_KEY_SECRET"];
 const webhookSecret = process.env["RAZORPAY_WEBHOOK_SECRET"];
 
+export function isRazorpayConfigured(): boolean {
+  const kId = process.env["RAZORPAY_KEY_ID"] || keyId;
+  const kSec = process.env["RAZORPAY_KEY_SECRET"] || keySecret;
+  return Boolean(kId && kSec);
+}
+
 export const razorpayConfigured = Boolean(keyId && keySecret);
 
 export interface RazorpayOrder {
@@ -129,8 +135,9 @@ export function verifyRazorpayWebhook(
   rawBody: string,
   signature: string | null,
 ): boolean {
-  if (!webhookSecret || !signature) return false;
-  const expected = createHmac("sha256", webhookSecret)
+  const secret = process.env["RAZORPAY_WEBHOOK_SECRET"] || webhookSecret;
+  if (!secret || !signature) return false;
+  const expected = createHmac("sha256", secret)
     .update(rawBody)
     .digest("hex");
   const expectedBuf = Buffer.from(expected, "hex");
@@ -140,8 +147,9 @@ export function verifyRazorpayWebhook(
 }
 
 export function getRazorpayKeyId(): string {
-  if (!keyId) throw new Error("Razorpay key ID is not configured.");
-  return keyId;
+  const id = process.env["RAZORPAY_KEY_ID"] || keyId;
+  if (!id) throw new Error("Razorpay key ID is not configured.");
+  return id;
 }
 
 export function verifyRazorpayPaymentSignature(
@@ -149,9 +157,10 @@ export function verifyRazorpayPaymentSignature(
   paymentId: string,
   signature: string,
 ): boolean {
-  if (!keySecret || !signature) return false;
+  const secret = process.env["RAZORPAY_KEY_SECRET"] || keySecret;
+  if (!secret || !signature) return false;
   const payload = `${orderId}|${paymentId}`;
-  const expected = createHmac("sha256", keySecret).update(payload).digest("hex");
+  const expected = createHmac("sha256", secret).update(payload).digest("hex");
   const expectedBuf = Buffer.from(expected, "hex");
   const signatureBuf = Buffer.from(signature, "hex");
   if (expectedBuf.length !== signatureBuf.length) return false;
