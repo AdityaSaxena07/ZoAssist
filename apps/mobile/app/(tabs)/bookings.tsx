@@ -1,5 +1,5 @@
-import React from "react";
-import { View, Text, FlatList, TouchableOpacity, StyleSheet, ActivityIndicator } from "react-native";
+import React, { useMemo, useState } from "react";
+import { View, Text, FlatList, TouchableOpacity, StyleSheet } from "react-native";
 import { useRouter, useFocusEffect } from "expo-router";
 import { useQuery } from "@tanstack/react-query";
 import { Ionicons } from "@expo/vector-icons";
@@ -8,27 +8,24 @@ import { bookingApi, demandPoolsApi } from "@/lib/api";
 import { useAuthStore } from "@/store";
 import { formatINR } from "@zoassist/shared";
 import type { Booking } from "@zoassist/shared";
-import { BRAND, INK, MUTED, LINE, SURFACE, ZASkeletonBox, triggerHaptic } from "@/ui";
+import { BRAND, INK, MUTED, LINE, SURFACE, ZASkeletonBox, triggerHaptic, errorMessage } from "@/ui";
+import {
+  formatBookingSchedule,
+  getBookingStatusInfo,
+  humanizeStatus,
+  partitionBookings,
+} from "@/lib/booking-status";
 
-const STATUS_COLORS: Record<string, { bg: string; text: string; label: string }> = {
-  PENDING_PAYMENT:  { bg: "#FEF9C3", text: "#854D0E", label: "Payment Pending" },
-  CONFIRMED:        { bg: "#DCFCE7", text: "#166534", label: "Confirmed" },
-  PARTNER_ASSIGNED: { bg: "#E0E7FF", text: "#3730A3", label: "Specialist Assigned" },
-  PARTNER_EN_ROUTE: { bg: "#FEF3C7", text: "#B45309", label: "On The Way" },
-  PARTNER_ARRIVED:  { bg: "#EDE9FE", text: "#6B21A8", label: "Arrived at Doorstep" },
-  IN_PROGRESS:      { bg: "#DBEAFE", text: "#1E40AF", label: "In Progress" },
-  COMPLETED:        { bg: "#F1F5F9", text: "#334155", label: "Completed" },
-  CANCELLED:        { bg: "#FEE2E2", text: "#991B1B", label: "Cancelled" },
-  REFUNDED:         { bg: "#EDE9FE", text: "#4C1D95", label: "Refunded" },
-};
+type BookingSegment = "upcoming" | "past";
 
 function BookingCard({ booking }: { booking: Booking }) {
   const router = useRouter();
-  const statusInfo = STATUS_COLORS[booking.status] ?? {
-    bg: "#F1F5F9",
-    text: "#334155",
-    label: booking.status.replace(/_/g, " "),
-  };
+  const statusInfo = getBookingStatusInfo(booking.status);
+  const schedule = formatBookingSchedule(
+    booking.scheduledDate,
+    booking.scheduledWindowStart,
+    booking.scheduledWindowEnd,
+  );
 
   const bookingRef = booking.bookingId || booking.id || "ZA-ORDER";
   const addressParts = [
@@ -50,7 +47,8 @@ function BookingCard({ booking }: { booking: Booking }) {
       }}
       activeOpacity={0.8}
       accessibilityRole="button"
-      accessibilityLabel={`Booking ${bookingRef}, ${statusInfo.label}`}
+      accessibilityLabel={`Booking ${bookingRef}, ${statusInfo.label}, ${schedule}, ${formatINR(booking.totalPaise)}`}
+      accessibilityHint="Opens booking details"
     >
       <View style={styles.cardTop}>
         <View style={styles.cardTitleRow}>
@@ -61,12 +59,19 @@ function BookingCard({ booking }: { booking: Booking }) {
             </Text>
           </View>
         </View>
-        <Text style={styles.cardDate}>
-          {booking.scheduledDate
-            ? `${booking.scheduledDate}${booking.scheduledWindowStart ? ` · ${booking.scheduledWindowStart}–${booking.scheduledWindowEnd}` : ""}`
-            : "Schedule to be confirmed"}
-        </Text>
+        <View style={styles.dateRow}>
+          <Ionicons name="calendar-outline" size={13} color={MUTED} />
+          <Text style={styles.cardDate}>{schedule}</Text>
+        </View>
       </View>
+
+      {booking.status === "PENDING_PAYMENT" ? (
+        <View style={styles.actionHint}>
+          <Ionicons name="card-outline" size={14} color="#92400E" />
+          <Text style={styles.actionHintText}>Complete payment to confirm this booking</Text>
+          <Ionicons name="chevron-forward" size={14} color="#92400E" />
+        </View>
+      ) : null}
 
       <View style={styles.cardItems}>
         {(booking.items ?? []).length === 0 ? (
@@ -148,10 +153,15 @@ export default function BookingsScreen() {
     }, [uid, firebaseToken, refetch, refetchCommitments])
   );
 
-  const bookings = data?.data ?? [];
   const myCommitments = commitmentsData?.data ?? [];
+  const { upcoming, past } = useMemo(() => partitionBookings(data?.data ?? []), [data]);
+  const [segment, setSegment] = useState<BookingSegment>("upcoming");
+  const visible = segment === "upcoming" ? upcoming : past;
+  const hasAnyBooking = upcoming.length + past.length > 0;
 
-  if (!uid) {
+  // Without a session token the query cannot run; show the sign-in prompt rather
+  // than an empty list that looks like "no bookings".
+  if (!uid || !firebaseToken) {
     return (
       <SafeAreaView style={styles.container} edges={["top"]}>
         <View style={styles.header}>
@@ -169,6 +179,7 @@ export default function BookingsScreen() {
             style={styles.signInBtn}
             onPress={() => router.push("/(auth)/sign-in")}
             activeOpacity={0.8}
+            accessibilityRole="button"
           >
             <Text style={styles.signInText}>Sign In / Register</Text>
           </TouchableOpacity>
@@ -185,10 +196,39 @@ export default function BookingsScreen() {
           onPress={() => router.push("/(tabs)/services")}
           accessibilityRole="button"
           accessibilityLabel="Book a new service"
+          hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
         >
           <Text style={styles.bookMore}>+ Book Service</Text>
         </TouchableOpacity>
       </View>
+
+      {!isLoading && !error && hasAnyBooking ? (
+        <View style={styles.segmentBar} accessibilityRole="tablist">
+          {(["upcoming", "past"] as const).map((key) => {
+            const selected = segment === key;
+            const count = key === "upcoming" ? upcoming.length : past.length;
+            const label = key === "upcoming" ? "Upcoming" : "Past";
+            return (
+              <TouchableOpacity
+                key={key}
+                testID={`bookings-segment-${key}`}
+                style={[styles.segment, selected && styles.segmentSelected]}
+                onPress={() => {
+                  if (!selected) triggerHaptic("light");
+                  setSegment(key);
+                }}
+                accessibilityRole="tab"
+                accessibilityState={{ selected }}
+                accessibilityLabel={`${label}, ${count} ${count === 1 ? "booking" : "bookings"}`}
+              >
+                <Text style={[styles.segmentText, selected && styles.segmentTextSelected]}>
+                  {label} · {count}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+      ) : null}
 
       {isLoading ? (
         <View style={{ paddingHorizontal: 16, gap: 14, marginTop: 12 }}>
@@ -205,14 +245,22 @@ export default function BookingsScreen() {
           ))}
         </View>
       ) : error ? (
-        <View style={styles.errorBox}>
+        <View style={styles.errorBox} accessibilityRole="alert">
           <Ionicons name="cloud-offline-outline" size={40} color={MUTED} />
-          <Text style={styles.errorText}>Could not load your bookings.</Text>
-          <TouchableOpacity onPress={() => void refetch()} accessibilityRole="button">
-            <Text style={styles.retry}>Tap to Retry</Text>
+          <Text style={styles.errorTitle}>Could not load your bookings</Text>
+          <Text style={styles.errorText}>{errorMessage(error)}</Text>
+          <TouchableOpacity
+            style={styles.retryBtn}
+            onPress={() => void refetch()}
+            accessibilityRole="button"
+            accessibilityLabel="Try loading bookings again"
+            disabled={isRefetching}
+          >
+            <Ionicons name="refresh" size={16} color={BRAND} />
+            <Text style={styles.retry}>{isRefetching ? "Retrying…" : "Try Again"}</Text>
           </TouchableOpacity>
         </View>
-      ) : bookings.length === 0 ? (
+      ) : !hasAnyBooking ? (
         <View style={styles.emptyBox}>
           <View style={styles.emptyIconCircle}>
             <Ionicons name="receipt-outline" size={44} color="#94A3B8" />
@@ -223,15 +271,37 @@ export default function BookingsScreen() {
             style={styles.signInBtn}
             onPress={() => router.push("/(tabs)/services")}
             activeOpacity={0.8}
+            accessibilityRole="button"
           >
             <Text style={styles.signInText}>Browse Services</Text>
           </TouchableOpacity>
         </View>
       ) : (
         <FlatList
-          data={bookings}
+          data={visible}
           keyExtractor={(item) => item.bookingId || item.id}
           renderItem={({ item }) => <BookingCard booking={item} />}
+          ListEmptyComponent={
+            <View style={styles.segmentEmpty} testID="bookings-segment-empty">
+              <Ionicons
+                name={segment === "upcoming" ? "calendar-clear-outline" : "time-outline"}
+                size={32}
+                color="#94A3B8"
+              />
+              <Text style={styles.segmentEmptyTitle}>
+                {segment === "upcoming" ? "No upcoming bookings" : "No past bookings yet"}
+              </Text>
+              {segment === "upcoming" ? (
+                <TouchableOpacity
+                  onPress={() => router.push("/(tabs)/services")}
+                  accessibilityRole="button"
+                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                >
+                  <Text style={styles.retry}>Book a service</Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
+          }
           contentContainerStyle={styles.list}
           showsVerticalScrollIndicator={false}
           onRefresh={() => {
@@ -249,6 +319,8 @@ export default function BookingsScreen() {
                     style={styles.poolCard}
                     onPress={() => router.push(`/demand-pools/${c.poolId}` as any)}
                     activeOpacity={0.85}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Society pool ${c.address?.societyOrBuilding || ""}, ${humanizeStatus(String(c.status ?? ""))}, current rate ${formatINR(c.currentPricePaise)}`}
                   >
                     <View style={styles.poolCardHeader}>
                       <View style={{ flexDirection: "row", alignItems: "center", flex: 1 }}>
@@ -269,7 +341,7 @@ export default function BookingsScreen() {
                             c.status === "WAITLISTED" && { color: "#92400E" },
                           ]}
                         >
-                          {c.status}
+                          {humanizeStatus(String(c.status ?? ""))}
                         </Text>
                       </View>
                     </View>
@@ -290,7 +362,9 @@ export default function BookingsScreen() {
                     </View>
                   </TouchableOpacity>
                 ))}
-                <Text style={[styles.poolSectionTitle, { marginTop: 18 }]}>ALL BOOKINGS</Text>
+                <Text style={[styles.poolSectionTitle, { marginTop: 18 }]}>
+                  {segment === "upcoming" ? "UPCOMING BOOKINGS" : "PAST BOOKINGS"}
+                </Text>
               </View>
             ) : null
           }
@@ -333,7 +407,43 @@ const styles = StyleSheet.create({
   cardRef: { fontSize: 14, fontFamily: "Inter_700Bold", color: INK },
   statusBadge: { borderRadius: 6, paddingHorizontal: 8, paddingVertical: 3 },
   statusText: { fontSize: 11, fontFamily: "Inter_700Bold" },
-  cardDate: { fontSize: 12, fontFamily: "Inter_400Regular", color: MUTED },
+  dateRow: { flexDirection: "row", alignItems: "center", gap: 5 },
+  cardDate: { fontSize: 12, fontFamily: "Inter_500Medium", color: MUTED },
+  actionHint: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    backgroundColor: "#FFFBEB",
+    borderWidth: 1,
+    borderColor: "#FDE68A",
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 8,
+    marginBottom: 10,
+  },
+  actionHintText: { flex: 1, fontSize: 12, fontFamily: "Inter_600SemiBold", color: "#92400E" },
+
+  segmentBar: {
+    flexDirection: "row",
+    marginHorizontal: 16,
+    marginBottom: 12,
+    padding: 4,
+    borderRadius: 12,
+    backgroundColor: "#E2E8F0",
+  },
+  segment: { flex: 1, minHeight: 40, alignItems: "center", justifyContent: "center", borderRadius: 9 },
+  segmentSelected: {
+    backgroundColor: "#fff",
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.08,
+    shadowRadius: 3,
+    elevation: 2,
+  },
+  segmentText: { fontSize: 13, fontFamily: "Inter_600SemiBold", color: MUTED },
+  segmentTextSelected: { color: INK, fontFamily: "Inter_700Bold" },
+  segmentEmpty: { alignItems: "center", gap: 8, paddingTop: 48 },
+  segmentEmptyTitle: { fontSize: 15, fontFamily: "Inter_600SemiBold", color: INK },
   cardItems: { gap: 3, marginBottom: 10 },
   cardItem: { fontSize: 13, fontFamily: "Inter_500Medium", color: "#334155" },
   moreItems: { fontSize: 12, fontFamily: "Inter_400Regular", color: MUTED, marginTop: 2 },
@@ -396,8 +506,20 @@ const styles = StyleSheet.create({
   emptyTitle: { fontSize: 18, fontFamily: "Inter_700Bold", color: INK },
   emptyDesc: { fontSize: 14, fontFamily: "Inter_400Regular", color: MUTED, textAlign: "center", lineHeight: 20 },
 
-  errorBox: { flex: 1, alignItems: "center", justifyContent: "center", gap: 10, paddingTop: 60 },
-  errorText: { fontSize: 14, fontFamily: "Inter_400Regular", color: MUTED },
+  errorBox: { flex: 1, alignItems: "center", justifyContent: "center", gap: 10, paddingTop: 60, paddingHorizontal: 32 },
+  errorTitle: { fontSize: 16, fontFamily: "Inter_700Bold", color: INK, textAlign: "center" },
+  errorText: { fontSize: 14, fontFamily: "Inter_400Regular", color: MUTED, textAlign: "center", lineHeight: 20 },
+  retryBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    minHeight: 44,
+    paddingHorizontal: 20,
+    borderRadius: 12,
+    borderWidth: 1.5,
+    borderColor: BRAND,
+    marginTop: 6,
+  },
   retry: { fontSize: 14, fontFamily: "Inter_700Bold", color: BRAND },
 
   poolSection: {
