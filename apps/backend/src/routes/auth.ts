@@ -1,8 +1,7 @@
 import { Router, type Request, type Response } from "express";
 import { z } from "zod";
-import { randomBytes, createHmac, timingSafeEqual } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { connectMongo } from "../lib/mongodb.js";
-import { OtpSession } from "../models/OtpSession.js";
 import { UserProfile } from "../models/UserProfile.js";
 import { DeviceSession } from "../models/DeviceSession.js";
 import { PartnerProfile } from "../models/Other.js";
@@ -29,6 +28,14 @@ import {
 } from "../lib/env-validator.js";
 import { requireAuth, type AuthRequest, invalidateSessionCache } from "../middleware/auth.js";
 import { getParam } from "../lib/params.js";
+import {
+  OTP_PURPOSE,
+  checkOtpRequestAllowed,
+  consumeOtpChallenge,
+  generateOtpCode,
+  storeOtpChallenge,
+} from "../lib/otp.js";
+import { phoneMatchRegex } from "../lib/phone.js";
 
 const router = Router();
 
@@ -57,10 +64,6 @@ const otpVerifySchema = z.object({
   selectedUid: z.string().trim().optional(),
   createNewProfile: z.boolean().optional(),
 });
-
-function hashOtp(otp: string, salt: string): string {
-  return createHmac("sha256", salt).update(otp).digest("hex");
-}
 
 async function resolveUserProfileForPhone(params: {
   phone: string;
@@ -212,11 +215,13 @@ async function issueDeviceSessionAndToken(params: {
   });
 
   // 3. Resolve role and issue signed JWT session token
-  const cleanPhone = (profile.phone || phone).replace(/\s+/g, "");
-  const allPartners = await PartnerProfile.find({}).lean();
-  const partnerRecord = allPartners.find(
-    (p) => (p.phone && p.phone.replace(/\s+/g, "") === cleanPhone) || p.uid === profile.uid || (p as any).partnerUid === profile.uid,
-  );
+  const partnerRecord = await PartnerProfile.findOne({
+    $or: [
+      { phone: phoneMatchRegex(profile.phone || phone) },
+      { uid: profile.uid },
+      { partnerUid: profile.uid },
+    ],
+  } as any).lean();
   const role = partnerRecord ? "PARTNER" : (profile.role || "CUSTOMER");
   const sessionUid = partnerRecord ? partnerRecord.uid : profile.uid;
 
@@ -253,59 +258,38 @@ router.post("/otp/request", async (req: Request, res: Response): Promise<void> =
 
   const { phone } = parsed.data;
   const isDemoAllowed = isLocalDemoOtpAllowed(phone);
-  const now = new Date();
 
   await connectMongo();
 
-  // 1. Abuse prevention: Rate limiting and cooldown check
-  const existingSession = await OtpSession.findOne({ phone }).sort({ createdAt: -1 });
-
-  if (existingSession && !isDemoAllowed) {
-    const elapsedSeconds = Math.floor((now.getTime() - existingSession.lastRequestedAt.getTime()) / 1000);
-    const COOLDOWN_LIMIT = 60; // 60 seconds resend cooldown
-
-    if (elapsedSeconds < COOLDOWN_LIMIT) {
-      res.status(429).json({
-        error: `Please wait ${COOLDOWN_LIMIT - elapsedSeconds} seconds before requesting a new OTP.`,
-        cooldownRemainingSeconds: COOLDOWN_LIMIT - elapsedSeconds,
-      });
-      return;
-    }
-
-    // Max 5 OTP requests per hour to prevent SMS pumping / telecom abuse
-    const ONE_HOUR_MS = 60 * 60 * 1000;
-    const isWithinHour = now.getTime() - existingSession.createdAt.getTime() < ONE_HOUR_MS;
-    if (isWithinHour && (existingSession.requestCountHour ?? 0) >= 5) {
-      res.status(429).json({
-        error: "Too many OTP requests for this number. Please try again after 1 hour.",
-      });
+  // 1. Abuse prevention: resend cooldown and rolling hourly cap (SMS pumping)
+  if (!isDemoAllowed) {
+    const check = await checkOtpRequestAllowed(phone, OTP_PURPOSE.CUSTOMER_LOGIN);
+    if (!check.allowed) {
+      if (check.reason === "COOLDOWN") {
+        res.status(429).json({
+          error: `Please wait ${check.retryAfterSeconds} seconds before requesting a new OTP.`,
+          cooldownRemainingSeconds: check.retryAfterSeconds,
+        });
+      } else {
+        res.status(429).json({
+          error: "Too many OTP requests for this number. Please try again after 1 hour.",
+        });
+      }
       return;
     }
   }
 
-  // 2. Generate cryptographically random 6-digit code (strictly only demo account uses fixed OTP)
-  const otpCode = isDemoAllowed ? DEV_TEST_OTP : String(Math.floor(100000 + Math.random() * 900000));
-  const salt = randomBytes(16).toString("hex");
-  const hashedOtp = hashOtp(otpCode, salt);
-  const expiresAt = new Date(now.getTime() + 5 * 60 * 1000); // 5-minute validity
+  // 2. Cryptographically random 6-digit code (only the local demo account uses a fixed OTP)
+  const otpCode = isDemoAllowed ? DEV_TEST_OTP : generateOtpCode();
 
-  // 3. Upsert OTP record
-  const requestCountHour = (existingSession?.requestCountHour ?? 0) + 1;
-  await OtpSession.findOneAndUpdate(
-    { phone },
-    {
-      $set: {
-        hashedOtp,
-        salt,
-        expiresAt,
-        attempts: 0,
-        lastRequestedAt: now,
-        requestCountHour,
-        ip: req.ip ? String(req.ip) : null,
-      },
-    },
-    { upsert: true, new: true },
-  );
+  // 3. Store the challenge (5-minute validity)
+  await storeOtpChallenge({
+    phone,
+    purpose: OTP_PURPOSE.CUSTOMER_LOGIN,
+    code: otpCode,
+    ttlMs: 5 * 60 * 1000,
+    ip: req.ip ? String(req.ip) : null,
+  });
 
   // In production, dispatch via SMS Provider gateway (Twilio / AWS SNS / MSG91)
   // For local environment, log securely without printing full token unless demo account
@@ -343,52 +327,29 @@ router.post("/otp/verify", async (req: Request, res: Response): Promise<void> =>
   const isDemoAllowed = isLocalDemoOtpAllowed(phone);
   await connectMongo();
 
-  const session = await OtpSession.findOne({ phone }).sort({ createdAt: -1 });
-  if (!session && (!isDemoAllowed || otp !== DEV_TEST_OTP)) {
-    res.status(400).json({ error: "No active OTP request found for this number. Request a new code." });
-    return;
-  }
-
-  const now = new Date();
-  if (session && now > session.expiresAt) {
-    await OtpSession.deleteOne({ _id: session._id });
-    res.status(400).json({ error: "OTP has expired. Please request a new code." });
-    return;
-  }
-
-  // Brute force lockout: Max 3 attempts
-  if (session && session.attempts >= 3) {
-    await OtpSession.deleteOne({ _id: session._id });
-    res.status(400).json({ error: "Too many failed attempts. This OTP has been invalidated. Please request a new code." });
-    return;
-  }
-
-  let isHashMatch = false;
-  if (session) {
-    const computedHash = hashOtp(otp, session.salt);
-    const inBuf = Buffer.from(computedHash);
-    const expBuf = Buffer.from(session.hashedOtp);
-    isHashMatch = inBuf.length === expBuf.length && timingSafeEqual(inBuf, expBuf);
-  }
+  // Brute-force lockout after 3 attempts; a correct code is consumed exactly once.
   const isDevBypass = isDemoAllowed && otp === DEV_TEST_OTP;
+  const result = await consumeOtpChallenge({
+    phone,
+    purpose: OTP_PURPOSE.CUSTOMER_LOGIN,
+    code: otp,
+    maxAttempts: 3,
+  });
 
-  if (!isHashMatch && !isDevBypass) {
-    if (session) {
-      session.attempts += 1;
-      await session.save();
-      const remaining = 3 - session.attempts;
+  if (result.status !== "VERIFIED" && !isDevBypass) {
+    if (result.status === "EXPIRED") {
+      res.status(400).json({ error: "OTP has expired. Please request a new code." });
+    } else if (result.status === "LOCKED") {
+      res.status(400).json({ error: "Too many failed attempts. This OTP has been invalidated. Please request a new code." });
+    } else if (result.status === "INVALID") {
+      const remaining = result.remainingAttempts;
       res.status(400).json({
         error: `Incorrect OTP. ${remaining} ${remaining === 1 ? "attempt" : "attempts"} remaining.`,
       });
-      return;
+    } else {
+      res.status(400).json({ error: "No active OTP request found for this number. Request a new code." });
     }
-    res.status(400).json({ error: "Incorrect OTP. Please enter the code displayed or sent to your phone." });
     return;
-  }
-
-  // Correct OTP — delete session to prevent replay
-  if (session) {
-    await OtpSession.deleteOne({ _id: session._id });
   }
 
   // Find or create customer profile with multi-user household support

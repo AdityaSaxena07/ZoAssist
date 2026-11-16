@@ -176,6 +176,9 @@ describe("Remediation Wave 1 (R1): Canonical Environment Gate & OTP Security", (
     it("POST /v1/partner/auth/request-otp never leaks devOtp in HTTP response", async () => {
       process.env["NODE_ENV"] = "development";
       process.env["ZOASSIST_TEST_MODE"] = "true";
+      // Partner OTP requests have a 60-second resend cooldown (R10); start clean so
+      // repeated suite runs do not hit it.
+      await OtpSession.deleteMany({ phone: "+919876543210" });
 
       const res = await request(app)
         .post("/v1/partner/auth/request-otp")

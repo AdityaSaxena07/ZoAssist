@@ -1,12 +1,21 @@
 import { Router, type Response } from "express";
-import { timingSafeEqual, randomUUID, randomBytes, createHmac } from "node:crypto";
+import { timingSafeEqual, randomUUID, randomBytes } from "node:crypto";
 import { z } from "zod";
 import { connectMongo } from "../lib/mongodb.js";
 import { Booking } from "../models/Booking.js";
 import { Assignment } from "../models/Assignment.js";
 import { PartnerProfile, LocationSession } from "../models/Other.js";
-import { OtpSession } from "../models/OtpSession.js";
+import rateLimit from "express-rate-limit";
 import { DeviceSession } from "../models/DeviceSession.js";
+import {
+  OTP_PURPOSE,
+  OTP_RESEND_COOLDOWN_SECONDS,
+  checkOtpRequestAllowed,
+  consumeOtpChallenge,
+  generateOtpCode,
+  storeOtpChallenge,
+} from "../lib/otp.js";
+import { normalizePhone, phoneMatchRegex } from "../lib/phone.js";
 import { signSessionToken } from "../lib/jwt-session.js";
 import { isProduction, isTestModeEnabled, isLocalDev } from "../lib/env-validator.js";
 import { requireAuth, requireRole, requirePartnerAuth, type AuthRequest } from "../middleware/auth.js";
@@ -19,15 +28,26 @@ const router = Router();
 // Standard E.164 phone regex
 const E164_REGEX = /^\+[1-9]\d{7,14}$/;
 
-function hashOtp(otp: string, salt: string): string {
-  return createHmac("sha256", salt).update(otp).digest("hex");
-}
-
-function normalizePhone(raw: string): string {
-  return raw.replace(/[\s\-]/g, "");
-}
-
 // ─── Partner Authentication Realm (Server-Authoritative) ──────────────────────
+
+const PARTNER_OTP_MAX_ATTEMPTS = 5;
+
+/** One database query instead of loading every partner profile per request (AUTH-04). */
+function findPartnerByPhone(cleanPhone: string) {
+  return PartnerProfile.findOne({ phone: phoneMatchRegex(cleanPhone) }).lean();
+}
+
+// Per-IP limit on partner sign-in (AUTH-04). Mounted here because /v1/partner is
+// not behind the app-level writeLimiter; skipped in local test mode like the others.
+const partnerAuthLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: (req) => req.method === "OPTIONS" || isTestModeEnabled(),
+  message: { error: "Too many sign-in attempts. Please wait a few minutes and try again." },
+});
+router.use("/auth", partnerAuthLimiter);
 
 const partnerOtpRequestSchema = z.object({
   phone: z.string().trim().regex(E164_REGEX, "Enter a valid international phone number with country code (e.g. +919876543210)"),
@@ -56,11 +76,7 @@ router.post("/auth/request-otp", async (req: AuthRequest, res: Response): Promis
   try {
     await connectMongo();
 
-    // Query PartnerProfile - normalize phone comparison
-    const allPartners = await PartnerProfile.find({}).lean();
-    const partner = allPartners.find(
-      (p) => p.phone && normalizePhone(p.phone) === cleanPhone,
-    );
+    const partner = await findPartnerByPhone(cleanPhone);
 
     if (!partner) {
       res.status(403).json({
@@ -78,17 +94,27 @@ router.post("/auth/request-otp", async (req: AuthRequest, res: Response): Promis
       return;
     }
 
-    // Generate cryptographically random 6-digit OTP (strictly zero static code bypass for partners)
-    const otp = Math.floor(100000 + Math.random() * 900000).toString();
-    const salt = randomBytes(16).toString("hex");
-    const otpHash = hashOtp(otp, salt);
-    const expiresAt = new Date(Date.now() + 10 * 60 * 1000); // 10 minutes
+    // Resend cooldown and rolling hourly cap per phone (AUTH-04)
+    const check = await checkOtpRequestAllowed(cleanPhone, OTP_PURPOSE.PARTNER_LOGIN);
+    if (!check.allowed) {
+      res.status(429).json({
+        error:
+          check.reason === "COOLDOWN"
+            ? `Please wait ${check.retryAfterSeconds} seconds before requesting a new code.`
+            : "Too many verification code requests for this number. Please try again later.",
+        cooldownRemainingSeconds: check.retryAfterSeconds,
+      });
+      return;
+    }
 
-    await OtpSession.findOneAndUpdate(
-      { phone: cleanPhone },
-      { phone: cleanPhone, hashedOtp: otpHash, salt, attempts: 0, expiresAt },
-      { upsert: true, new: true },
-    );
+    // Cryptographically random 6-digit code; partners never get a static code (AUTH-05)
+    await storeOtpChallenge({
+      phone: cleanPhone,
+      purpose: OTP_PURPOSE.PARTNER_LOGIN,
+      code: generateOtpCode(),
+      ttlMs: 10 * 60 * 1000,
+      ip: req.ip ? String(req.ip) : null,
+    });
 
     // Secure log in development without exposing token in HTTP response
     if (!isProduction()) {
@@ -98,6 +124,7 @@ router.post("/auth/request-otp", async (req: AuthRequest, res: Response): Promis
     res.json({
       success: true,
       message: "Verification code sent to registered partner phone.",
+      cooldownSec: OTP_RESEND_COOLDOWN_SECONDS,
     });
   } catch (err) {
     res.status(500).json({ error: "Failed to dispatch partner verification code." });
@@ -118,10 +145,7 @@ router.post("/auth/verify-otp", async (req: AuthRequest, res: Response): Promise
   try {
     await connectMongo();
 
-    const allPartners = await PartnerProfile.find({}).lean();
-    const partner = allPartners.find(
-      (p) => p.phone && normalizePhone(p.phone) === cleanPhone,
-    );
+    const partner = await findPartnerByPhone(cleanPhone);
 
     if (!partner) {
       res.status(403).json({
@@ -139,37 +163,33 @@ router.post("/auth/verify-otp", async (req: AuthRequest, res: Response): Promise
       return;
     }
 
-    // Verify OTP session (strictly require stored session, salt, hash, and timing-safe comparison)
-    const session = await OtpSession.findOne({ phone: cleanPhone });
-    if (!session) {
+    // Stored partner challenge only; attempts are claimed atomically and a correct
+    // code is consumed exactly once (AUTH-04).
+    const result = await consumeOtpChallenge({
+      phone: cleanPhone,
+      purpose: OTP_PURPOSE.PARTNER_LOGIN,
+      code: otp,
+      maxAttempts: PARTNER_OTP_MAX_ATTEMPTS,
+    });
+    if (result.status === "NO_CHALLENGE") {
       res.status(400).json({ error: "No active verification code request found. Please request a verification code." });
       return;
     }
-    if (session.expiresAt < new Date()) {
+    if (result.status === "EXPIRED") {
       res.status(400).json({ error: "Verification code has expired. Please request a new code." });
       return;
     }
-    if (session.attempts >= 5) {
+    if (result.status === "LOCKED") {
       res.status(429).json({ error: "Too many failed attempts. This verification code has been invalidated. Please request a new code." });
       return;
     }
-
-    const computedHash = hashOtp(otp, session.salt);
-    const inBuf = Buffer.from(computedHash);
-    const expBuf = Buffer.from(session.hashedOtp);
-    const isValidOtp = inBuf.length === expBuf.length && timingSafeEqual(inBuf, expBuf);
-
-    if (!isValidOtp) {
-      session.attempts += 1;
-      await session.save();
+    if (result.status === "INVALID") {
       res.status(400).json({
         error: "Invalid verification code.",
-        remainingAttempts: Math.max(0, 5 - session.attempts),
+        remainingAttempts: result.remainingAttempts,
       });
       return;
     }
-
-    await OtpSession.deleteOne({ _id: session._id });
 
     // Register active DeviceSession
     const sessionId = `SES-PTR-${randomBytes(8).toString("hex")}`;
