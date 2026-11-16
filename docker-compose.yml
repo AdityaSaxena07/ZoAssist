@@ -10,8 +10,11 @@ services:
     environment:
       - NODE_ENV=production
       - PORT=4000
-      - MONGODB_URI=${MONGODB_URI}
-      - QUOTE_SECRET=${QUOTE_SECRET}
+      # Required secrets: compose refuses to start without them (no defaults; ENV-04).
+      - MONGODB_URI=${MONGODB_URI:?MONGODB_URI is required}
+      - JWT_SECRET=${JWT_SECRET:?JWT_SECRET is required}
+      - ADMIN_API_KEY=${ADMIN_API_KEY:?ADMIN_API_KEY is required}
+      - QUOTE_SECRET=${QUOTE_SECRET:?QUOTE_SECRET is required}
       - FIREBASE_ADMIN_PROJECT_ID=${FIREBASE_ADMIN_PROJECT_ID}
       - FIREBASE_ADMIN_CLIENT_EMAIL=${FIREBASE_ADMIN_CLIENT_EMAIL}
       - FIREBASE_ADMIN_PRIVATE_KEY=${FIREBASE_ADMIN_PRIVATE_KEY}

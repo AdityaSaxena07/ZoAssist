@@ -83,6 +83,34 @@ export function isLocalDemoOtpAllowed(phone?: string): boolean {
   return normalized === DESIGNATED_DEMO_PHONE;
 }
 
+/** Development-only JWT signing secret. It is public (in source), so only local dev may use it. */
+export const DEV_JWT_FALLBACK_SECRET =
+  "zoassist-dev-only-secret-do-not-use-in-production-min-32-chars";
+
+/**
+ * Fallback values published in this repository. Their length passes a naive check,
+ * so they are rejected by value outside local dev (JWT-01). The second entry mirrors
+ * DEV_ADMIN_API_KEY_FALLBACK in routes/admin.ts.
+ */
+const PUBLISHED_FALLBACK_SECRETS = new Set([
+  DEV_JWT_FALLBACK_SECRET,
+  "zoassist-dev-admin-api-key-do-not-use-in-production-min-32-chars",
+]);
+
+const PLACEHOLDER_SECRET_PATTERN = /change[-_ ]?me|replace[-_ ]?me|placeholder|example|do[-_ ]not[-_ ]use/i;
+
+/**
+ * Returns why a secret is unfit for a deployed environment, or null when it is acceptable.
+ * Never includes the secret itself in the reason.
+ */
+export function weakSecretReason(value: string): string | null {
+  if (value.length < 32) return "missing or shorter than 32 characters";
+  if (PUBLISHED_FALLBACK_SECRETS.has(value)) return "a development fallback value published in the source code";
+  if (PLACEHOLDER_SECRET_PATTERN.test(value)) return "a placeholder value";
+  if (new Set(value).size < 10) return "too repetitive (fewer than 10 distinct characters)";
+  return null;
+}
+
 export interface ValidationOptions {
   exitOnFailure?: boolean;
 }
@@ -121,6 +149,42 @@ export function validateBootEnvironment(options: ValidationOptions = {}): boolea
   }
 
   const devOrTest = isExplicitDevOrTest();
+
+  const fail = (message: string): boolean => {
+    console.error(message);
+    if (exitOnFailure) {
+      process.exit(1);
+    }
+    return false;
+  };
+
+  // Deployed environments (production, staging, or any non-local NODE_ENV):
+  // secrets must be strong and unpublished, and money/data secrets must exist (JWT-01, JWT-04).
+  if (!devOrTest) {
+    const envLabel = prod ? "production" : `deployed environment "${rawEnv}"`;
+    for (const name of ["JWT_SECRET", "ADMIN_API_KEY", "QUOTE_SECRET"]) {
+      const reason = weakSecretReason((process.env[name] ?? "").trim());
+      if (reason) {
+        return fail(`FATAL: ${name} is ${reason}. A strong, unique secret is required in ${envLabel}. System refusing to boot.`);
+      }
+    }
+
+    if (!(process.env["MONGODB_URI"] ?? "").trim()) {
+      return fail(`FATAL: MONGODB_URI is required in ${envLabel}. System refusing to boot.`);
+    }
+
+    const razorpayVars = ["RAZORPAY_KEY_ID", "RAZORPAY_KEY_SECRET", "RAZORPAY_WEBHOOK_SECRET"];
+    const razorpaySet = razorpayVars.filter((name) => (process.env[name] ?? "").trim());
+    if (razorpaySet.length > 0 && razorpaySet.length < razorpayVars.length) {
+      const missing = razorpayVars.filter((name) => !razorpaySet.includes(name)).join(", ");
+      return fail(`FATAL: Incomplete Razorpay configuration in ${envLabel}. Missing: ${missing}. System refusing to boot.`);
+    }
+    if (razorpaySet.length === 0) {
+      console.warn(
+        `[PAY-WARN] Razorpay is not configured in ${envLabel}. Online payments will fail closed with HTTP 503.`,
+      );
+    }
+  }
 
   // 1. JWT_SECRET Validation
   const rawJwt = process.env["JWT_SECRET"];

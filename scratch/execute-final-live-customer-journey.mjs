@@ -22,7 +22,12 @@ const APP_URL = "http://localhost:8081";
 const API_URL = "http://localhost:4000/v1";
 const ARTIFACT_DIR = "/Users/saxena/.gemini/antigravity/brain/da7ef715-b148-4abd-8ae9-fdf951cd911f";
 const MONGODB_URI = "mongodb://127.0.0.1:27017/zoassist";
-const ADMIN_KEY = "a1b2c3d4e5f678901234567890abcdef1234567890abcdef1234567890abcdef";
+// Read from the environment; never hard-code the admin key (ENV-05).
+const ADMIN_KEY = process.env.ADMIN_API_KEY;
+if (!ADMIN_KEY) {
+  console.error("Set ADMIN_API_KEY in the environment to run this script.");
+  process.exit(1);
+}
 
 function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));

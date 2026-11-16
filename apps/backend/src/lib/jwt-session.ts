@@ -1,6 +1,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import type { UserRole } from "@zoassist/shared";
-import { isProduction, isExplicitDevOrTest } from "./env-validator.js";
+import { isExplicitDevOrTest, weakSecretReason, DEV_JWT_FALLBACK_SECRET } from "./env-validator.js";
 
 export interface AuthTokenPayload {
   uid: string;
@@ -24,29 +24,42 @@ export const SESSION_TTL_SECONDS = 30 * 24 * 3600;
  */
 export const SESSION_ABSOLUTE_MAX_AGE_MS = 90 * 24 * 3600 * 1000;
 
-export const DEV_FALLBACK_SECRET =
-  "zoassist-dev-only-secret-do-not-use-in-production-min-32-chars";
+export const DEV_FALLBACK_SECRET = DEV_JWT_FALLBACK_SECRET;
+
+const VALID_ROLES: ReadonlySet<string> = new Set<UserRole>(["CUSTOMER", "PARTNER", "ADMIN", "DISPATCHER"]);
 
 export function getJwtSecret(): string {
   const raw = process.env["JWT_SECRET"];
   const secret = typeof raw === "string" ? raw.trim() : "";
-  if (secret.length >= 32) {
-    return secret;
+
+  if (isExplicitDevOrTest()) {
+    return secret.length >= 32 ? secret : DEV_FALLBACK_SECRET;
   }
 
-  if (isProduction()) {
+  // Production, staging and any non-local NODE_ENV: a strong, unpublished secret only (JWT-01).
+  const reason = weakSecretReason(secret);
+  if (reason) {
     throw new Error(
-      "FATAL: JWT_SECRET is missing or shorter than 32 characters in production.",
+      `FATAL: JWT_SECRET is ${reason}. A strong, unique secret is required outside local development (NODE_ENV "${process.env["NODE_ENV"] ?? ""}").`,
     );
   }
+  return secret;
+}
 
-  if (!isExplicitDevOrTest()) {
-    throw new Error(
-      `FATAL: Unrecognized NODE_ENV "${process.env["NODE_ENV"] ?? ""}" requires an explicit JWT_SECRET of at least 32 characters.`,
-    );
-  }
-
-  return DEV_FALLBACK_SECRET;
+/** Structural check of a decoded payload before any field is trusted (JWT-03). */
+function isValidPayload(value: unknown, nowSeconds: number): value is AuthTokenPayload {
+  if (!value || typeof value !== "object") return false;
+  const p = value as Record<string, unknown>;
+  return (
+    typeof p["exp"] === "number" &&
+    Number.isFinite(p["exp"]) &&
+    p["exp"] > nowSeconds &&
+    typeof p["uid"] === "string" &&
+    p["uid"].length > 0 &&
+    typeof p["role"] === "string" &&
+    VALID_ROLES.has(p["role"]) &&
+    (p["sessionId"] === undefined || typeof p["sessionId"] === "string")
+  );
 }
 
 function base64UrlEncode(str: string): string {
@@ -116,11 +129,15 @@ export function verifySessionToken(token: string): AuthTokenPayload | null {
       return null;
     }
 
-    const payload = JSON.parse(base64UrlDecode(payloadB64)) as AuthTokenPayload;
-    const now = Math.floor(Date.now() / 1000);
+    // Only HS256 tokens are issued; refuse any other declared algorithm.
+    const header = JSON.parse(base64UrlDecode(headerB64)) as { alg?: unknown };
+    if (header?.alg !== "HS256") {
+      return null;
+    }
 
-    // Verify token expiration
-    if (payload.exp && payload.exp < now) {
+    // Require a numeric, unexpired exp and a well-formed payload (JWT-03).
+    const payload: unknown = JSON.parse(base64UrlDecode(payloadB64));
+    if (!isValidPayload(payload, Math.floor(Date.now() / 1000))) {
       return null;
     }
 
