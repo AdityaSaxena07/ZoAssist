@@ -6,6 +6,7 @@ import { createHmac } from "node:crypto";
 import { createApp } from "../app.js";
 import { Booking } from "../models/Booking.js";
 import { Payment } from "../models/Payment.js";
+import { DeviceSession } from "../models/DeviceSession.js";
 import { signSessionToken } from "../lib/jwt-session.js";
 
 describe("Remediation Wave 2 (R2): Payment Verification Integrity & Replay Defense (PAY-01)", () => {
@@ -46,6 +47,7 @@ describe("Remediation Wave 2 (R2): Payment Verification Integrity & Replay Defen
     // Clean up test data
     await Booking.deleteMany({ bookingId: /^ZA-R2TEST-/ });
     await Payment.deleteMany({ bookingId: /^ZA-R2TEST-/ });
+    await DeviceSession.deleteMany({ sessionId: /^SES-R2TEST-/ });
     if (mongoose.connection.readyState !== 0) {
       await mongoose.connection.collection("assignments").deleteMany({ bookingId: /^ZA-R2TEST-/ });
     }
@@ -649,9 +651,27 @@ describe("Remediation Wave 2 (R2): Payment Verification Integrity & Replay Defen
       const bookingId = "ZA-R2TEST-PROD-IMMUNITY-01";
       await createTestBooking({ bookingId, customerUid: customerUidA });
 
+      // Production refuses session tokens that are not bound to a DeviceSession (R9),
+      // so this case signs in with a real session to reach the payment logic.
+      const sessionId = `SES-R2TEST-PROD-${Date.now()}`;
+      await DeviceSession.create({
+        sessionId,
+        userId: customerUidA,
+        phone: "+919999900001",
+        deviceId: "DEV-R2TEST-PROD",
+        isActive: true,
+        expiresAt: new Date(Date.now() + 3600 * 1000),
+      });
+      const prodTokenA = signSessionToken({
+        uid: customerUidA,
+        phone: "+919999900001",
+        role: "CUSTOMER",
+        sessionId,
+      });
+
       const orderRes = await request(app)
         .post("/v1/payments/orders")
-        .set("Authorization", `Bearer ${customerTokenA}`)
+        .set("Authorization", `Bearer ${prodTokenA}`)
         .send({ bookingId });
 
       // Must NOT return test_order or auto-confirm! Must fail closed with 503
@@ -660,7 +680,7 @@ describe("Remediation Wave 2 (R2): Payment Verification Integrity & Replay Defen
 
       const verifyRes = await request(app)
         .post("/v1/payments/verify")
-        .set("Authorization", `Bearer ${customerTokenA}`)
+        .set("Authorization", `Bearer ${prodTokenA}`)
         .send({
           bookingId,
           razorpayOrderId: "order_mock",
