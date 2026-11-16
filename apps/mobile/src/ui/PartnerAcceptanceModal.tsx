@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Modal,
   View,
@@ -20,6 +20,7 @@ import {
   triggerHaptic,
 } from "@/ui/tokens";
 import type { PartnerPendingOffer } from "@/store";
+import { offerKey, useOfferCountdown } from "@/lib/offer-countdown";
 
 interface PartnerAcceptanceModalProps {
   offer: PartnerPendingOffer | null;
@@ -40,48 +41,37 @@ export const PartnerAcceptanceModal: React.FC<PartnerAcceptanceModalProps> = ({
   onReject,
   onExpired,
 }) => {
-  const [remainingSeconds, setRemainingSeconds] = useState(
-    offer?.remainingSeconds ?? TOTAL_COUNTDOWN_SECONDS,
-  );
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
-  // Sync remaining seconds when offer changes
-  useEffect(() => {
-    if (!offer) return;
+  // Server-anchored countdown (see lib/offer-countdown): immune to device clock
+  // skew and correct after the app was backgrounded; expiry fires once per offer.
+  const remainingSeconds = useOfferCountdown(offer, {
+    active: visible,
+    onExpired: () => {
+      triggerHaptic("medium");
+      onExpired();
+    },
+  });
 
-    if (offer.expiresAt) {
-      const expMs = new Date(offer.expiresAt).getTime();
-      const diffSec = Math.max(0, Math.round((expMs - Date.now()) / 1000));
-      setRemainingSeconds(diffSec > 0 ? diffSec : 0);
-    } else {
-      setRemainingSeconds(offer.remainingSeconds ?? TOTAL_COUNTDOWN_SECONDS);
-    }
+  // Alert once per new offer. Dashboard polls replace the offer object every few
+  // seconds; keying on the offer's identity avoids a buzz and error reset per poll.
+  const currentOfferKey = offerKey(offer);
+  useEffect(() => {
+    if (!currentOfferKey) return;
     setActionError(null);
     triggerHaptic("medium");
-  }, [offer]);
+  }, [currentOfferKey]);
 
-  // Active countdown timer interval
+  // Urgency nudges at 10 s and 5 s.
+  const lastNudgeRef = useRef<number | null>(null);
   useEffect(() => {
-    if (!visible || !offer) return;
-
-    const timer = setInterval(() => {
-      setRemainingSeconds((prev) => {
-        if (prev <= 1) {
-          clearInterval(timer);
-          triggerHaptic("medium");
-          onExpired();
-          return 0;
-        }
-        if (prev === 11 || prev === 6) {
-          triggerHaptic("light");
-        }
-        return prev - 1;
-      });
-    }, 1000);
-
-    return () => clearInterval(timer);
-  }, [visible, offer, onExpired]);
+    if (!visible) return;
+    if ((remainingSeconds === 10 || remainingSeconds === 5) && lastNudgeRef.current !== remainingSeconds) {
+      lastNudgeRef.current = remainingSeconds;
+      triggerHaptic("light");
+    }
+  }, [visible, remainingSeconds]);
 
   if (!offer || !visible) return null;
 

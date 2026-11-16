@@ -8,8 +8,8 @@ import {
   Switch,
   ActivityIndicator,
   RefreshControl,
-  Alert,
   Platform,
+  AppState,
 } from "react-native";
 import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
@@ -17,6 +17,8 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { partnerApi, ApiError } from "@/lib/api";
 import { usePartnerStore } from "@/store";
 import { PartnerAcceptanceModal } from "@/ui/PartnerAcceptanceModal";
+import { useOfferCountdown } from "@/lib/offer-countdown";
+import { humanizeStatus } from "@/lib/booking-status";
 import {
   BRAND,
   BRAND_DARK,
@@ -50,6 +52,10 @@ export default function PartnerDashboardScreen() {
   const [isTogglingShift, setIsTogglingShift] = useState(false);
   const [shiftError, setShiftError] = useState<string | null>(null);
   const [isOfferModalOpen, setIsOfferModalOpen] = useState(false);
+  // Set when a dashboard sync fails for any reason other than an expired session,
+  // so an on-duty partner knows offers may be delayed instead of seeing stale data.
+  const [connectionIssue, setConnectionIssue] = useState(false);
+  const offerSecondsLeft = useOfferCountdown(pendingOffer, { active: Boolean(pendingOffer) });
 
   // If no partner session, redirect to partner login
   useEffect(() => {
@@ -63,6 +69,7 @@ export default function PartnerDashboardScreen() {
     if (!partnerToken) return;
     try {
       const res = await partnerApi.getDashboard();
+      setConnectionIssue(false);
       if (res.data) {
         if (res.data.partner) {
           setOnlineStatus(res.data.partner.isOnline);
@@ -97,7 +104,9 @@ export default function PartnerDashboardScreen() {
       if (err instanceof ApiError && err.status === 401) {
         clearPartnerSession();
         router.replace("/partner/login" as any);
+        return;
       }
+      setConnectionIssue(true);
     }
   }, [partnerToken, setOnlineStatus, setTodayStats, setPendingOffer, setActiveJob, isOfferModalOpen, clearPartnerSession, router]);
 
@@ -116,6 +125,16 @@ export default function PartnerDashboardScreen() {
 
     return () => clearInterval(interval);
   }, [partnerToken, isOnline, fetchDashboard]);
+
+  // Refresh as soon as the app returns to the foreground; polling timers do not
+  // run in the background, so the dashboard may be stale on resume.
+  useEffect(() => {
+    if (!partnerToken) return;
+    const sub = AppState.addEventListener("change", (state) => {
+      if (state === "active") void fetchDashboard();
+    });
+    return () => sub.remove();
+  }, [partnerToken, fetchDashboard]);
 
   // Manual pull-to-refresh
   const handleRefresh = async () => {
@@ -277,6 +296,7 @@ export default function PartnerDashboardScreen() {
               <ActivityIndicator color={BRAND} size="small" />
             ) : (
               <Switch
+                accessibilityLabel={isOnline ? "On duty. Turn off to stop receiving offers" : "Off duty. Turn on to receive offers"}
                 value={isOnline}
                 onValueChange={handleToggleShift}
                 trackColor={{ false: "#CBD5E1", true: "#6EE7B7" }}
@@ -284,6 +304,25 @@ export default function PartnerDashboardScreen() {
               />
             )}
           </View>
+
+          {connectionIssue && (
+            <View style={styles.connectionBox} accessibilityRole="alert" testID="partner-connection-issue">
+              <Ionicons name="cloud-offline-outline" size={16} color="#92400E" />
+              <Text style={styles.connectionText}>
+                {isOnline
+                  ? "Can't reach ZoAssist right now. New offers may be delayed. Retrying automatically."
+                  : "Can't reach ZoAssist right now. Pull down to retry."}
+              </Text>
+              <TouchableOpacity
+                onPress={() => void fetchDashboard()}
+                accessibilityRole="button"
+                accessibilityLabel="Retry connection"
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              >
+                <Text style={styles.connectionRetry}>Retry</Text>
+              </TouchableOpacity>
+            </View>
+          )}
 
           {shiftError && (
             <View style={styles.errorBox}>
@@ -299,6 +338,8 @@ export default function PartnerDashboardScreen() {
             style={styles.pendingOfferCard}
             onPress={() => setIsOfferModalOpen(true)}
             activeOpacity={0.8}
+            accessibilityRole="button"
+            accessibilityLabel={`New job offer, ${pendingOffer.serviceName} in ${pendingOffer.address.locality}, ${offerSecondsLeft} seconds left. Open to accept or decline`}
           >
             <View style={styles.offerIconWrap}>
               <Ionicons name="alarm" size={24} color="#B45309" />
@@ -306,8 +347,8 @@ export default function PartnerDashboardScreen() {
             <View style={styles.offerInfoWrap}>
               <View style={styles.offerHeaderRow}>
                 <Text style={styles.offerTitle}>New Job Offer Available!</Text>
-                <Text style={styles.offerTimerPill}>
-                  {pendingOffer.remainingSeconds}s left
+                <Text style={[styles.offerTimerPill, offerSecondsLeft <= 10 && styles.offerTimerUrgent]}>
+                  {offerSecondsLeft}s left
                 </Text>
               </View>
               <Text style={styles.offerSubtitle}>
@@ -327,7 +368,7 @@ export default function PartnerDashboardScreen() {
             <View style={styles.activeJobHeaderRow}>
               <View style={styles.activeJobStatusPill}>
                 <View style={styles.pulseDot} />
-                <Text style={styles.activeJobStatusText}>{activeJob.status}</Text>
+                <Text style={styles.activeJobStatusText}>{humanizeStatus(activeJob.status)}</Text>
               </View>
               <Text style={styles.activeJobIdText}>ID: {activeJob.bookingId}</Text>
             </View>
@@ -591,11 +632,38 @@ const styles = StyleSheet.create({
   offerTimerPill: {
     fontSize: 11,
     fontFamily: "Inter_700Bold",
-    color: "#DC2626",
-    backgroundColor: "#FEE2E2",
+    color: "#B45309",
+    backgroundColor: "#FEF3C7",
     paddingHorizontal: 6,
     paddingVertical: 2,
     borderRadius: 6,
+  },
+  offerTimerUrgent: {
+    color: "#DC2626",
+    backgroundColor: "#FEE2E2",
+  },
+  connectionBox: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    marginTop: 12,
+    padding: 10,
+    borderRadius: 10,
+    backgroundColor: "#FFFBEB",
+    borderWidth: 1,
+    borderColor: "#FDE68A",
+  },
+  connectionText: {
+    flex: 1,
+    fontSize: 12,
+    fontFamily: "Inter_500Medium",
+    color: "#92400E",
+    lineHeight: 17,
+  },
+  connectionRetry: {
+    fontSize: 12,
+    fontFamily: "Inter_700Bold",
+    color: BRAND,
   },
   offerSubtitle: {
     fontSize: 12,
