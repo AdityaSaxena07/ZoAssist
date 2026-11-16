@@ -1,36 +1,134 @@
-import { StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { useQuery } from "@tanstack/react-query";
+import { formatINR } from "@zoassist/shared";
+import { bookingApi } from "@/lib/api";
+import { useAuthStore } from "@/store";
 import { BRAND, Card, INK, MUTED, PrimaryButton, SecondaryButton } from "@/ui";
+import { formatBookingSchedule, getBookingStatusInfo, isUpcomingBooking } from "@/lib/booking-status";
+
+/** How often to re-check a booking whose payment is still being confirmed. */
+const PENDING_POLL_MS = 5_000;
+
+type Headline = {
+  icon: "checkmark-circle" | "hourglass-outline" | "information-circle-outline" | "receipt-outline";
+  iconColor: string;
+  iconBg: string;
+  title: string;
+  subtitle: string;
+};
+
+/**
+ * The headline follows the server's booking status. We only reach this screen
+ * after a successful checkout step, but "Confirmed" is shown only once the
+ * server says so.
+ */
+function headlineFor(status: string | undefined, loadFailed: boolean): Headline {
+  if (status === "PENDING_PAYMENT") {
+    return {
+      icon: "hourglass-outline",
+      iconColor: "#B45309",
+      iconBg: "#FEF3C7",
+      title: "Confirming your payment",
+      subtitle: "We'll confirm your booking as soon as the payment gateway confirms your payment. You can track it in My Bookings.",
+    };
+  }
+  if (status && isUpcomingBooking(status) && status !== "ASSIGNMENT_FAILED") {
+    return {
+      icon: "checkmark-circle",
+      iconColor: BRAND,
+      iconBg: "#e8f5ef",
+      title: "Booking Confirmed!",
+      subtitle: "Thank you for choosing ZoAssist. We're assigning a verified specialist for your visit.",
+    };
+  }
+  if (status) {
+    return {
+      icon: "information-circle-outline",
+      iconColor: "#475569",
+      iconBg: "#F1F5F9",
+      title: getBookingStatusInfo(status).label,
+      subtitle: "Open the booking for details and next steps.",
+    };
+  }
+  return {
+    icon: "receipt-outline",
+    iconColor: BRAND,
+    iconBg: "#e8f5ef",
+    title: "Booking received",
+    subtitle: loadFailed
+      ? "We couldn't load the latest status right now. Check My Bookings for live updates."
+      : "Thank you for choosing ZoAssist.",
+  };
+}
 
 export default function CheckoutConfirmationScreen() {
   const router = useRouter();
   const { bookingId } = useLocalSearchParams<{ bookingId: string }>();
+  const firebaseToken = useAuthStore((s) => s.firebaseToken);
+
+  const { data, isLoading, error } = useQuery({
+    queryKey: ["booking", bookingId],
+    queryFn: () => bookingApi.getById(bookingId!, firebaseToken ?? undefined),
+    enabled: Boolean(bookingId && firebaseToken),
+    // Keep checking while the payment is still being confirmed.
+    refetchInterval: (query) =>
+      (query.state.data as any)?.data?.status === "PENDING_PAYMENT" ? PENDING_POLL_MS : false,
+  });
+
+  const booking = data?.data;
+  const headline = headlineFor(booking?.status, Boolean(error));
 
   return (
     <SafeAreaView style={styles.container} edges={["top", "bottom"]}>
       <View style={styles.content}>
-        <View style={styles.iconCircle}>
-          <Ionicons name="checkmark-circle" size={80} color={BRAND} />
-        </View>
+        {isLoading ? (
+          <View style={styles.loading} accessibilityLabel="Loading your booking">
+            <ActivityIndicator color={BRAND} size="large" />
+            <Text style={styles.subtitle}>Finalising your booking…</Text>
+          </View>
+        ) : (
+          <>
+            <View style={[styles.iconCircle, { backgroundColor: headline.iconBg }]}>
+              <Ionicons name={headline.icon} size={72} color={headline.iconColor} />
+            </View>
 
-        <Text style={styles.title}>Booking Confirmed!</Text>
-        <Text style={styles.subtitle}>
-          Thank you for choosing ZoAssist. We have received your order and are dispatching your specialist.
-        </Text>
+            <Text style={styles.title} accessibilityRole="header" accessibilityLiveRegion="polite">
+              {headline.title}
+            </Text>
+            <Text style={styles.subtitle}>{headline.subtitle}</Text>
+          </>
+        )}
 
         {bookingId ? (
           <Card style={styles.refCard}>
             <Text style={styles.refLabel}>BOOKING REFERENCE</Text>
-            <Text style={styles.refValue}>{bookingId}</Text>
+            <Text style={styles.refValue} selectable>
+              {bookingId}
+            </Text>
+            {booking ? (
+              <View style={styles.summary}>
+                <View style={styles.summaryRow}>
+                  <Ionicons name="calendar-outline" size={16} color={MUTED} />
+                  <Text style={styles.summaryText}>
+                    {formatBookingSchedule(booking.scheduledDate, booking.scheduledWindowStart, booking.scheduledWindowEnd)}
+                  </Text>
+                </View>
+                <View style={styles.summaryRow}>
+                  <Ionicons name="wallet-outline" size={16} color={MUTED} />
+                  <Text style={styles.summaryText}>{formatINR(booking.totalPaise)}</Text>
+                </View>
+              </View>
+            ) : null}
           </Card>
         ) : null}
 
         <View style={styles.infoBox}>
-          <Ionicons name="time-outline" size={20} color={BRAND} />
+          <Ionicons name="notifications-outline" size={20} color={BRAND} />
           <Text style={styles.infoText}>
-            You will receive live status updates as your specialist is assigned and arrives at your address.
+            You'll see live updates in My Bookings as your specialist is assigned and arrives at your address.
           </Text>
         </View>
       </View>
@@ -60,11 +158,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: 24,
     gap: 16,
   },
+  loading: { alignItems: "center", gap: 14, minHeight: 180, justifyContent: "center" },
   iconCircle: {
     width: 100,
     height: 100,
     borderRadius: 50,
-    backgroundColor: "#e8f5ef",
     alignItems: "center",
     justifyContent: "center",
     marginBottom: 8,
@@ -102,6 +200,17 @@ const styles = StyleSheet.create({
     color: INK,
     letterSpacing: 0.5,
   },
+  summary: {
+    marginTop: 14,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: "#e4ece8",
+    alignSelf: "stretch",
+    gap: 8,
+    paddingHorizontal: 16,
+  },
+  summaryRow: { flexDirection: "row", alignItems: "center", gap: 8 },
+  summaryText: { fontSize: 14, fontFamily: "Inter_600SemiBold", color: INK },
   infoBox: {
     flexDirection: "row",
     alignItems: "center",
