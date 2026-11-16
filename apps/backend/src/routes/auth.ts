@@ -6,8 +6,18 @@ import { OtpSession } from "../models/OtpSession.js";
 import { UserProfile } from "../models/UserProfile.js";
 import { DeviceSession } from "../models/DeviceSession.js";
 import { PartnerProfile } from "../models/Other.js";
-import { signSessionToken, verifySessionToken } from "../lib/jwt-session.js";
-import { getAdminAuth, firebaseAdminConfigured, isFirebaseAdminConfigured } from "../lib/firebase-admin.js";
+import {
+  signSessionToken,
+  verifySessionToken,
+  SESSION_TTL_SECONDS,
+  SESSION_ABSOLUTE_MAX_AGE_MS,
+} from "../lib/jwt-session.js";
+import {
+  getAdminAuth,
+  firebaseAdminConfigured,
+  isFirebaseAdminConfigured,
+  verifyFirebaseIdToken,
+} from "../lib/firebase-admin.js";
 import {
   isProduction,
   isExplicitDevOrTest,
@@ -488,7 +498,7 @@ router.post("/firebase-session", async (req: Request, res: Response): Promise<vo
     }
 
     try {
-      const decoded = await getAdminAuth().verifyIdToken(idToken.trim());
+      const decoded = await verifyFirebaseIdToken(idToken);
       verifiedUid = decoded.uid;
       if (!decoded.phone_number || decoded.phone_number !== phone) {
         console.warn(`[AUTH-DIAG] Phone mismatch: token=${decoded.phone_number ?? "none"}, body=${phone}`);
@@ -518,7 +528,7 @@ router.post("/firebase-session", async (req: Request, res: Response): Promise<vo
       }
 
       try {
-        const decoded = await getAdminAuth().verifyIdToken(idToken.trim());
+        const decoded = await verifyFirebaseIdToken(idToken);
         verifiedUid = decoded.uid;
         if (!decoded.phone_number || decoded.phone_number !== phone) {
           console.warn(`[AUTH-DIAG] Phone mismatch: token=${decoded.phone_number ?? "none"}, body=${phone}`);
@@ -640,41 +650,98 @@ router.post("/session/refresh", async (req: Request, res: Response): Promise<voi
     return;
   }
 
-  if (payload.sessionId) {
+  // Only tokens bound to a DeviceSession can be refreshed; otherwise refresh
+  // would mint fresh tokens that revocation can never reach (AUTH-06).
+  if (!payload.sessionId) {
+    res.status(401).json({ error: "Session is not recognised. Please sign in again.", code: "SESSION_REQUIRED" });
+    return;
+  }
+
+  const now = Date.now();
+  let refreshed;
+  let role: "PARTNER" | "CUSTOMER";
+  try {
     await connectMongo();
     const session = await DeviceSession.findOne({
       sessionId: payload.sessionId,
       isActive: true,
-    });
+      expiresAt: { $gt: new Date(now) },
+    }).lean();
     if (!session) {
       res.status(401).json({ error: "Session has been revoked or expired.", code: "SESSION_REVOKED" });
       return;
     }
-    session.lastActiveAt = new Date();
-    session.expiresAt = new Date(Date.now() + 30 * 24 * 3600 * 1000);
-    await session.save();
+
+    // Absolute age limit (AUTH-07): refresh slides the expiry but never past
+    // createdAt + SESSION_ABSOLUTE_MAX_AGE_MS.
+    const absoluteDeadline = new Date(session.createdAt).getTime() + SESSION_ABSOLUTE_MAX_AGE_MS;
+    if (absoluteDeadline <= now) {
+      await DeviceSession.updateOne(
+        { sessionId: payload.sessionId, isActive: true },
+        { $set: { isActive: false, revokedAt: new Date(now), revocationReason: "SESSION_EXPIRED" } },
+      );
+      invalidateSessionCache(payload.sessionId);
+      res.status(401).json({ error: "Session has reached its maximum age. Please sign in again.", code: "SESSION_EXPIRED" });
+      return;
+    }
+
+    // Re-derive the role from the database rather than copying the old token's
+    // claim, the same way sign-in assigns it (AUTH-07).
+    const partner = await PartnerProfile.findOne({ uid: payload.uid }).select("uid").lean();
+    if (partner) {
+      role = "PARTNER";
+    } else {
+      const profile = await UserProfile.findOne({ uid: payload.uid }).select("uid").lean();
+      if (!profile) {
+        res.status(401).json({ error: "Account not found. Please sign in again.", code: "ACCOUNT_NOT_FOUND" });
+        return;
+      }
+      role = "CUSTOMER";
+    }
+
+    const newExpiresAt = Math.min(now + SESSION_TTL_SECONDS * 1000, absoluteDeadline);
+    // Conditional update so a revocation racing this refresh wins.
+    refreshed = await DeviceSession.findOneAndUpdate(
+      { sessionId: payload.sessionId, isActive: true },
+      { $set: { lastActiveAt: new Date(now), expiresAt: new Date(newExpiresAt) } },
+      { returnDocument: "after" },
+    ).lean();
+  } catch (err: any) {
+    console.error("[AUTH-REFRESH] Session refresh failed:", err?.message);
+    res.status(503).json({ error: "Unable to refresh your session right now. Please try again.", code: "SESSION_CHECK_UNAVAILABLE" });
+    return;
   }
 
-  const newToken = signSessionToken({
-    uid: payload.uid,
-    phone: payload.phone,
-    role: payload.role,
-    displayName: payload.displayName,
-    email: payload.email,
-    sessionId: payload.sessionId,
-    deviceId: payload.deviceId,
-  });
+  if (!refreshed) {
+    res.status(401).json({ error: "Session has been revoked or expired.", code: "SESSION_REVOKED" });
+    return;
+  }
+  invalidateSessionCache(payload.sessionId);
+
+  const expiresAt = new Date(refreshed.expiresAt).getTime();
+  const newToken = signSessionToken(
+    {
+      uid: payload.uid,
+      phone: payload.phone,
+      role,
+      displayName: payload.displayName,
+      email: payload.email,
+      sessionId: payload.sessionId,
+      deviceId: payload.deviceId,
+    },
+    Math.max(1, Math.floor((expiresAt - now) / 1000)),
+  );
 
   res.json({
     data: {
       token: newToken,
-      expiresAt: Date.now() + 30 * 24 * 3600 * 1000,
+      expiresAt,
       user: {
         uid: payload.uid,
         phone: payload.phone,
         displayName: payload.displayName || "User",
         email: payload.email || null,
-        role: payload.role,
+        role,
         isPhoneVerified: true,
       },
     },

@@ -1,6 +1,7 @@
 import { cert, getApps, initializeApp } from "firebase-admin/app";
 import { getAuth, type DecodedIdToken } from "firebase-admin/auth";
 import type { Request } from "express";
+import { isProduction } from "./env-validator.js";
 
 /**
  * Checks dynamically whether Firebase Admin credentials are fully configured in the environment.
@@ -19,9 +20,11 @@ export function isFirebaseAdminConfigured(): boolean {
 export const firebaseAdminConfigured = isFirebaseAdminConfigured();
 
 export function getAdminAuth() {
-  if (typeof (globalThis as any).__mockFirebaseVerifyIdToken === "function") {
+  // Test hook (AUTH-08): never honoured in production.
+  if (!isProduction() && typeof (globalThis as any).__mockFirebaseVerifyIdToken === "function") {
     return {
-      verifyIdToken: (token: string) => (globalThis as any).__mockFirebaseVerifyIdToken(token),
+      verifyIdToken: (token: string, checkRevoked?: boolean) =>
+        (globalThis as any).__mockFirebaseVerifyIdToken(token, checkRevoked),
       revokeRefreshTokens: () => Promise.resolve(),
     } as any;
   }
@@ -43,14 +46,15 @@ export function getAdminAuth() {
 }
 
 /**
- * Directly verifies a raw Firebase ID token string.
- * Throws if missing, malformed, expired, or invalid.
+ * Directly verifies a raw Firebase ID token string, including revocation
+ * (`checkRevoked`), so "log out of all devices" also invalidates ID tokens (AUTH-06).
+ * Throws if missing, malformed, expired, revoked, or invalid.
  */
 export async function verifyFirebaseIdToken(token: string): Promise<DecodedIdToken> {
   if (typeof token !== "string" || token.trim().length === 0) {
     throw new Error("Firebase ID token must be a non-empty string.");
   }
-  return getAdminAuth().verifyIdToken(token.trim());
+  return getAdminAuth().verifyIdToken(token.trim(), true);
 }
 
 /**

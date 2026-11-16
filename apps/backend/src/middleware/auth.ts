@@ -1,9 +1,10 @@
 import type { Request, Response, NextFunction } from "express";
 import { verifyBearerToken } from "../lib/firebase-admin.js";
-import { verifySessionToken } from "../lib/jwt-session.js";
+import { verifySessionToken, SESSION_ABSOLUTE_MAX_AGE_MS } from "../lib/jwt-session.js";
 import { DeviceSession } from "../models/DeviceSession.js";
 import { PartnerProfile } from "../models/Other.js";
 import { connectMongo } from "../lib/mongodb.js";
+import { isLocalDev } from "../lib/env-validator.js";
 import type { UserRole } from "@zoassist/shared";
 
 export interface AuthRequest extends Request {
@@ -25,6 +26,19 @@ export function invalidateSessionCache(sessionId: string): void {
   sessionCache.delete(sessionId);
 }
 
+/** Thrown when the session store cannot be read; callers must fail closed (AUTH-06). */
+export class SessionLookupError extends Error {
+  constructor(cause: unknown) {
+    super("Session store lookup failed.", { cause });
+    this.name = "SessionLookupError";
+  }
+}
+
+/**
+ * Returns whether a DeviceSession is usable: present, active, not past its
+ * sliding expiry, and younger than the absolute age limit (AUTH-07).
+ * Throws SessionLookupError when the database cannot be read.
+ */
 export async function isSessionActive(sessionId: string): Promise<boolean> {
   const now = Date.now();
   const cached = sessionCache.get(sessionId);
@@ -32,23 +46,48 @@ export async function isSessionActive(sessionId: string): Promise<boolean> {
     return cached.isActive;
   }
 
+  let doc;
   try {
     await connectMongo();
-    const doc = await DeviceSession.findOne({ sessionId }).select("isActive lastActiveAt").lean();
-    if (!doc) {
-      sessionCache.set(sessionId, { isActive: false, cachedAt: now });
-      return false;
-    }
-    sessionCache.set(sessionId, { isActive: doc.isActive, cachedAt: now });
+    doc = await DeviceSession.findOne({ sessionId })
+      .select("isActive lastActiveAt expiresAt createdAt")
+      .lean();
+  } catch (err) {
+    throw new SessionLookupError(err);
+  }
 
-    // Throttled update of lastActiveAt
-    if (doc.isActive && (!doc.lastActiveAt || now - new Date(doc.lastActiveAt).getTime() > 5 * 60 * 1000)) {
-      DeviceSession.updateOne({ sessionId }, { lastActiveAt: new Date() }).catch(() => {});
-    }
+  const isActive = Boolean(
+    doc &&
+      doc.isActive &&
+      (!doc.expiresAt || new Date(doc.expiresAt).getTime() > now) &&
+      (!doc.createdAt || now - new Date(doc.createdAt).getTime() < SESSION_ABSOLUTE_MAX_AGE_MS),
+  );
+  sessionCache.set(sessionId, { isActive, cachedAt: now });
 
-    return doc.isActive;
-  } catch {
-    return true;
+  // Throttled update of lastActiveAt
+  if (isActive && (!doc!.lastActiveAt || now - new Date(doc!.lastActiveAt).getTime() > 5 * 60 * 1000)) {
+    DeviceSession.updateOne({ sessionId }, { lastActiveAt: new Date() }).catch(() => {});
+  }
+
+  return isActive;
+}
+
+type SessionCheck = "ACTIVE" | "MISSING_SESSION" | "REVOKED" | "UNAVAILABLE";
+
+/**
+ * Every issued session token carries a sessionId. Tokens without one bypass
+ * revocation, so they are refused everywhere except explicit local dev/test,
+ * where existing fixtures and dev scripts still mint them (AUTH-06).
+ */
+async function checkTokenSession(sessionId: string | undefined): Promise<SessionCheck> {
+  if (!sessionId) {
+    return isLocalDev() ? "ACTIVE" : "MISSING_SESSION";
+  }
+  try {
+    return (await isSessionActive(sessionId)) ? "ACTIVE" : "REVOKED";
+  } catch (err) {
+    console.error("[AUTH] Session lookup failed; refusing request:", (err as Error)?.message);
+    return "UNAVAILABLE";
   }
 }
 
@@ -74,15 +113,27 @@ export async function requireAuth(
   // 1. Try ZoAssist JWT Session Token
   const session = verifySessionToken(token);
   if (session) {
-    if (session.sessionId) {
-      const active = await isSessionActive(session.sessionId);
-      if (!active) {
-        res.status(401).json({
-          error: "Session has been revoked or expired. Please sign in again.",
-          code: "SESSION_REVOKED",
-        });
-        return;
-      }
+    const check = await checkTokenSession(session.sessionId);
+    if (check === "UNAVAILABLE") {
+      res.status(503).json({
+        error: "Unable to verify your session right now. Please try again.",
+        code: "SESSION_CHECK_UNAVAILABLE",
+      });
+      return;
+    }
+    if (check === "MISSING_SESSION") {
+      res.status(401).json({
+        error: "Session is not recognised. Please sign in again.",
+        code: "SESSION_REQUIRED",
+      });
+      return;
+    }
+    if (check === "REVOKED") {
+      res.status(401).json({
+        error: "Session has been revoked or expired. Please sign in again.",
+        code: "SESSION_REVOKED",
+      });
+      return;
     }
 
     req.user = {
@@ -128,12 +179,10 @@ export async function optionalAuth(
   const token = authorization.slice(7);
   const session = verifySessionToken(token);
   if (session) {
-    if (session.sessionId) {
-      const active = await isSessionActive(session.sessionId);
-      if (!active) {
-        next();
-        return;
-      }
+    // Anything short of a confirmed active session is treated as anonymous.
+    if ((await checkTokenSession(session.sessionId)) !== "ACTIVE") {
+      next();
+      return;
     }
 
     req.user = {

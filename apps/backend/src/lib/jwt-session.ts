@@ -14,6 +14,16 @@ export interface AuthTokenPayload {
   exp: number;
 }
 
+/** Sliding lifetime of a session token and its DeviceSession (30 days). */
+export const SESSION_TTL_SECONDS = 30 * 24 * 3600;
+
+/**
+ * Absolute session age limit (AUTH-07). Refreshing extends a session only up to
+ * this age measured from the DeviceSession's creation; after that the user must
+ * sign in again.
+ */
+export const SESSION_ABSOLUTE_MAX_AGE_MS = 90 * 24 * 3600 * 1000;
+
 export const DEV_FALLBACK_SECRET =
   "zoassist-dev-only-secret-do-not-use-in-production-min-32-chars";
 
@@ -61,7 +71,7 @@ function base64UrlDecode(str: string): string {
  */
 export function signSessionToken(
   payload: Omit<AuthTokenPayload, "iat" | "exp">,
-  expiresInSeconds: number = 30 * 24 * 3600,
+  expiresInSeconds: number = SESSION_TTL_SECONDS,
 ): string {
   const secret = getJwtSecret();
   const now = Math.floor(Date.now() / 1000);
