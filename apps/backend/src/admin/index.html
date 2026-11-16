@@ -1031,6 +1031,16 @@
     if (urlKey) {
       localStorage.setItem("zoassist_admin_key", urlKey);
     }
+
+    function escapeHtml(str) {
+      if (str === null || str === undefined) return '';
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#039;');
+    }
     const HEADERS = { "Content-Type": "application/json", "x-admin-key": API_KEY };
     let servicesCache = [];
     let partnersCache = [];
@@ -2151,15 +2161,15 @@
           const date = new Date(t.createdAt).toLocaleDateString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
           tr.innerHTML = `
-            <td><strong>#${t.ticketId}</strong>${t.bookingId ? `<br><span style="font-size: 11px; color: var(--muted);">Ref: #${t.bookingId}</span>` : ""}</td>
-            <td><strong>${t.customerName || "Customer"}</strong><br><span style="font-size: 11px; color: var(--muted);">${t.customerPhone || t.customerUid}</span></td>
-            <td><span class="badge badge-model">${t.category}</span></td>
-            <td><strong>${t.subject}</strong><br><span style="font-size: 12px; color: var(--muted);">${t.description}</span>${t.resolutionNote ? `<br><span style="font-size: 11px; color: var(--teal); font-weight: 600;">Note: ${t.resolutionNote}</span>` : ""}</td>
-            <td><span class="badge ${priorityBadge}">${t.priority}</span></td>
-            <td><span class="badge ${statusBadge}">${t.status}</span></td>
+            <td><strong>#${escapeHtml(t.ticketId)}</strong>${t.bookingId ? `<br><span style="font-size: 11px; color: var(--muted);">Ref: #${escapeHtml(t.bookingId)}</span>` : ""}</td>
+            <td><strong>${escapeHtml(t.customerName || "Customer")}</strong><br><span style="font-size: 11px; color: var(--muted);">${escapeHtml(t.customerPhone || t.customerUid)}</span></td>
+            <td><span class="badge badge-model">${escapeHtml(t.category)}</span></td>
+            <td><strong>${escapeHtml(t.subject)}</strong><br><span style="font-size: 12px; color: var(--muted);">${escapeHtml(t.description)}</span>${t.resolutionNote ? `<br><span style="font-size: 11px; color: var(--teal); font-weight: 600;">Note: ${escapeHtml(t.resolutionNote)}</span>` : ""}</td>
+            <td><span class="badge ${priorityBadge}">${escapeHtml(t.priority)}</span></td>
+            <td><span class="badge ${statusBadge}">${escapeHtml(t.status)}</span></td>
             <td style="font-size: 11px; color: var(--muted);">${date}</td>
             <td>
-              <button class="btn btn-outline" style="padding: 4px 8px; font-size: 11px;" onclick="openResolveTicketModal('${t.ticketId}', '${t.status}', '${(t.resolutionNote || '').replace(/'/g, "\\'")}')">Triage</button>
+              <button class="btn btn-outline" style="padding: 4px 8px; font-size: 11px;" onclick="openResolveTicketModal('${escapeHtml(t.ticketId)}', '${escapeHtml(t.status)}', '${escapeHtml((t.resolutionNote || '').replace(/'/g, "\\'"))}')">Triage</button>
             </td>
           `;
           tbody.appendChild(tr);
@@ -2220,10 +2230,10 @@
             : '<span style="color: var(--muted); font-size: 11px;">None</span>';
 
           tr.innerHTML = `
-            <td><strong>#${r.bookingId}</strong></td>
-            <td style="font-size: 11px; font-family: monospace;">${r.customerUid}</td>
+            <td><strong>#${escapeHtml(r.bookingId)}</strong></td>
+            <td style="font-size: 11px; font-family: monospace;">${escapeHtml(r.customerUid)}</td>
             <td><strong style="color: #F59E0B; font-size: 14px;">${stars}</strong> <span style="font-size: 12px; font-weight: 600;">(${r.rating}/5)</span></td>
-            <td>${r.text ? `"${r.text}"` : '<span style="color: var(--muted); font-style: italic;">No written text</span>'}</td>
+            <td>${r.text ? `"${escapeHtml(r.text)}"` : '<span style="color: var(--muted); font-style: italic;">No written text</span>'}</td>
             <td>${issueTags}</td>
             <td style="font-size: 11px; color: var(--muted);">${date}</td>
           `;

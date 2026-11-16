@@ -126,7 +126,7 @@ const bookingSchema = new Schema(
       updatedAt: { type: Date, default: null },
     },
     estimatedArrivalMinutes: { type: Number, default: null },
-    quoteId: { type: String, required: true, index: true },
+    quoteId: { type: String, required: true, unique: true, index: true },
     couponCode: { type: String, default: null, index: true },
     poolCommitmentId: { type: String, default: null, index: true },
     appliedPool: { type: Schema.Types.Mixed, default: null },
@@ -134,7 +134,7 @@ const bookingSchema = new Schema(
     passDiscountPaise: { type: Number, default: 0 },
     isPassRestored: { type: Boolean, default: false },
     specialInstructions: { type: String, default: "", trim: true, maxlength: 500 },
-    idempotencyKey: { type: String, unique: true, sparse: true, index: true },
+    idempotencyKey: { type: String, default: null },
   },
   { timestamps: true },
 );
@@ -142,5 +142,9 @@ const bookingSchema = new Schema(
 bookingSchema.index({ location: "2dsphere" });
 bookingSchema.index({ customerUid: 1, createdAt: -1 });
 bookingSchema.index({ status: 1, createdAt: -1 });
+bookingSchema.index(
+  { customerUid: 1, idempotencyKey: 1 },
+  { unique: true, partialFilterExpression: { idempotencyKey: { $type: "string" } } },
+);
 
 export const Booking = model("Booking", bookingSchema);

@@ -9,7 +9,7 @@ import { UserPass } from "../models/VisitPack.js";
 import { calculateTierStatus } from "../services/demand-pooling.js";
 import { evaluateCoupon } from "../services/coupon-engine.js";
 import { optionalAuth, type AuthRequest } from "../middleware/auth.js";
-import { signQuote, QUOTE_TTL_MS, newQuoteId } from "../lib/quote-token.js";
+import { signQuote, computeCanonicalItemsHash, QUOTE_TTL_MS, newQuoteId } from "../lib/quote-token.js";
 import { isProduction, isTestModeEnabled } from "../lib/env-validator.js";
 import { isInsideBoundingBox, SERVICE_FEE_PAISE, sumPaise, multiplyPaise, type PoolQuoteDetail } from "@zoassist/shared";
 
@@ -57,36 +57,25 @@ router.post("/", optionalAuth as any, async (req: AuthRequest, res: Response): P
   );
 
   if (!area) {
-    area = allAreas.find((a) => isInsideBoundingBox({ latitude, longitude }, a.boundingBox));
-  }
+    const matchingAny = allAreas.find((a) => isInsideBoundingBox({ latitude, longitude }, a.boundingBox));
+    if (matchingAny) {
+      if (matchingAny.isPaused) {
+        res.status(422).json({
+          error: "Bookings are temporarily unavailable in your area.",
+          isPaused: true,
+        });
+        return;
+      }
+      res.status(422).json({
+        error: "We're working to bring ZoAssist to your neighbourhood. We're not accepting bookings in your area just yet.",
+        comingSoon: true,
+      });
+      return;
+    }
 
-  if (!area) {
-    const isObjId = mongoose.isValidObjectId(serviceAreaId);
-    area = allAreas.find(
-      (a) => a.cityId === serviceAreaId || (isObjId && a._id.toString() === serviceAreaId),
-    );
-  }
-
-  if (!area) {
     res.status(422).json({
-      error: "We're working to bring ZoAssist to your neighbourhood. We're not accepting bookings in your area just yet.",
+      error: "Location is outside all serviceable areas.",
       comingSoon: true,
-    });
-    return;
-  }
-
-  if (!area.isActive) {
-    res.status(422).json({
-      error: "We're working to bring ZoAssist to your neighbourhood. We're not accepting bookings in your area just yet.",
-      comingSoon: true,
-    });
-    return;
-  }
-
-  if (area.isPaused) {
-    res.status(422).json({
-      error: "Bookings are temporarily unavailable in your area.",
-      isPaused: true,
     });
     return;
   }
@@ -251,16 +240,16 @@ router.post("/", optionalAuth as any, async (req: AuthRequest, res: Response): P
     }
   }
 
-  // 4c. Apply pre-purchased Multi-Visit Pass if selected
+  // 4c. Apply pre-purchased Multi-Visit Pass if selected (authenticated customer only)
   let appliedUserPass = null;
   let passDiscountPaise = 0;
-  if (parsed.data.appliedUserPassId) {
+  if (parsed.data.appliedUserPassId && req.user?.uid) {
     const pass = await UserPass.findOne({
       userPassId: parsed.data.appliedUserPassId,
+      customerUid: req.user.uid,
       status: "ACTIVE",
       remainingVisits: { $gt: 0 },
       validUntil: { $gt: new Date() },
-      ...(req.user?.uid ? { customerUid: req.user.uid } : {}),
     }).lean();
 
     if (pass) {
@@ -286,11 +275,22 @@ router.post("/", optionalAuth as any, async (req: AuthRequest, res: Response): P
   const serviceFeePaise = baseServiceFeePaise + prioritySlotFeePaise;
   const totalPaise = Math.max(0, sumPaise([subtotalPaise, -discountPaise, serviceFeePaise]));
 
-  // 6. Sign the quote
+  // 6. Sign the quote with canonical cryptographically bound parameters
   const quoteId = newQuoteId();
   const expiresAt = new Date(Date.now() + QUOTE_TTL_MS).toISOString();
+  const itemsHash = computeCanonicalItemsHash(quoteItems);
 
-  const tokenPayload = { quoteId, serviceAreaId, totalPaise, expiresAt };
+  const tokenPayload = {
+    quoteId,
+    serviceAreaId: area.cityId || serviceAreaId,
+    totalPaise,
+    expiresAt,
+    customerUid: req.user?.uid ?? null,
+    itemsHash,
+    couponCode: appliedCoupon?.code ?? null,
+    appliedUserPassId: appliedUserPass?.userPassId ?? null,
+    demandPoolId: appliedPool?.poolId ?? null,
+  };
   const quoteToken = signQuote(tokenPayload);
 
   res.json({

@@ -10,7 +10,7 @@ import { AvailabilitySlot } from "../models/Catalogue.js";
 import { LocationSession, Review, PartnerProfile } from "../models/Other.js";
 import { UserPass } from "../models/VisitPack.js";
 import { requireAuth, type AuthRequest } from "../middleware/auth.js";
-import { verifyQuoteToken } from "../lib/quote-token.js";
+import { verifyQuoteToken, computeCanonicalItemsHash } from "../lib/quote-token.js";
 import { isProduction, isTestModeEnabled } from "../lib/env-validator.js";
 import { isInsideBoundingBox } from "@zoassist/shared";
 import { autoAssignPartner } from "../services/partner-assignment.js";
@@ -486,9 +486,12 @@ router.post("/", requireAuth, async (req: AuthRequest, res: Response): Promise<v
 
   await connectMongo();
 
-  // 1. Idempotency check
+  // 1. Idempotency check (strictly scoped to caller customer UID)
   if (body.idempotencyKey) {
-    const existing = await Booking.findOne({ idempotencyKey: body.idempotencyKey }).lean();
+    const existing = await Booking.findOne({
+      idempotencyKey: body.idempotencyKey,
+      customerUid: req.user!.uid,
+    }).lean();
     if (existing) {
       res.json({ data: { id: existing.bookingId, status: existing.status } });
       return;
@@ -497,45 +500,55 @@ router.post("/", requireAuth, async (req: AuthRequest, res: Response): Promise<v
 
   // 2. Verify service area is active
   const allAreas = await ServiceArea.find({}).lean();
-  let area = allAreas.find(
-    (a) =>
-      a.isActive &&
-      !a.isPaused &&
-      isInsideBoundingBox(
-        { latitude: body.address.latitude, longitude: body.address.longitude },
-        a.boundingBox,
-      ),
-  );
+  const hasCoords =
+    body.address &&
+    typeof body.address.latitude === "number" &&
+    typeof body.address.longitude === "number";
 
-  if (!area) {
-    area = allAreas.find((a) =>
-      isInsideBoundingBox(
-        { latitude: body.address.latitude, longitude: body.address.longitude },
-        a.boundingBox,
-      ),
+  let area = null;
+  if (hasCoords) {
+    area = allAreas.find(
+      (a) =>
+        a.isActive &&
+        !a.isPaused &&
+        isInsideBoundingBox(
+          { latitude: body.address.latitude, longitude: body.address.longitude },
+          a.boundingBox,
+        ),
     );
-  }
 
-  if (!area) {
+    if (!area) {
+      res.status(422).json({ error: "Booking address is outside all active service areas." });
+      return;
+    }
+  } else {
     const isObjId = mongoose.isValidObjectId(body.serviceAreaId);
     area = allAreas.find(
-      (a) => a.cityId === body.serviceAreaId || (isObjId && a._id.toString() === body.serviceAreaId),
+      (a) =>
+        a.isActive &&
+        !a.isPaused &&
+        (a.cityId === body.serviceAreaId || (isObjId && a._id.toString() === body.serviceAreaId)),
     );
+    if (!area) {
+      res.status(422).json({ error: "This service area is not accepting bookings." });
+      return;
+    }
   }
 
-  if (!area || !area.isActive || area.isPaused) {
-    res.status(422).json({ error: "This service area is not accepting bookings." });
-    return;
-  }
-
-  // 4. Verify quote token (HMAC + expiry check — server enforces both)
+  // 4. Verify quote token (HMAC + expiry check + cryptographic bindings)
+  const itemsHash = computeCanonicalItemsHash(body.items);
+  let verifiedQuotePayload: any = null;
   try {
-    verifyQuoteToken(
+    verifiedQuotePayload = verifyQuoteToken(
       {
         quoteId: body.quoteId,
         serviceAreaId: body.serviceAreaId,
         totalPaise: body.totalPaise,
         expiresAt: body.quoteExpiresAt,
+        customerUid: req.user!.uid,
+        itemsHash,
+        couponCode: body.couponCode ?? null,
+        appliedUserPassId: body.appliedUserPassId ?? null,
       },
       body.quoteToken,
     );
@@ -543,6 +556,21 @@ router.post("/", requireAuth, async (req: AuthRequest, res: Response): Promise<v
     res.status(409).json({ error: err instanceof Error ? err.message : "Quote token is invalid." });
     return;
   }
+
+  // QTE-02: Check that computeCanonicalItemsHash(body.items) matches the token's itemsHash
+  if (verifiedQuotePayload?.itemsHash && verifiedQuotePayload.itemsHash !== itemsHash) {
+    res.status(409).json({ error: "Booked items do not match the quoted items." });
+    return;
+  }
+
+  // QTE-03: Check that quote token customerUid matches authenticated customer
+  if (verifiedQuotePayload?.customerUid && verifiedQuotePayload.customerUid !== req.user!.uid) {
+    res.status(403).json({ error: "This quote belongs to a different customer." });
+    return;
+  }
+
+  // QTE-04: If verified quote token contains a couponCode, bind it even if omitted by client
+  const effectiveCouponCode = body.couponCode || verifiedQuotePayload?.couponCode || null;
 
   // 4b. Components must reconcile with the signed total (only totalPaise is signed).
   if (body.subtotalPaise - body.discountPaise + body.serviceFeePaise !== body.totalPaise) {
@@ -553,7 +581,6 @@ router.post("/", requireAuth, async (req: AuthRequest, res: Response): Promise<v
   // 4c. A quote can produce at most one booking — never create duplicates.
   const existingForQuote = await Booking.findOne({
     quoteId: body.quoteId,
-    customerUid: req.user!.uid,
   }).lean();
   if (existingForQuote) {
     res.json({ data: { id: existingForQuote.bookingId, status: existingForQuote.status } });
@@ -688,7 +715,7 @@ router.post("/", requireAuth, async (req: AuthRequest, res: Response): Promise<v
       endOtp,
       estimatedArrivalMinutes: 15,
       quoteId: body.quoteId,
-      couponCode: body.couponCode || null,
+      couponCode: effectiveCouponCode,
       ...(body.appliedUserPassId ? { appliedUserPassId: body.appliedUserPassId, passDiscountPaise: body.discountPaise } : {}),
       ...(body.poolCommitmentId ? { poolCommitmentId: body.poolCommitmentId } : {}),
       ...(body.appliedPool ? { appliedPool: body.appliedPool } : {}),
@@ -697,12 +724,12 @@ router.post("/", requireAuth, async (req: AuthRequest, res: Response): Promise<v
     });
 
     // Record coupon redemption and atomically increment usage count
-    if (body.couponCode && body.discountPaise > 0) {
+    if (effectiveCouponCode && body.discountPaise > 0) {
       const deviceId = (req.headers["x-device-id"] as string) || req.user?.deviceId || undefined;
       const ipAddress = (req.headers["x-forwarded-for"] as string)?.split(",")[0]?.trim() || req.ip;
 
       await recordCouponRedemption({
-        couponCode: body.couponCode,
+        couponCode: effectiveCouponCode,
         bookingId: booking.bookingId,
         userId: req.user!.uid,
         phone: req.user!.phone || body.address.contactPhone,
