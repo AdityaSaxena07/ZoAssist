@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useRef, useState, useEffect, useCallback } from "react";
 import {
   View,
   Text,
@@ -19,6 +19,7 @@ import { usePartnerStore } from "@/store";
 import { useRedirectWhen } from "@/lib/partner-redirect";
 import { offerGoneMessage } from "@/lib/partner-job";
 import { formatRating } from "@/lib/partner-profile";
+import { useIsScreenFocused } from "@/lib/partner-focus";
 import { formatLocality, formatRupees, formatTimeWindow, humanizeSlug } from "@/lib/partner-earnings";
 import { PartnerAcceptanceModal } from "@/ui/PartnerAcceptanceModal";
 import { useOfferCountdown } from "@/lib/offer-countdown";
@@ -120,16 +121,25 @@ export default function PartnerDashboardScreen() {
     fetchDashboard();
   }, [fetchDashboard]);
 
-  // Periodic poll every 5s when online to receive real-time dispatch offers
+  // Poll every 5s while on duty and this screen is visible. The dashboard stays
+  // mounted under the active-job, history and earnings screens; polling there
+  // doubled API traffic during a visit. Refresh at once when it is visible again.
+  const isFocused = useIsScreenFocused();
   useEffect(() => {
-    if (!partnerToken || !isOnline) return;
+    if (!partnerToken || !isOnline || !isFocused) return;
 
     const interval = setInterval(() => {
       fetchDashboard();
     }, 5000);
 
     return () => clearInterval(interval);
-  }, [partnerToken, isOnline, fetchDashboard]);
+  }, [partnerToken, isOnline, isFocused, fetchDashboard]);
+
+  const wasFocusedRef = useRef(isFocused);
+  useEffect(() => {
+    if (isFocused && !wasFocusedRef.current && partnerToken) void fetchDashboard();
+    wasFocusedRef.current = isFocused;
+  }, [isFocused, partnerToken, fetchDashboard]);
 
   // Refresh as soon as the app returns to the foreground; polling timers do not
   // run in the background, so the dashboard may be stale on resume.
