@@ -14,6 +14,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { partnerApi } from "@/lib/api";
 import { usePartnerStore } from "@/store";
+import { useRedirectWhen } from "@/lib/partner-redirect";
 import { formatBookingSchedule, humanizeStatus } from "@/lib/booking-status";
 import {
   earningsBreakdown,
@@ -38,6 +39,8 @@ type HistoryTab = "UPCOMING" | "COMPLETED" | "CANCELLED";
 export default function PartnerHistoryScreen() {
   const router = useRouter();
   const { partnerToken, setActiveJob } = usePartnerStore();
+  useRedirectWhen(!partnerToken, "/partner/login");
+
 
   const [activeTab, setActiveTab] = useState<HistoryTab>("COMPLETED");
   const [jobs, setJobs] = useState<any[]>([]);
@@ -46,10 +49,7 @@ export default function PartnerHistoryScreen() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!partnerToken) {
-      router.replace("/partner/login" as any);
-      return;
-    }
+    if (!partnerToken) return; // useRedirectWhen sends the user to login once navigation is ready
   }, [partnerToken, router]);
 
   const loadJobs = useCallback(async (tab: HistoryTab) => {
@@ -228,6 +228,8 @@ export default function PartnerHistoryScreen() {
               ? `${formatBookingSchedule(job.scheduledDate)}${window ? ` · ${window}` : ""}`
               : "Schedule not available";
             const location = formatLocality(job.locality, job.city) ?? "Address not available";
+            // Server flag (2735d99) for bookings missing schedule or address data.
+            const dataIncomplete = Boolean(job.dataIncomplete);
 
             return (
               <View key={job.assignmentId || job.bookingId} style={styles.jobCard}>
@@ -261,6 +263,11 @@ export default function PartnerHistoryScreen() {
                 </View>
 
                 <Text style={styles.serviceTitle}>{job.serviceName}</Text>
+                {dataIncomplete ? (
+                  <Text style={styles.earningsMissing} testID="job-data-incomplete">
+                    Some booking details are missing for this visit.
+                  </Text>
+                ) : null}
 
                 <View style={styles.metaRow}>
                   <Ionicons name="calendar-outline" size={14} color={MUTED} />

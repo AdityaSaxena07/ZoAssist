@@ -16,7 +16,8 @@ import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { partnerApi, ApiError } from "@/lib/api";
 import { usePartnerStore } from "@/store";
-import { formatLocality, formatTimeWindow, humanizeSlug } from "@/lib/partner-earnings";
+import { useRedirectWhen } from "@/lib/partner-redirect";
+import { formatLocality, formatRupees, formatTimeWindow, humanizeSlug } from "@/lib/partner-earnings";
 import { PartnerAcceptanceModal } from "@/ui/PartnerAcceptanceModal";
 import { useOfferCountdown } from "@/lib/offer-countdown";
 import { humanizeStatus } from "@/lib/booking-status";
@@ -59,12 +60,8 @@ export default function PartnerDashboardScreen() {
   const [connectionIssue, setConnectionIssue] = useState(false);
   const offerSecondsLeft = useOfferCountdown(pendingOffer, { active: Boolean(pendingOffer) });
 
-  // If no partner session, redirect to partner login
-  useEffect(() => {
-    if (!partnerToken) {
-      router.replace("/partner/login" as any);
-    }
-  }, [partnerToken, router]);
+  // If no partner session, redirect to partner login (once navigation is ready)
+  useRedirectWhen(!partnerToken, "/partner/login");
 
   // Sync dashboard from backend
   const fetchDashboard = useCallback(async () => {
@@ -217,10 +214,9 @@ export default function PartnerDashboardScreen() {
     setPendingOffer(null);
   };
 
-  const todayEarningsRupees = Math.round(Number(todayEarningsPaise || 0) / 100);
-  const weeklyEarningsRupees = Math.round(
-    Number(dashboardData?.weeklyStats?.earningsPaise || 0) / 100,
-  );
+  // Same paise-accurate format as the earnings screen, so the two never disagree.
+  const todayEarningsLabel = formatRupees(Number(todayEarningsPaise || 0));
+  const weeklyEarningsLabel = formatRupees(Number(dashboardData?.weeklyStats?.earningsPaise || 0));
   const verificationStatus = partner?.verificationStatus || dashboardData?.partner?.verificationStatus || "APPROVED";
   const isApproved = verificationStatus === "APPROVED";
   const shiftDurationMinutes = dashboardData?.shift?.shiftDurationMinutes ?? 0;
@@ -464,7 +460,7 @@ export default function PartnerDashboardScreen() {
                 {pendingOffer.serviceName} • {pendingOffer.address.locality}
               </Text>
               <Text style={styles.offerEarnings}>
-                ₹{Math.round(pendingOffer.estimatedEarningsPaise / 100)} Net Payout
+                {formatRupees(pendingOffer.estimatedEarningsPaise)} Net Payout
               </Text>
             </View>
             <Ionicons name="chevron-forward" size={18} color="#B45309" />
@@ -522,13 +518,13 @@ export default function PartnerDashboardScreen() {
         <View style={styles.metricsRow}>
           <View style={styles.metricCard}>
             <Ionicons name="wallet-outline" size={20} color={BRAND} />
-            <Text style={styles.metricValue}>₹{todayEarningsRupees}</Text>
+            <Text style={styles.metricValue}>{todayEarningsLabel}</Text>
             <Text style={styles.metricLabel}>Earned Today</Text>
           </View>
 
           <View style={styles.metricCard}>
             <Ionicons name="trending-up-outline" size={20} color="#047857" />
-            <Text style={styles.metricValue}>₹{weeklyEarningsRupees}</Text>
+            <Text style={styles.metricValue}>{weeklyEarningsLabel}</Text>
             <Text style={styles.metricLabel}>This Week</Text>
           </View>
 

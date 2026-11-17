@@ -15,6 +15,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { partnerApi } from "@/lib/api";
 import { usePartnerStore } from "@/store";
+import { useRedirectWhen } from "@/lib/partner-redirect";
 import { humanizeSlug } from "@/lib/partner-earnings";
 import {
   BRAND,
@@ -31,6 +32,8 @@ import {
 export default function PartnerProfileScreen() {
   const router = useRouter();
   const { partnerToken, clearPartnerSession } = usePartnerStore();
+  useRedirectWhen(!partnerToken, "/partner/login");
+
 
   const [profile, setProfile] = useState<any>(null);
   const [loading, setLoading] = useState(true);
@@ -38,10 +41,7 @@ export default function PartnerProfileScreen() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!partnerToken) {
-      router.replace("/partner/login" as any);
-      return;
-    }
+    if (!partnerToken) return; // useRedirectWhen sends the user to login once navigation is ready
   }, [partnerToken, router]);
 
   const loadProfile = async () => {

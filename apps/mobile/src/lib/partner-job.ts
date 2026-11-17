@@ -56,6 +56,16 @@ export function elapsedServiceSeconds(startedAtMs: number | null, nowMs: number)
   return Math.max(0, Math.floor((nowMs - startedAtMs) / 1000));
 }
 
+/**
+ * Milliseconds to add to the phone's clock to get the server's clock, from a
+ * response's `serverNow`. Zero when the server did not send one. Lets the service
+ * timer stay correct on a phone whose clock is wrong.
+ */
+export function serverClockOffsetMs(serverNowIso: string | null | undefined, receivedAtMs: number): number {
+  const serverNow = parseTimestamp(serverNowIso);
+  return serverNow === null ? 0 : serverNow - receivedAtMs;
+}
+
 /** Parses an ISO timestamp; null when missing or invalid. */
 export function parseTimestamp(iso?: string | null): number | null {
   if (!iso) return null;

@@ -14,6 +14,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { partnerApi, type PartnerEarningsData } from "@/lib/api";
 import { usePartnerStore } from "@/store";
+import { useRedirectWhen } from "@/lib/partner-redirect";
 import { formatBookingSchedule, humanizeStatus } from "@/lib/booking-status";
 import { earningsBreakdown, formatRupees } from "@/lib/partner-earnings";
 import {
@@ -31,6 +32,8 @@ import {
 export default function PartnerEarningsScreen() {
   const router = useRouter();
   const { partnerToken, partner } = usePartnerStore();
+  useRedirectWhen(!partnerToken, "/partner/login");
+
 
   const [earningsData, setEarningsData] = useState<PartnerEarningsData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -38,10 +41,7 @@ export default function PartnerEarningsScreen() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!partnerToken) {
-      router.replace("/partner/login" as any);
-      return;
-    }
+    if (!partnerToken) return; // useRedirectWhen sends the user to login once navigation is ready
     fetchEarnings();
   }, [partnerToken]);
 
@@ -71,6 +71,9 @@ export default function PartnerEarningsScreen() {
   const pendingPayoutLabel = formatRupees(earningsData?.pendingPayoutPaise || 0);
   const incentivesLabel = formatRupees(earningsData?.incentivesTotalPaise || 0);
   const deductionsLabel = formatRupees(earningsData?.deductionsTotalPaise || 0);
+  // Totals added to /v1/partner/earnings in 2735d99; absent on older servers.
+  const baseTotalPaise = (earningsData as any)?.baseTotalPaise as number | undefined;
+  const extensionsTotalPaise = (earningsData as any)?.extensionsTotalPaise as number | undefined;
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -136,6 +139,32 @@ export default function PartnerEarningsScreen() {
                 </View>
                 <Text style={styles.rowValueHighlight}>80%</Text>
               </View>
+
+              {typeof baseTotalPaise === "number" ? (
+                <>
+                  <View style={styles.divider} />
+                  <View style={styles.breakdownRow} testID="earnings-base-total">
+                    <View style={styles.rowLabelGroup}>
+                      <Text style={styles.rowLabel}>Base Fares</Text>
+                      <Text style={styles.rowSub}>Your share of booked visits</Text>
+                    </View>
+                    <Text style={styles.rowValue}>+{formatRupees(baseTotalPaise)}</Text>
+                  </View>
+                </>
+              ) : null}
+
+              {typeof extensionsTotalPaise === "number" ? (
+                <>
+                  <View style={styles.divider} />
+                  <View style={styles.breakdownRow} testID="earnings-extensions-total">
+                    <View style={styles.rowLabelGroup}>
+                      <Text style={styles.rowLabel}>Duration Extensions</Text>
+                      <Text style={styles.rowSub}>Extra time approved by customers</Text>
+                    </View>
+                    <Text style={styles.rowValue}>+{formatRupees(extensionsTotalPaise)}</Text>
+                  </View>
+                </>
+              ) : null}
 
               <View style={styles.divider} />
 

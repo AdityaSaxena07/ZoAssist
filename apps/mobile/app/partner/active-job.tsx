@@ -17,6 +17,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { partnerApi, ApiError } from "@/lib/api";
 import { usePartnerStore, type PartnerActiveJob } from "@/store";
+import { useRedirectWhen } from "@/lib/partner-redirect";
 import { buildNavigationUrl } from "@/lib/partner-navigation";
 import { formatLocality, formatTimeWindow } from "@/lib/partner-earnings";
 import {
@@ -24,6 +25,7 @@ import {
   formatServiceTimer,
   jobEndedReason,
   parseTimestamp,
+  serverClockOffsetMs,
   toPartnerJobStatus,
 } from "@/lib/partner-job";
 import {
@@ -71,6 +73,8 @@ export default function ActiveJobScreen() {
   // booking.startedAt, or the moment this device verified the start OTP).
   const [startedAtMs, setStartedAtMs] = useState<number | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  // Server clock minus phone clock, from the job's serverNow; corrects a wrong phone clock.
+  const [clockOffsetMs, setClockOffsetMs] = useState(0);
 
   // Load failures and a job that is no longer the partner's (cancelled, withdrawn).
   const [detailsError, setDetailsError] = useState<string | null>(null);
@@ -88,16 +92,9 @@ export default function ActiveJobScreen() {
     inFlightRef.current = false;
   };
 
-  // Redirect if no active job or no token
-  useEffect(() => {
-    if (!partnerToken) {
-      router.replace("/partner/login" as any);
-      return;
-    }
-    if (!activeJob) {
-      router.replace("/partner/dashboard" as any);
-    }
-  }, [activeJob, partnerToken, router]);
+  // Redirect if no token or no active job (once navigation is ready)
+  useRedirectWhen(!partnerToken, "/partner/login");
+  useRedirectWhen(Boolean(partnerToken) && !activeJob, "/partner/dashboard");
 
   const bookingId = activeJob?.bookingId;
 
@@ -108,8 +105,12 @@ export default function ActiveJobScreen() {
     setLoadingDetails(true);
     try {
       const res = await partnerApi.getJobDetails(bookingId);
+      const receivedAt = Date.now();
       if (!res.data) return;
       const bookingObj = res.data.booking || res.data;
+      const serverNow = (res.data as any).serverNow ?? bookingObj.serverNow;
+      if (serverNow) setClockOffsetMs(serverClockOffsetMs(serverNow, receivedAt));
+      setNowMs(receivedAt);
       setBookingDetails(bookingObj);
       setDetailsError(null);
       const assignmentStatus = res.data.assignment?.status;
@@ -152,7 +153,7 @@ export default function ActiveJobScreen() {
     const interval = setInterval(() => setNowMs(Date.now()), 1000);
     return () => clearInterval(interval);
   }, [activeJob?.status]);
-  const elapsedSeconds = elapsedServiceSeconds(startedAtMs, nowMs);
+  const elapsedSeconds = elapsedServiceSeconds(startedAtMs, nowMs + clockOffsetMs);
 
   if (!activeJob) return null;
 
@@ -321,10 +322,18 @@ export default function ActiveJobScreen() {
   const societyOrBuilding = bookingDetails?.address?.societyOrBuilding || "";
   const landmark = bookingDetails?.address?.landmark || "";
   const serviceInstructions = bookingDetails?.address?.serviceInstructions || "";
+  const gateInstructions = bookingDetails?.address?.gateInstructions || "";
+  // Job instructions from the customer (what to do); the server sends these before
+  // arrival. Access and gate notes stay hidden until arrival.
+  const customerInstructions = String(bookingDetails?.specialInstructions || "").trim();
   const contactName =
     bookingDetails?.address?.contactName || bookingDetails?.customerName || "Customer";
   const contactPhone =
     bookingDetails?.address?.contactPhone || bookingDetails?.customerPhone || "";
+
+  // Once the server says the job is over, withdraw every action so the partner
+  // cannot travel to, start or complete a cancelled visit.
+  const canAct = !endedReason;
 
   const exactAddress = isAddressUnmasked
     ? [flatOrHouse, societyOrBuilding, landmark ? `Near ${landmark}` : null]
@@ -422,6 +431,7 @@ export default function ActiveJobScreen() {
         </View>
 
         {/* Status Callout Banner */}
+        {canAct ? (
         <View style={styles.statusCallout}>
           <View style={styles.statusIconWrap}>
             <Ionicons
@@ -458,10 +468,11 @@ export default function ActiveJobScreen() {
               {currentStatus === "IN_PROGRESS" &&
                 "Perform service checklist. Request extension if required."}
               {currentStatus === "COMPLETED" &&
-                "Completion handshake verified. Net payout credited."}
+                "Completion verified. Your payout appears under Earnings & Payouts and is settled weekly."}
             </Text>
           </View>
         </View>
+        ) : null}
 
         {/* Live Service Timer (when IN_PROGRESS) */}
         {currentStatus === "IN_PROGRESS" && (
@@ -503,15 +514,31 @@ export default function ActiveJobScreen() {
             </View>
           </View>
 
-          {/* Customer Access & Gate Instructions */}
-          {isAddressUnmasked && serviceInstructions ? (
-            <View style={styles.instructionsBox}>
+          {/* Customer's instructions for the job */}
+          {customerInstructions ? (
+            <View style={styles.instructionsBox} testID="customer-instructions">
+              <Ionicons name="chatbubble-ellipses-outline" size={16} color="#047857" />
+              <View style={{ flex: 1 }}>
+                <Text style={styles.instructionsTitle}>Customer Instructions</Text>
+                <Text style={styles.instructionsText}>{customerInstructions}</Text>
+              </View>
+            </View>
+          ) : null}
+
+          {/* Customer Access & Gate Instructions (released by the server on arrival) */}
+          {isAddressUnmasked && (serviceInstructions || gateInstructions) ? (
+            <View style={styles.instructionsBox} testID="access-instructions">
               <Ionicons name="information-circle" size={16} color="#047857" />
               <View style={{ flex: 1 }}>
                 <Text style={styles.instructionsTitle}>Access & Gate Notes</Text>
-                <Text style={styles.instructionsText}>{serviceInstructions}</Text>
+                {gateInstructions ? <Text style={styles.instructionsText}>{gateInstructions}</Text> : null}
+                {serviceInstructions ? <Text style={styles.instructionsText}>{serviceInstructions}</Text> : null}
               </View>
             </View>
+          ) : !isAddressUnmasked ? (
+            <Text style={styles.maskedAddressText} testID="access-instructions-pending">
+              Flat number and gate notes appear once you mark yourself arrived.
+            </Text>
           ) : null}
 
           {/* Customer Contact on arrival */}
@@ -533,7 +560,7 @@ export default function ActiveJobScreen() {
           ) : null}
 
           {/* External Navigation Button */}
-          {(currentStatus === "ACCEPTED" || currentStatus === "EN_ROUTE") && (
+          {canAct && (currentStatus === "ACCEPTED" || currentStatus === "EN_ROUTE") && (
             <TouchableOpacity
               style={styles.navBtn}
               onPress={handleOpenNavigation}
@@ -587,7 +614,7 @@ export default function ActiveJobScreen() {
         {/* ── Action Section based on Lifecycle Stage ── */}
 
         {/* Stage 1: Accepted -> Start Trip */}
-        {currentStatus === "ACCEPTED" && (
+        {canAct && currentStatus === "ACCEPTED" && (
           <TouchableOpacity
             style={[styles.primaryActionBtn, isUpdatingStatus && styles.disabledBtn]}
             onPress={handleMarkEnRoute}
@@ -606,7 +633,7 @@ export default function ActiveJobScreen() {
         )}
 
         {/* Stage 2: En Route -> Mark Arrived */}
-        {currentStatus === "EN_ROUTE" && (
+        {canAct && currentStatus === "EN_ROUTE" && (
           <TouchableOpacity
             style={[styles.primaryActionBtn, isUpdatingStatus && styles.disabledBtn]}
             onPress={handleMarkArrived}
@@ -625,7 +652,7 @@ export default function ActiveJobScreen() {
         )}
 
         {/* Stage 3: Arrived -> Start OTP Verification */}
-        {currentStatus === "ARRIVED" && (
+        {canAct && currentStatus === "ARRIVED" && (
           <View style={styles.otpCard}>
             <View style={styles.otpHeaderRow}>
               <Ionicons name="key" size={20} color={BRAND} />
@@ -677,7 +704,7 @@ export default function ActiveJobScreen() {
         )}
 
         {/* Stage 4: In Progress -> Extension or End OTP */}
-        {currentStatus === "IN_PROGRESS" && (
+        {canAct && currentStatus === "IN_PROGRESS" && (
           <View style={styles.otpCard}>
             <View style={styles.inProgressActionRow}>
               <TouchableOpacity
