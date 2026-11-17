@@ -7,6 +7,7 @@ import { AvailabilitySlot } from "../models/Catalogue.js";
 import { SupportTicket } from "../models/SupportTicket.js";
 import { ServiceArea } from "../models/ServiceArea.js";
 import { UserPass } from "../models/VisitPack.js";
+import { Assignment } from "../models/Assignment.js";
 import { requireAuth, type AuthRequest } from "../middleware/auth.js";
 import { autoAssignPartner } from "../services/partner-assignment.js";
 import { revertCouponRedemption } from "../services/coupon-engine.js";
@@ -209,6 +210,27 @@ supportAgentRouter.post("/chat", requireAuth, async (req: AuthRequest, res: Resp
       }
 
       await revertCouponRedemption(targetBooking.bookingId).catch(() => {});
+
+      if (targetBooking.assignedPartner?.partnerUid) {
+        await Assignment.updateMany(
+          {
+            bookingId: targetBooking.bookingId,
+            status: { $in: ["OFFERED", "ASSIGNED", "ACCEPTED"] },
+          },
+          {
+            $set: { status: "CANCELLED" },
+            $push: {
+              statusHistory: {
+                status: "CANCELLED",
+                changedBy: "customer-support-cancellation",
+                changedAt: new Date(),
+                note: "Customer cancelled booking pre-service; specialist released to available pool",
+              },
+            },
+          },
+        ).catch(() => {});
+        targetBooking.assignedPartner = undefined;
+      }
 
       const isPassCovered =
         targetBooking.paymentStatus === "PASS_COVERED" ||

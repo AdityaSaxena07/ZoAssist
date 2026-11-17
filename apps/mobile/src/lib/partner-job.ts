@@ -1,0 +1,75 @@
+/**
+ * Partner active-job helpers. Display and flow only: the server owns every job
+ * state transition, OTP check and timestamp.
+ */
+
+export type PartnerJobStatus = "ACCEPTED" | "EN_ROUTE" | "ARRIVED" | "IN_PROGRESS" | "COMPLETED";
+
+/** Maps the server's booking or assignment status onto the partner app's job steps. */
+export function toPartnerJobStatus(status?: string | null): PartnerJobStatus | null {
+  switch (status) {
+    case "ACCEPTED":
+    case "ASSIGNED":
+    case "PARTNER_ASSIGNED":
+    case "CONFIRMED":
+      return "ACCEPTED";
+    case "EN_ROUTE":
+    case "PARTNER_EN_ROUTE":
+      return "EN_ROUTE";
+    case "ARRIVED":
+    case "PARTNER_ARRIVED":
+      return "ARRIVED";
+    case "IN_PROGRESS":
+    case "COMPLETION_REQUESTED":
+      return "IN_PROGRESS";
+    case "COMPLETED":
+      return "COMPLETED";
+    default:
+      return null;
+  }
+}
+
+const ENDED_BOOKING_STATUSES = new Set(["CANCELLED", "REFUND_PENDING", "REFUNDED", "ASSIGNMENT_FAILED"]);
+const ENDED_ASSIGNMENT_STATUSES = new Set(["CANCELLED", "REJECTED", "EXPIRED"]);
+
+/**
+ * Why this job is no longer the partner's to work, or null while it still is.
+ * Covers customer cancellation and the assignment being withdrawn or reassigned.
+ */
+export function jobEndedReason(bookingStatus?: string | null, assignmentStatus?: string | null): string | null {
+  if (bookingStatus && ENDED_BOOKING_STATUSES.has(bookingStatus)) {
+    return "This booking was cancelled. You don't need to continue this visit.";
+  }
+  if (assignmentStatus && ENDED_ASSIGNMENT_STATUSES.has(assignmentStatus)) {
+    return "This job is no longer assigned to you.";
+  }
+  return null;
+}
+
+/**
+ * Seconds of service so far, from the moment the service started. Recomputed from
+ * the clock on each tick, so it stays right after backgrounding or reopening the
+ * screen, unlike a counter that starts at zero.
+ */
+export function elapsedServiceSeconds(startedAtMs: number | null, nowMs: number): number {
+  if (startedAtMs === null || !Number.isFinite(startedAtMs)) return 0;
+  return Math.max(0, Math.floor((nowMs - startedAtMs) / 1000));
+}
+
+/** Parses an ISO timestamp; null when missing or invalid. */
+export function parseTimestamp(iso?: string | null): number | null {
+  if (!iso) return null;
+  const ms = Date.parse(iso);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+/** "75" seconds -> "01:15"; hours shown once the visit passes 60 minutes. */
+export function formatServiceTimer(totalSeconds: number): string {
+  const s = Math.max(0, Math.floor(totalSeconds));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = s % 60;
+  const mm = String(m).padStart(2, "0");
+  const ss = String(sec).padStart(2, "0");
+  return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
+}

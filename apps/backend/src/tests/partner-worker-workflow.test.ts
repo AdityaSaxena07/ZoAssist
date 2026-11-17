@@ -29,8 +29,18 @@ describe("TSK-065: Worker Application Transformation — Dashboard, Job Board, W
     // Clean test records
     await PartnerProfile.deleteMany({ uid: { $regex: /^TEST-PARTNER-WORKER/ } });
     await PartnerKyc.deleteMany({ partnerUid: { $regex: /^TEST-PARTNER-WORKER/ } });
-    await Booking.deleteMany({ bookingId: { $regex: /^BK-WORKER-/ } });
-    await Assignment.deleteMany({ bookingId: { $regex: /^BK-WORKER-/ } });
+    await Booking.deleteMany({
+      $or: [
+        { bookingId: { $regex: /^BK-WORKER-/ } },
+        { "assignedPartner.partnerUid": partnerUid },
+      ],
+    });
+    await Assignment.deleteMany({
+      $or: [
+        { bookingId: { $regex: /^BK-WORKER-/ } },
+        { partnerUid },
+      ],
+    });
     await PartnerPayout.deleteMany({ partnerUid: { $regex: /^TEST-PARTNER-WORKER/ } });
     await DeviceSession.deleteMany({
       $or: [
@@ -288,8 +298,18 @@ describe("TSK-065: Worker Application Transformation — Dashboard, Job Board, W
   afterAll(async () => {
     await PartnerProfile.deleteMany({ uid: { $regex: /^TEST-PARTNER-WORKER/ } });
     await PartnerKyc.deleteMany({ partnerUid: { $regex: /^TEST-PARTNER-WORKER/ } });
-    await Booking.deleteMany({ bookingId: { $regex: /^BK-WORKER-/ } });
-    await Assignment.deleteMany({ bookingId: { $regex: /^BK-WORKER-/ } });
+    await Booking.deleteMany({
+      $or: [
+        { bookingId: { $regex: /^BK-WORKER-/ } },
+        { "assignedPartner.partnerUid": partnerUid },
+      ],
+    });
+    await Assignment.deleteMany({
+      $or: [
+        { bookingId: { $regex: /^BK-WORKER-/ } },
+        { partnerUid },
+      ],
+    });
     await PartnerPayout.deleteMany({ partnerUid: { $regex: /^TEST-PARTNER-WORKER/ } });
     await DeviceSession.deleteMany({
       $or: [
