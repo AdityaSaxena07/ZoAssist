@@ -31,7 +31,39 @@ export function createApp() {
   const app = express();
 
   // ─── Security headers ──────────────────────────────────────────────────────
-  app.use(helmet({ contentSecurityPolicy: false }));
+  app.use(
+    helmet({
+      contentSecurityPolicy: {
+        directives: {
+          defaultSrc: ["'self'"],
+          scriptSrc: [
+            "'self'",
+            "'unsafe-inline'",
+            "https://checkout.razorpay.com",
+            "https://cdn.jsdelivr.net",
+          ],
+          styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
+          fontSrc: ["'self'", "https://fonts.gstatic.com", "data:"],
+          imgSrc: [
+            "'self'",
+            "data:",
+            "https://*.tile.openstreetmap.org",
+            "https://*.cartocdn.com",
+            "https://images.unsplash.com",
+            "https://*.google.com",
+          ],
+          connectSrc: [
+            "'self'",
+            "https://api.razorpay.com",
+            "https://nominatim.openstreetmap.org",
+            "http://localhost:*",
+            "ws://localhost:*",
+          ],
+          frameSrc: ["'self'", "https://api.razorpay.com"],
+        },
+      },
+    }),
+  );
 
   // ─── CORS ─────────────────────────────────────────────────────────────────
   const allowedOrigins = [
@@ -88,6 +120,7 @@ export function createApp() {
         "x-device-model",
         "x-app-version",
         "x-admin-key",
+        "x-admin-role",
       ],
       maxAge: 86400,
     }),

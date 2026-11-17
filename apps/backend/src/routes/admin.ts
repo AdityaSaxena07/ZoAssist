@@ -179,14 +179,43 @@ export function hasAdminPermission(
   return permissions.includes(requiredPermission);
 }
 
-export function parseAdminRole(roleHeader: unknown): AdminRole {
+/**
+ * Checks whether candidateRole is a valid downgrade or identical to authoritativeRole.
+ * A role downgrade is valid if every permission of candidateRole is covered by authoritativeRole.
+ * SUPER_ADMIN has "admin:all", so any valid role is an allowed downgrade from SUPER_ADMIN.
+ * Non-super admin can NEVER assume SUPER_ADMIN.
+ */
+export function isRoleDowngrade(
+  authoritativeRole: AdminRole,
+  candidateRole: AdminRole,
+): boolean {
+  if (authoritativeRole === candidateRole) return true;
+  if (authoritativeRole === "SUPER_ADMIN") return true;
+  if (candidateRole === "SUPER_ADMIN") return false;
+
+  const authoritativePerms = ADMIN_ROLE_PERMISSIONS[authoritativeRole] || [];
+  const candidatePerms = ADMIN_ROLE_PERMISSIONS[candidateRole] || [];
+
+  return candidatePerms.every((perm) => authoritativePerms.includes(perm));
+}
+
+export function parseAdminRole(
+  roleHeader: unknown,
+  authoritativeRole?: AdminRole,
+): AdminRole {
+  const baseRole: AdminRole = authoritativeRole || "SUPER_ADMIN";
+
   if (typeof roleHeader === "string") {
     const normalized = roleHeader.trim().toUpperCase();
     if (normalized in ADMIN_ROLE_PERMISSIONS) {
-      return normalized as AdminRole;
+      const candidate = normalized as AdminRole;
+      if (isRoleDowngrade(baseRole, candidate)) {
+        return candidate;
+      }
+      return baseRole;
     }
   }
-  return "SUPER_ADMIN";
+  return baseRole;
 }
 
 /**
@@ -209,9 +238,15 @@ export async function requireAdminAuth(
   next: NextFunction,
 ): Promise<void> {
   const adminKey = req.headers["x-admin-key"];
-  const requestedRole = parseAdminRole(req.headers["x-admin-role"]);
 
-  if (verifyAdminApiKey(adminKey)) {
+  // 1. If x-admin-key header is provided, strictly verify via timingSafeEqual
+  if (adminKey !== undefined) {
+    if (!verifyAdminApiKey(adminKey)) {
+      res.status(401).json({ error: "Unauthorized. Invalid x-admin-key." });
+      return;
+    }
+
+    const requestedRole = parseAdminRole(req.headers["x-admin-role"], "SUPER_ADMIN");
     req.adminUser = {
       uid: "admin-system",
       email: "admin@zoassist.com",
@@ -222,6 +257,7 @@ export async function requireAdminAuth(
     return;
   }
 
+  // 2. Otherwise authenticate via Firebase Bearer token
   try {
     const decoded = await verifyBearerToken(req);
     const adminUids = (process.env["ADMIN_UIDS"] ?? "")
@@ -234,11 +270,27 @@ export async function requireAdminAuth(
       return;
     }
 
-    const tokenRole = (decoded as any).adminRole || (decoded as any).role;
-    const finalRole =
-      tokenRole && tokenRole in ADMIN_ROLE_PERMISSIONS
-        ? (tokenRole as AdminRole)
-        : requestedRole;
+    // Authoritative role must come strictly from verified claims or assigned role record
+    const tokenRoleRaw = (decoded as any).adminRole || (decoded as any).role;
+    const authoritativeRole: AdminRole =
+      tokenRoleRaw && tokenRoleRaw in ADMIN_ROLE_PERMISSIONS
+        ? (tokenRoleRaw as AdminRole)
+        : "SUPER_ADMIN";
+
+    // If client supplied x-admin-role, verify it does not attempt privilege escalation
+    if (req.headers["x-admin-role"]) {
+      const requestedCandidate = String(req.headers["x-admin-role"]).trim().toUpperCase();
+      if (requestedCandidate in ADMIN_ROLE_PERMISSIONS) {
+        if (!isRoleDowngrade(authoritativeRole, requestedCandidate as AdminRole)) {
+          res.status(403).json({
+            error: `Forbidden. Role elevation rejected: '${authoritativeRole}' cannot elevate to '${requestedCandidate}'.`,
+          });
+          return;
+        }
+      }
+    }
+
+    const finalRole = parseAdminRole(req.headers["x-admin-role"], authoritativeRole);
 
     req.adminUser = {
       uid: decoded.uid,
@@ -1032,13 +1084,13 @@ router.post("/coupons", requireAdminPermission("promotions:write"), async (req: 
 
 // ─── Service Plans (Subscriptions) Admin ──────────────────────────────────────
 
-router.get("/plans", requireAdminAuth, async (_req: Request, res: Response): Promise<void> => {
+router.get("/plans", requireAdminPermission("subscriptions:read"), async (_req: Request, res: Response): Promise<void> => {
   await connectMongo();
   const plans = await ServicePlan.find().sort({ sortOrder: 1, createdAt: -1 }).lean();
   res.json({ data: plans });
 });
 
-router.post("/plans", requireAdminAuth, async (req: AdminRequest, res: Response): Promise<void> => {
+router.post("/plans", requireAdminPermission("subscriptions:write"), async (req: AdminRequest, res: Response): Promise<void> => {
   await connectMongo();
   const { name, serviceId, description, billingFrequency, totalVisits, visitDurationMinutes, pricePaise, isActive } = req.body;
   if (!name || !serviceId || !billingFrequency || !totalVisits || !pricePaise) {
