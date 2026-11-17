@@ -143,3 +143,110 @@ It also shows the schedule and total, and makes the reference selectable.
 - **C:** admin dashboard presentation, after confirming which admin portal files TSK-056 / R8 own.
 - **D:** backend observability (request correlation, readiness check, structured errors), outside `app.ts` while TSK-056 holds it.
 - **Debt from the earlier handover:** D8 (26 deprecated `new: true` options) and D4 (migrate test fixtures to session-bound tokens).
+
+---
+
+# Parallel workstream: worker app (18 Nov)
+
+**Coordination at start (00:55):**
+- Antigravity had just committed the worker app (`174cc40`, TSK-064) and was editing backend files: `admin.ts`, the admin page, `partner.ts`, `bookings.ts` and `auth.ts`.
+- Claude edited only mobile worker files and invented no endpoints.
+
+**Visual QA method:**
+- **Browser:** a private headless Chrome (port 9333, throwaway profile; Antigravity's Chrome on 9222 was not touched) drove the running Expo web app at a 390×844 phone viewport.
+- **Session:** a dev partner session for `partner-priya-01` was placed in storage. The local backend accepts dev-signed tokens. The secret was read from `.env` and never printed.
+- **Read-only:** only screens were opened and GET endpoints called. No accept, duty toggle or other state change was made against the dev database.
+- **Evidence:** screenshots and the API responses are in the Claude scratchpad (`qa/shots`, `qa/after`).
+- **Not done:** physical device testing.
+
+## W1 — Worker earnings and navigation honesty (`6181865`)
+
+**Found in the live screens (dev data):**
+- **Payout card doesn't add up:** the history card read "Base ₹198 • TDS -₹3" next to "+₹275". The API is correct: base 19840 + extension 7920 − TDS 278 = 27482 paise. The card left out the extension fare and rounded each line separately.
+- **Earnings screen never shows extensions:** the total therefore cannot be explained from the figures shown.
+- **Invented data:** two completed jobs whose bookings have no schedule, address or earnings showed placeholder text such as "• Scheduled Window" and "Customer Location, Noida".
+- **Wrong map destination:** "Open Turn-by-Turn GPS Maps" fell back to hard-coded Greater Noida coordinates (28.4744, 77.5040) when a booking had none. Dashboard and active-job addresses defaulted to "Noida" or "Greater Noida".
+- **Raw values:** the service showed as the slug `general-housekeeping`, and windows and dates appeared in raw form.
+
+**Files:**
+- new `src/lib/partner-earnings.ts`
+- new `src/lib/partner-navigation.ts`
+- `app/partner/history.tsx`, `earnings.tsx`, `dashboard.tsx`, `active-job.tsx`, `profile.tsx`
+- new `src/__tests__/partner-earnings-display.test.tsx`
+- `src/__tests__/partner-history.test.tsx`: a one-line assertion that Antigravity updated in the working tree in response to this change
+
+**Changes:**
+- **Breakdown:** amounts are paise-accurate, and each payout shows Base fare, Extensions, Incentives and TDS. The lines add up to the server's net.
+- **Missing data:** where the booking has no data, cards say "Schedule not available" or "Address not available", and flag a visit with no earnings record.
+- **Navigation:** uses real coordinates, else an address search, else tells the partner the location is unavailable.
+- **Readable values:** windows ("12:00 PM – 3:15 PM"), dates, payout status and service names.
+
+**Tests:** 7 new tests.
+- Before: the history-card test fails on `8469d29`.
+- After: full mobile suite 17 suites, 106 tests, exit 0. tsc exit 0.
+
+**Browser check after the change:** the breakdown is shown, no "Noida", no raw slug, and no HTTP errors or console errors on the history, earnings, dashboard and active-job screens.
+
+**SHA-256 (first 16 hex):**
+
+| Hash | File |
+|---|---|
+| `1d589f3ddd3924ee` | `partner-earnings.ts` |
+| `e5e576cf80c02c02` | `partner-navigation.ts` |
+| `96079eecea4a665f` | `history.tsx` |
+| `b3d3203a237f3974` | `earnings.tsx` |
+| `f057e5aaf8ba5cf6` | `dashboard.tsx` |
+| `664ad102675c4661` | `profile.tsx` |
+| `7745bb41a80b2182` | `partner-earnings-display.test.tsx` |
+| `46262c99ad8e7566` | `partner-history.test.tsx` |
+
+## W2 — Active job reliability (implementation `be6bd30` + `4af18c6`, tests `f9b5f44`)
+
+**Defects found:**
+- **Service timer:** it restarted at 00:00 whenever the screen mounted, and paused in the background.
+- **Duplicate taps:** submission guards read React state, so two quick taps could submit a status change or OTP twice.
+- **Silent load failure:** a failed job load was only logged to the console.
+- **No cancellation detection:** a cancelled booking was not noticed.
+- **No resume refresh:** the job was not refreshed when the app returned to the foreground.
+- **Misleading arrival error:** a refresh failure after a successful arrival was shown as "failed to update status".
+
+**Changes:**
+- The timer derives from the server's `booking.startedAt` (or the moment this device verified the start OTP).
+- A synchronous in-flight guard wraps every mutating action.
+- A load error is shown with Retry.
+- A banner appears when the booking is cancelled or the assignment is withdrawn.
+- The job is refetched on app resume.
+- An arrival is reported separately from the refresh that follows it.
+
+**Commit history note:** Claude wrote these changes in the shared working tree. Antigravity committed them under its own commits before Claude had verified them: `be6bd30` (`active-job.tsx`) and `4af18c6` (`src/lib/partner-job.ts`, alongside its own backend change). The code is identical. Claude's regression tests are in `f9b5f44`.
+
+**Tests:** 6 tests.
+- Before: all 6 fail on `6181865`. One assertion was tightened after a first run passed on the old code for the wrong reason.
+- After: full mobile suite 18 suites, 112 tests, exit 0. tsc exit 0.
+
+**SHA-256:**
+
+| Hash | File |
+|---|---|
+| `6d97cf483f8bb17a` | `partner-job.ts` |
+| `4240d67d97be212a` | `active-job.tsx` |
+| `f0ff83b81eb1997a` | `partner-active-job.test.tsx` |
+
+## Admin dashboard: read-only assessment
+
+**Current state:** a single `apps/backend/src/admin/index.html` (3,295 lines) with 11 tabs: areas, audit, bookings, bundles, catalogue, finance, partners, plans, promotions, sessions and support. TSK-065 (`8469d29`) added an operations overview, a bookings dossier, dispatch telemetry, worker duty states and a payouts ledger. Admin authentication, RBAC and CSP belong to TSK-056/065; none of these files was modified.
+
+**Priorities:**
+1. **Stored XSS review (security):** the page has 97 `innerHTML` assignments against 79 `escapeHtml`/`textContent` uses. Every assignment that interpolates customer- or partner-supplied text (names, addresses, support messages, review text) needs escaping, plus a test.
+2. **Maintainability:** split the 3,295-line page into per-tab modules before more features are added. Each tab currently shares global state and helpers.
+3. **Data honesty:** apply the W1 findings to admin as well. Completed assignments without booking data, and payouts without earnings records, must appear as exceptions to resolve rather than as normal rows.
+4. **Operations:** active jobs by status, with stale ones flagged (no status change for N minutes); offers expiring without acceptance; partners on duty against open demand per area.
+5. **Finance:** reconciliation views showing captured minus refunded minus partner payouts per period, flagging bookings whose payment, booking and payout states disagree.
+
+## Handoff to Antigravity (backend contracts; `partner.ts` was being edited by Antigravity, so not changed by Claude)
+
+1. **Orphan completed jobs.** `GET /v1/partner/jobs?status=COMPLETED` returns assignments `ZA-MWGSICTR` and `ZA-MWGRTWUT` with no schedule, address or `partnerEarnings`. `GET /v1/partner/earnings` counts 1 completed job while history lists 3. Either exclude assignments whose booking is incomplete, or return an explicit `dataIncomplete: true`. The data also needs a cleanup or migration decision.
+2. **Address before arrival (privacy).** `GET /v1/partner/jobs/:bookingId` returns `address.flatOrHouse` (for example "Flat 402, Sunshine Apts") before the partner reaches `ARRIVED`. The app only hides it on screen. Mask it on the server until arrival.
+3. **Earnings summary.** Add `baseTotalPaise` and `extensionsTotalPaise` to `/v1/partner/earnings`, so the summary card can explain its total and not just the per-visit rows.
+4. **Clock reference.** Include a server `now` (ISO) in `/v1/partner/dashboard` and `/v1/partner/jobs/:bookingId`, so the service timer can correct for device clock skew. Offer countdowns already use the server's `remainingSeconds`.
+5. **Commit hygiene.** Commit only your own paths (`git commit -- <paths>`). `4af18c6` and `be6bd30` included Claude's uncommitted, unverified work. That was harmless this time, but it bypasses the red/green check, and with partial edits it could commit broken code.
