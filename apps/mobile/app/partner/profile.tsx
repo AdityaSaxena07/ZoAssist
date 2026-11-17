@@ -353,7 +353,7 @@ export default function PartnerProfileScreen() {
             <View style={styles.footerActions}>
               <TouchableOpacity
                 style={styles.supportBtn}
-                onPress={() => router.push("/support" as any)}
+                onPress={() => router.push("/partner/support" as any)}
               >
                 <Ionicons name="help-circle-outline" size={18} color={BRAND} />
                 <Text style={styles.supportBtnText}>ZoAssist Partner Support & Help</Text>

@@ -361,7 +361,9 @@ export default function ActiveJobScreen() {
           </View>
           <TouchableOpacity
             style={styles.safetyBtn}
-            onPress={() => router.push("/support" as any)}
+            onPress={() => router.push({ pathname: "/partner/support", params: { bookingId: bookingId ?? "" } } as any)}
+            accessibilityRole="button"
+            accessibilityLabel="SOS: safety and emergency options"
           >
             <Ionicons name="call" size={16} color="#DC2626" />
             <Text style={styles.safetyBtnText}>SOS</Text>

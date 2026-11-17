@@ -632,7 +632,7 @@ export default function PartnerDashboardScreen() {
 
           <TouchableOpacity
             style={styles.menuItem}
-            onPress={() => router.push("/support" as any)}
+            onPress={() => router.push("/partner/support" as any)}
             activeOpacity={0.7}
           >
             <View style={[styles.menuIconCircle, { backgroundColor: "#FEF3C7" }]}>
