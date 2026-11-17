@@ -94,7 +94,7 @@ describe("PartnerHistoryScreen", () => {
     const allTexts = getTexts(component).join(" ");
     expect(allTexts).toContain("BK-1001");
     expect(allTexts).toContain("Deep Bathroom Cleaning");
-    expect(allTexts).toContain("+₹238"); // 23760 / 100 rounded
+    expect(allTexts).toContain("₹237.60");
   });
 
   it("switches to upcoming tab and requests upcoming jobs", async () => {

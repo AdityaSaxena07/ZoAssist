@@ -16,6 +16,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { partnerApi, ApiError } from "@/lib/api";
 import { usePartnerStore } from "@/store";
+import { formatLocality, formatTimeWindow, humanizeSlug } from "@/lib/partner-earnings";
 import { PartnerAcceptanceModal } from "@/ui/PartnerAcceptanceModal";
 import { useOfferCountdown } from "@/lib/offer-countdown";
 import { humanizeStatus } from "@/lib/booking-status";
@@ -255,7 +256,7 @@ export default function PartnerDashboardScreen() {
               <View style={styles.badgeRow}>
                 <View style={styles.categoryBadge}>
                   <Text style={styles.categoryBadgeText}>
-                    {partner?.primaryService || "Home Specialist"}
+                    {humanizeSlug(partner?.primaryService) || "Home Specialist"}
                   </Text>
                 </View>
                 <View
@@ -482,11 +483,10 @@ export default function PartnerDashboardScreen() {
             </View>
 
             <Text style={styles.activeJobLocality}>
-              Destination: {activeJob.locality || "Customer Location"},{" "}
-              {activeJob.city || "Greater Noida"}
+              Destination: {formatLocality(activeJob.locality, activeJob.city) ?? "Address not available"}
             </Text>
             <Text style={styles.activeJobTime}>
-              Scheduled Window: {activeJob.scheduledWindow}
+              Scheduled Window: {formatTimeWindow(activeJob.scheduledWindow) ?? "Not scheduled"}
             </Text>
 
             <TouchableOpacity

@@ -16,6 +16,8 @@ import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { partnerApi, ApiError } from "@/lib/api";
 import { usePartnerStore, type PartnerActiveJob } from "@/store";
+import { buildNavigationUrl } from "@/lib/partner-navigation";
+import { formatLocality, formatTimeWindow } from "@/lib/partner-earnings";
 import {
   BRAND,
   BRAND_DARK,
@@ -243,26 +245,24 @@ export default function ActiveJobScreen() {
 
   // Open external navigation (Google / Apple Maps)
   const handleOpenNavigation = () => {
-    const lat =
-      bookingDetails?.address?.latitude ||
-      bookingDetails?.location?.coordinates?.[1] ||
-      28.4744;
-    const lng =
-      bookingDetails?.address?.longitude ||
-      bookingDetails?.location?.coordinates?.[0] ||
-      77.5040;
-    const label = encodeURIComponent(
-      bookingDetails?.address?.locality || activeJob.locality || "Customer Location",
-    );
-
-    const url = Platform.select({
-      ios: `maps:0,0?q=${label}@${lat},${lng}`,
-      android: `geo:0,0?q=${lat},${lng}(${label})`,
-      default: `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`,
-    });
-
-    Linking.openURL(url!).catch(() => {
-      Linking.openURL(`https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`);
+    // Real coordinates, else an address search; never a hard-coded default city.
+    const address = {
+      ...(bookingDetails?.address ?? {}),
+      locality: bookingDetails?.address?.locality || activeJob.locality,
+      city: bookingDetails?.address?.city || activeJob.city,
+    };
+    const coordinates = bookingDetails?.location?.coordinates;
+    const url = buildNavigationUrl(Platform.OS, address, coordinates);
+    if (!url) {
+      Alert.alert(
+        "Location unavailable",
+        "This booking has no map location or address yet. Contact partner support for directions.",
+      );
+      return;
+    }
+    Linking.openURL(url).catch(() => {
+      const webUrl = buildNavigationUrl("web", address, coordinates);
+      if (webUrl) void Linking.openURL(webUrl);
     });
   };
 
@@ -275,9 +275,12 @@ export default function ActiveJobScreen() {
 
   const serviceName =
     bookingDetails?.items?.[0]?.serviceName || "Household Specialized Service";
-  const addressLocality =
-    bookingDetails?.address?.locality || activeJob.locality || "Customer Locality";
-  const addressCity = bookingDetails?.address?.city || activeJob.city || "Noida";
+  // Show what the booking actually says; never a placeholder city.
+  const addressLine =
+    formatLocality(
+      bookingDetails?.address?.locality || activeJob.locality,
+      bookingDetails?.address?.city || activeJob.city,
+    ) ?? "Address not available";
 
   // Address details unmasked upon ARRIVED
   const isAddressUnmasked =
@@ -446,7 +449,7 @@ export default function ActiveJobScreen() {
           <Text style={styles.cardHeader}>SERVICE DETAILS</Text>
           <Text style={styles.serviceName}>{serviceName}</Text>
           <Text style={styles.serviceWindow}>
-            Scheduled Slot: {activeJob.scheduledWindow}
+            Scheduled Slot: {formatTimeWindow(activeJob.scheduledWindow) ?? "Not scheduled"}
           </Text>
 
           <View style={styles.divider} />
@@ -457,7 +460,7 @@ export default function ActiveJobScreen() {
             <Ionicons name="location" size={20} color={BRAND} />
             <View style={styles.locationInfo}>
               <Text style={styles.localityText}>
-                {addressLocality}, {addressCity}
+                {addressLine}
               </Text>
               <Text
                 style={[

@@ -15,6 +15,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { partnerApi } from "@/lib/api";
 import { usePartnerStore } from "@/store";
+import { humanizeSlug } from "@/lib/partner-earnings";
 import {
   BRAND,
   BRAND_DARK,
@@ -155,7 +156,7 @@ export default function PartnerProfileScreen() {
               <View style={styles.serviceCategoryPill}>
                 <Ionicons name="sparkles" size={12} color={BRAND} />
                 <Text style={styles.serviceCategoryText}>
-                  {profile?.primaryService || "Home Specialist"}
+                  {humanizeSlug(profile?.primaryService) || "Home Specialist"}
                 </Text>
               </View>
             </View>

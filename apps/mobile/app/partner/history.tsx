@@ -14,7 +14,13 @@ import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { partnerApi } from "@/lib/api";
 import { usePartnerStore } from "@/store";
-import { humanizeStatus } from "@/lib/booking-status";
+import { formatBookingSchedule, humanizeStatus } from "@/lib/booking-status";
+import {
+  earningsBreakdown,
+  formatLocality,
+  formatRupees,
+  formatTimeWindow,
+} from "@/lib/partner-earnings";
 import {
   BRAND,
   BRAND_DARK,
@@ -216,9 +222,12 @@ export default function PartnerHistoryScreen() {
         ) : (
           jobs.map((job) => {
             const hasEarnings = Boolean(job.partnerEarnings);
-            const netEarningsRupees = hasEarnings
-              ? Math.round(job.partnerEarnings.netEarningsPaise / 100)
-              : 0;
+            // Never substitute invented values for missing booking data.
+            const window = formatTimeWindow(job.scheduledWindow);
+            const schedule = job.scheduledDate
+              ? `${formatBookingSchedule(job.scheduledDate)}${window ? ` · ${window}` : ""}`
+              : "Schedule not available";
+            const location = formatLocality(job.locality, job.city) ?? "Address not available";
 
             return (
               <View key={job.assignmentId || job.bookingId} style={styles.jobCard}>
@@ -255,33 +264,35 @@ export default function PartnerHistoryScreen() {
 
                 <View style={styles.metaRow}>
                   <Ionicons name="calendar-outline" size={14} color={MUTED} />
-                  <Text style={styles.metaText}>
-                    {job.scheduledDate} • {job.scheduledWindow || "Scheduled Window"}
-                  </Text>
+                  <Text style={styles.metaText}>{schedule}</Text>
                 </View>
 
                 <View style={styles.metaRow}>
                   <Ionicons name="location-outline" size={14} color={MUTED} />
-                  <Text style={styles.metaText}>
-                    {job.locality || "Customer Location"}, {job.city || "Noida"}
-                  </Text>
+                  <Text style={styles.metaText}>{location}</Text>
                 </View>
 
-                {hasEarnings && (
+                {hasEarnings ? (
                   <View style={styles.earningsSummaryRow}>
-                    <View>
+                    <View style={{ flex: 1, marginRight: 8 }}>
                       <Text style={styles.earningsSubLabel}>
-                        Net Credited Payout (80% split - 1% TDS)
+                        Net payout · {humanizeStatus(job.partnerEarnings.status || "PENDING_PAYOUT")}
                       </Text>
-                      <Text style={styles.earningsBreakdownText}>
-                        Base: ₹{Math.round(job.partnerEarnings.baseFarePaise / 100)} • TDS: -₹{Math.round(job.partnerEarnings.deductionsPaise / 100)}
+                      <Text style={styles.earningsBreakdownText} testID="job-earnings-breakdown">
+                        {earningsBreakdown(job.partnerEarnings)
+                          .map((l) => `${l.label} ${l.paise < 0 ? "−" : "+"}${formatRupees(Math.abs(l.paise))}`)
+                          .join(" • ")}
                       </Text>
                     </View>
                     <View style={styles.earningsBadge}>
-                      <Text style={styles.earningsAmount}>+₹{netEarningsRupees}</Text>
+                      <Text style={styles.earningsAmount}>{formatRupees(job.partnerEarnings.netEarningsPaise)}</Text>
                     </View>
                   </View>
-                )}
+                ) : job.status === "COMPLETED" ? (
+                  <Text style={styles.earningsMissing} testID="job-earnings-missing">
+                    No earnings record for this visit. Contact partner support if you expected a payout.
+                  </Text>
+                ) : null}
 
                 {(job.status === "ACCEPTED" || job.status === "IN_PROGRESS" || job.status === "EN_ROUTE" || job.status === "ARRIVED") && (
                   <TouchableOpacity
@@ -512,6 +523,16 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_700Bold",
     color: "#065F46",
     marginBottom: 2,
+  },
+  earningsMissing: {
+    marginTop: 12,
+    fontSize: 12,
+    fontFamily: "Inter_500Medium",
+    color: "#92400E",
+    backgroundColor: "#FFFBEB",
+    borderRadius: 8,
+    padding: 10,
+    overflow: "hidden",
   },
   earningsBreakdownText: {
     fontSize: 11,

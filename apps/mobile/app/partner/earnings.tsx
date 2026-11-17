@@ -14,6 +14,8 @@ import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { partnerApi, type PartnerEarningsData } from "@/lib/api";
 import { usePartnerStore } from "@/store";
+import { formatBookingSchedule, humanizeStatus } from "@/lib/booking-status";
+import { earningsBreakdown, formatRupees } from "@/lib/partner-earnings";
 import {
   BRAND,
   BRAND_DARK,
@@ -64,10 +66,11 @@ export default function PartnerEarningsScreen() {
     fetchEarnings();
   };
 
-  const totalRupees = Math.round((earningsData?.totalEarningsPaise || 0) / 100);
-  const pendingPayoutRupees = Math.round((earningsData?.pendingPayoutPaise || 0) / 100);
-  const incentivesRupees = Math.round((earningsData?.incentivesTotalPaise || 0) / 100);
-  const deductionsRupees = Math.round((earningsData?.deductionsTotalPaise || 0) / 100);
+  // Paise-accurate amounts so the per-visit lines add up to the totals shown.
+  const totalLabel = formatRupees(earningsData?.totalEarningsPaise || 0);
+  const pendingPayoutLabel = formatRupees(earningsData?.pendingPayoutPaise || 0);
+  const incentivesLabel = formatRupees(earningsData?.incentivesTotalPaise || 0);
+  const deductionsLabel = formatRupees(earningsData?.deductionsTotalPaise || 0);
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -114,11 +117,11 @@ export default function PartnerEarningsScreen() {
             {/* Net Payout Hero Card */}
             <View style={styles.heroCard}>
               <Text style={styles.heroSub}>TOTAL NET EARNINGS</Text>
-              <Text style={styles.heroAmount}>₹{totalRupees}</Text>
+              <Text style={styles.heroAmount}>{totalLabel}</Text>
               <View style={styles.payoutBadge}>
                 <Ionicons name="time-outline" size={14} color="#059669" />
                 <Text style={styles.payoutBadgeText}>
-                  Pending Settlement: ₹{pendingPayoutRupees}
+                  Pending Settlement: {pendingPayoutLabel}
                 </Text>
               </View>
             </View>
@@ -142,7 +145,7 @@ export default function PartnerEarningsScreen() {
                   <Text style={styles.rowSub}>Bonus credits on high-value jobs</Text>
                 </View>
                 <Text style={[styles.rowValue, { color: "#059669" }]}>
-                  +₹{incentivesRupees}
+                  +{incentivesLabel}
                 </Text>
               </View>
 
@@ -154,7 +157,7 @@ export default function PartnerEarningsScreen() {
                   <Text style={styles.rowSub}>Section 194-O e-commerce compliance (1%)</Text>
                 </View>
                 <Text style={[styles.rowValue, { color: "#DC2626" }]}>
-                  -₹{deductionsRupees}
+                  −{deductionsLabel}
                 </Text>
               </View>
 
@@ -162,8 +165,8 @@ export default function PartnerEarningsScreen() {
 
               <View style={styles.breakdownRow}>
                 <View style={styles.rowLabelGroup}>
-                  <Text style={styles.rowLabel}>Total Completed Jobs</Text>
-                  <Text style={styles.rowSub}>Lifetime verified service visits</Text>
+                  <Text style={styles.rowLabel}>Paid Visits</Text>
+                  <Text style={styles.rowSub}>Completed visits with a payout record</Text>
                 </View>
                 <Text style={styles.rowValue}>
                   {earningsData?.completedJobsCount || 0}
@@ -181,14 +184,14 @@ export default function PartnerEarningsScreen() {
                       <View style={styles.weeklyRow}>
                         <View>
                           <Text style={styles.weekLabelText}>
-                            Period: {item.weekLabel}
+                            Week of {formatBookingSchedule(item.weekLabel)}
                           </Text>
                           <Text style={styles.weekJobsText}>
                             {item.jobsCount} job{item.jobsCount > 1 ? "s" : ""} completed
                           </Text>
                         </View>
                         <Text style={styles.weekAmountText}>
-                          ₹{Math.round(item.earningsPaise / 100)}
+                          {formatRupees(item.earningsPaise)}
                         </Text>
                       </View>
                       {idx < earningsData.weeklyBreakdown.length - 1 && (
@@ -210,14 +213,19 @@ export default function PartnerEarningsScreen() {
                       <View style={styles.jobInfo}>
                         <Text style={styles.jobServiceName}>{job.serviceName}</Text>
                         <Text style={styles.jobMetaText}>
-                          Date: {job.scheduledDate} • ID: {job.bookingId}
+                          {job.scheduledDate ? formatBookingSchedule(job.scheduledDate) : "Date not available"} • {job.bookingId}
+                        </Text>
+                        <Text style={styles.jobMetaText} testID="earnings-job-breakdown">
+                          {earningsBreakdown(job)
+                            .map((l) => `${l.label} ${l.paise < 0 ? "−" : "+"}${formatRupees(Math.abs(l.paise))}`)
+                            .join(" • ")}
                         </Text>
                       </View>
                       <View style={styles.jobEarningWrap}>
                         <Text style={styles.jobEarningAmount}>
-                          +₹{Math.round(job.netEarningsPaise / 100)}
+                          +{formatRupees(job.netEarningsPaise)}
                         </Text>
-                        <Text style={styles.jobStatusPill}>{job.status}</Text>
+                        <Text style={styles.jobStatusPill}>{humanizeStatus(job.status)}</Text>
                       </View>
                     </View>
                     {idx < earningsData.recentJobs.length - 1 && (
