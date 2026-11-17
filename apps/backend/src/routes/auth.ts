@@ -245,8 +245,8 @@ async function issueDeviceSessionAndToken(params: {
   };
 }
 
-// POST /v1/auth/otp/request — generate and dispatch 6-digit OTP
-router.post("/otp/request", async (req: Request, res: Response): Promise<void> => {
+// POST /v1/auth/otp/request & /v1/auth/request-otp — generate and dispatch 6-digit OTP
+router.post(["/otp/request", "/request-otp"], async (req: Request, res: Response): Promise<void> => {
   const parsed = otpRequestSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({
@@ -312,8 +312,8 @@ router.post("/otp/request", async (req: Request, res: Response): Promise<void> =
   });
 });
 
-// POST /v1/auth/otp/verify — verify OTP and issue signed session
-router.post("/otp/verify", async (req: Request, res: Response): Promise<void> => {
+// POST /v1/auth/otp/verify & /v1/auth/verify-otp — verify OTP and issue signed session
+router.post(["/otp/verify", "/verify-otp"], async (req: Request, res: Response): Promise<void> => {
   const parsed = otpVerifySchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({

@@ -1271,6 +1271,13 @@ async function handleVerifyOtp(req: AuthRequest, res: Response): Promise<void> {
         res.status(400).json({ error: "Service has already been completed." });
         return;
       }
+      if (booking.status !== "PARTNER_ARRIVED") {
+        res.status(400).json({
+          error: "Partner must mark ARRIVED at doorstep before verifying Start OTP.",
+          code: "PARTNER_NOT_ARRIVED",
+        });
+        return;
+      }
       if ((booking.startOtpAttempts || 0) >= MAX_OTP_ATTEMPTS) {
         res.status(429).json({ error: "Too many failed check-in attempts. Verification is locked. Please contact support." });
         return;
@@ -1668,8 +1675,8 @@ router.get("/availability", requirePartnerAuth, async (req: AuthRequest, res: Re
   }
 });
 
-// POST /v1/partner/availability — toggle online/offline availability
-router.post("/availability", requirePartnerAuth, async (req: AuthRequest, res: Response): Promise<void> => {
+// POST & PUT /v1/partner/availability — toggle online/offline availability
+async function handlePartnerAvailabilityToggle(req: AuthRequest, res: Response): Promise<void> {
   try {
     const parsed = availabilityToggleSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -1731,7 +1738,10 @@ router.post("/availability", requirePartnerAuth, async (req: AuthRequest, res: R
   } catch (err) {
     res.status(500).json({ error: "Failed to update partner availability." });
   }
-});
+}
+
+router.post("/availability", requirePartnerAuth, handlePartnerAvailabilityToggle);
+router.put("/availability", requirePartnerAuth, handlePartnerAvailabilityToggle);
 
 // ─── Partner Earnings & Payout Breakdown (ZA-PAR-004 / Master Spec §4.7) ──────
 

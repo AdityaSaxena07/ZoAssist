@@ -23,6 +23,8 @@ import { Payment } from "../models/Payment.js";
 import { Assignment } from "../models/Assignment.js";
 import { PartnerProfile, SupportTicket, Review } from "../models/Other.js";
 import { PartnerKyc } from "../models/PartnerKyc.js";
+import { PartnerPayout } from "../models/Payout.js";
+import { autoAssignPartner } from "../services/partner-assignment.js";
 import { DemandPool, PoolCommitment } from "../models/DemandPool.js";
 import { verifyBearerToken } from "../lib/firebase-admin.js";
 import { invalidateSessionCache } from "../middleware/auth.js";
@@ -96,6 +98,7 @@ export type AdminPermission =
   | "support:write"
   | "finance:read"
   | "finance:refund"
+  | "finance:payout"
   | "dispatch:read"
   | "dispatch:write"
   | "partners:read"
@@ -115,6 +118,7 @@ export const ADMIN_ROLE_PERMISSIONS: Record<AdminRole, AdminPermission[]> = {
     "support:read",
     "support:write",
     "audit:read",
+    "finance:payout",
   ],
   DISPATCH_OPERATOR: [
     "overview:read",
@@ -134,6 +138,7 @@ export const ADMIN_ROLE_PERMISSIONS: Record<AdminRole, AdminPermission[]> = {
     "overview:read",
     "finance:read",
     "finance:refund",
+    "finance:payout",
     "promotions:read",
     "subscriptions:read",
     "audit:read",
@@ -347,40 +352,72 @@ router.get("/rbac/permissions", handleAdminPermissions);
 // GET /v1/admin/overview — Operations Dashboard Summary & Telemetry (ZA-ADM-001)
 router.get("/overview", requireAdminPermission("overview:read"), async (_req: Request, res: Response): Promise<void> => {
   await connectMongo();
+  const todayStart = new Date();
+  todayStart.setHours(0, 0, 0, 0);
+
   const [
     servicesCount,
     activeServicesCount,
     areasCount,
     logsCount,
     bookingsCount,
+    newTodayBookingsCount,
+    pendingPaymentsCount,
     activeBookingsCount,
+    assignedBookingsCount,
+    inProgressBookingsCount,
     completedBookingsCount,
     cancelledBookingsCount,
     unassignedBookingsCount,
     partnersCount,
     onlinePartnersCount,
     openTicketsCount,
+    pendingRefundsCount,
   ] = await Promise.all([
     ServiceDefinition.countDocuments({}),
     ServiceDefinition.countDocuments({ isActive: true, isDraftOnly: false }),
     ServiceArea.countDocuments({}),
     AuditLog.countDocuments({}),
     Booking.countDocuments({}),
+    Booking.countDocuments({ createdAt: { $gte: todayStart } }),
+    Booking.countDocuments({ paymentStatus: "PENDING" }),
     Booking.countDocuments({
       status: { $in: ["CONFIRMED", "PARTNER_ASSIGNED", "PARTNER_EN_ROUTE", "PARTNER_ARRIVED", "IN_PROGRESS"] },
     }),
+    Booking.countDocuments({ status: "PARTNER_ASSIGNED" }),
+    Booking.countDocuments({ status: { $in: ["PARTNER_EN_ROUTE", "PARTNER_ARRIVED", "IN_PROGRESS"] } }),
     Booking.countDocuments({ status: "COMPLETED" }),
     Booking.countDocuments({ status: "CANCELLED" }),
     Booking.countDocuments({
       status: "CONFIRMED",
-      $or: [{ assignedPartner: null }, { "assignedPartner.partnerUid": { $exists: false } }],
+      $or: [
+        { assignedPartner: null },
+        { "assignedPartner.partnerUid": null },
+        { "assignedPartner.partnerUid": { $exists: false } },
+      ],
     }),
     PartnerProfile.countDocuments({ verificationStatus: "APPROVED" }),
     PartnerProfile.countDocuments({ verificationStatus: "APPROVED", isOnline: true }),
     SupportTicket.countDocuments({ status: { $in: ["OPEN", "IN_PROGRESS"] } }),
+    Payment.countDocuments({ refundStatus: { $in: ["REQUESTED", "PROCESSING"] } }),
   ]);
 
-  const [cashRevenueAgg, passRedeemedAgg, testBookingsAgg, refundAgg, areaBreakdownAgg] = await Promise.all([
+  // Compute live available vs busy specialist distribution
+  const busyPartnerUids = await Assignment.find({
+    status: { $in: ["ACCEPTED", "EN_ROUTE", "ARRIVED", "IN_PROGRESS"] },
+  }).distinct("partnerUid");
+
+  const busyPartnersCount = await PartnerProfile.countDocuments({
+    verificationStatus: "APPROVED",
+    isOnline: true,
+    uid: { $in: busyPartnerUids },
+  });
+  const availablePartnersCount = Math.max(0, onlinePartnersCount - busyPartnersCount);
+  const offlinePartnersCount = await PartnerProfile.countDocuments({
+    $or: [{ isOnline: false }, { isOnline: { $exists: false } }],
+  });
+
+  const [cashRevenueAgg, passRedeemedAgg, testBookingsAgg, refundAgg, areaBreakdownAgg, pendingPayoutsAgg] = await Promise.all([
     // 1. Actual Cash Collected (PAID only, excluding test bookings and waived amounts)
     Booking.aggregate([
       {
@@ -431,6 +468,12 @@ router.get("/overview", requireAdminPermission("overview:read"), async (_req: Re
       { $group: { _id: "$serviceAreaId", bookingsCount: { $sum: 1 }, totalRevenuePaise: { $sum: "$amountPaidPaise" } } },
       { $sort: { bookingsCount: -1 } },
     ]),
+
+    // 6. Pending Specialist Payouts
+    PartnerPayout.aggregate([
+      { $match: { status: "PENDING" } },
+      { $group: { _id: null, totalPaise: { $sum: "$netPayoutPaise" }, count: { $sum: 1 } } },
+    ]),
   ]);
 
   const totalCashCollectedPaise = cashRevenueAgg[0]?.total ?? 0;
@@ -440,6 +483,8 @@ router.get("/overview", requireAdminPermission("overview:read"), async (_req: Re
   const totalRefundedPaise = refundAgg[0]?.total ?? 0;
   const refundsCount = refundAgg[0]?.count ?? 0;
   const netRevenuePaise = Math.max(0, totalCashCollectedPaise - totalRefundedPaise);
+  const pendingPayoutsPaise = pendingPayoutsAgg[0]?.totalPaise ?? 0;
+  const pendingPayoutsCount = pendingPayoutsAgg[0]?.count ?? 0;
 
   // Operational alerts (ZA-ADM-001)
   const operationalAlerts: string[] = [];
@@ -452,6 +497,9 @@ router.get("/overview", requireAdminPermission("overview:read"), async (_req: Re
   if (openTicketsCount > 0) {
     operationalAlerts.push(`${openTicketsCount} customer support ticket(s) require operator attention.`);
   }
+  if (pendingRefundsCount > 0) {
+    operationalAlerts.push(`${pendingRefundsCount} customer refund(s) pending gateway settlement.`);
+  }
 
   res.json({
     data: {
@@ -460,16 +508,26 @@ router.get("/overview", requireAdminPermission("overview:read"), async (_req: Re
       areasCount,
       logsCount,
       bookingsCount,
+      newTodayBookingsCount,
+      pendingPaymentsCount,
       activeBookingsCount,
+      assignedBookingsCount,
+      inProgressBookingsCount,
       completedBookingsCount,
       cancelledBookingsCount,
       unassignedBookingsCount,
       partnersCount,
       onlinePartnersCount,
+      availablePartnersCount,
+      busyPartnersCount,
+      offlinePartnersCount,
       totalRevenuePaise: totalCashCollectedPaise,
       totalRefundedPaise,
       refundsCount,
       netRevenuePaise,
+      pendingRefundsCount,
+      pendingPayoutsPaise,
+      pendingPayoutsCount,
       passRedemptionValuePaise,
       testBookingValuePaise,
       testBookingsCount,
@@ -1183,20 +1241,61 @@ router.post("/banners", requireAdminAuth, async (req: AdminRequest, res: Respons
 
 // ─── Bookings & Dispatch Admin ────────────────────────────────────────────────
 
-// GET /v1/admin/bookings — list all customer bookings
+// GET /v1/admin/bookings — list all customer bookings with search, filters & pagination (ZA-ADM-003)
 router.get("/bookings", requireAdminAuth, async (req: Request, res: Response): Promise<void> => {
   await connectMongo();
   const status = req.query["status"] as string | undefined;
+  const paymentStatus = req.query["paymentStatus"] as string | undefined;
+  const serviceAreaId = req.query["serviceAreaId"] as string | undefined;
+  const search = (req.query["search"] as string | undefined)?.trim();
+  const page = Math.max(1, parseInt(String(req.query["page"] || 1), 10) || 1);
+  const limit = Math.min(100, Math.max(1, parseInt(String(req.query["limit"] || 25), 10) || 25));
+  const sortBy = (req.query["sortBy"] as string) || "createdAt";
+  const sortOrder = req.query["sortOrder"] === "asc" ? 1 : -1;
+
   const filter: Record<string, unknown> = {};
   if (status && status !== "ALL") {
     filter["status"] = status;
   }
+  if (paymentStatus && paymentStatus !== "ALL") {
+    filter["paymentStatus"] = paymentStatus;
+  }
+  if (serviceAreaId && serviceAreaId !== "ALL") {
+    filter["serviceAreaId"] = serviceAreaId;
+  }
+  if (search) {
+    const escapedSearch = search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    filter["$or"] = [
+      { bookingId: { $regex: escapedSearch, $options: "i" } },
+      { customerUid: { $regex: escapedSearch, $options: "i" } },
+      { "address.contactPhone": { $regex: escapedSearch, $options: "i" } },
+      { "address.contactName": { $regex: escapedSearch, $options: "i" } },
+      { "address.societyOrBuilding": { $regex: escapedSearch, $options: "i" } },
+      { "assignedPartner.name": { $regex: escapedSearch, $options: "i" } },
+    ];
+  }
 
-  const bookings = await Booking.find(filter).sort({ createdAt: -1 }).limit(100).lean();
-  res.json({ data: bookings });
+  const [total, bookings] = await Promise.all([
+    Booking.countDocuments(filter),
+    Booking.find(filter)
+      .sort({ [sortBy]: sortOrder })
+      .skip((page - 1) * limit)
+      .limit(limit)
+      .lean(),
+  ]);
+
+  res.json({
+    data: bookings,
+    pagination: {
+      page,
+      limit,
+      total,
+      totalPages: Math.ceil(total / limit),
+    },
+  });
 });
 
-// GET /v1/admin/bookings/:bookingId — full details
+// GET /v1/admin/bookings/:bookingId — 360-degree booking inspection dossier
 router.get("/bookings/:bookingId", requireAdminAuth, async (req: Request, res: Response): Promise<void> => {
   await connectMongo();
   const bookingId = getParam(req, "bookingId");
@@ -1205,8 +1304,28 @@ router.get("/bookings/:bookingId", requireAdminAuth, async (req: Request, res: R
     res.status(404).json({ error: "Booking not found." });
     return;
   }
-  const assignment = await Assignment.findOne({ bookingId }).lean();
-  res.json({ data: { booking, assignment } });
+
+  const [assignment, payment, supportTickets, auditLogs] = await Promise.all([
+    Assignment.findOne({ bookingId }).sort({ createdAt: -1 }).lean(),
+    Payment.findOne({ bookingId }).lean(),
+    SupportTicket.find({ bookingId }).sort({ createdAt: -1 }).lean(),
+    AuditLog.find({
+      $or: [{ entityId: bookingId }, { "details.bookingId": bookingId }],
+    })
+      .sort({ createdAt: -1 })
+      .limit(20)
+      .lean(),
+  ]);
+
+  res.json({
+    data: {
+      booking,
+      assignment,
+      payment,
+      supportTickets,
+      auditLogs,
+    },
+  });
 });
 
 // POST /v1/admin/bookings/:bookingId/assign — dispatch to a partner
@@ -1226,13 +1345,27 @@ router.post("/bookings/:bookingId/assign", requireAdminPermission("dispatch:writ
     return;
   }
 
+  // Verify partner is approved
+  const partner = await PartnerProfile.findOne({ uid: partnerUid });
+  if (!partner) {
+    res.status(404).json({ error: "Specialist profile not found." });
+    return;
+  }
+  if (partner.verificationStatus !== "APPROVED") {
+    res.status(403).json({
+      error: `Cannot assign partner in ${partner.verificationStatus} status. Partner must be APPROVED.`,
+      code: "PARTNER_NOT_APPROVED",
+    });
+    return;
+  }
+
   // Update booking assigned partner
   booking.assignedPartner = {
     partnerUid,
-    name: name ?? "Verified Specialist",
-    phone: phone ?? "+91 98765 43210",
-    rating: Number(rating ?? 4.9),
-    avatarUrl: "https://images.unsplash.com/photo-1544005313-94ddf0286df2?w=160&auto=format&fit=crop&q=80",
+    name: name ?? partner.fullName ?? "Verified Specialist",
+    phone: phone ?? partner.phone ?? "+91 98765 43210",
+    rating: Number(rating ?? partner.rating ?? 4.9),
+    avatarUrl: (partner as any).avatarUrl || "https://images.unsplash.com/photo-1544005313-94ddf0286df2?w=160&auto=format&fit=crop&q=80",
     verificationStatus: "VERIFIED",
   };
   booking.status = "PARTNER_ASSIGNED";
@@ -1271,6 +1404,207 @@ router.post("/bookings/:bookingId/assign", requireAdminPermission("dispatch:writ
 
   res.json({ data: { booking, assignment } });
 });
+
+// POST /v1/admin/bookings/:bookingId/auto-assign — trigger concentric auto-dispatch
+router.post(
+  "/bookings/:bookingId/auto-assign",
+  requireAdminPermission("dispatch:write"),
+  async (req: AdminRequest, res: Response): Promise<void> => {
+    try {
+      await connectMongo();
+      const bookingId = getParam(req, "bookingId");
+      const booking = await Booking.findOne({ bookingId });
+      if (!booking) {
+        res.status(404).json({ error: "Booking not found." });
+        return;
+      }
+
+      if (booking.status !== "CONFIRMED") {
+        res.status(409).json({
+          error: `Cannot auto-dispatch booking in ${booking.status} status. Must be CONFIRMED.`,
+          code: "INVALID_BOOKING_STATUS",
+        });
+        return;
+      }
+
+      const result = await autoAssignPartner(bookingId);
+      if (!result.success || !result.partner) {
+        res.status(422).json({
+          error: result.reason || "No eligible specialist available for dispatch in coverage radius.",
+          code: "DISPATCH_FAILED_NO_CANDIDATES",
+        });
+        return;
+      }
+
+      await AuditLog.create({
+        adminUid: req.adminUser?.uid ?? "unknown",
+        adminEmail: req.adminUser?.email ?? null,
+        action: "DISPATCH_AUTO_ASSIGNED",
+        entityType: "BOOKING",
+        entityId: bookingId,
+        details: {
+          bookingId,
+          partnerUid: result.partner.partnerUid,
+          partnerName: result.partner.name,
+          searchRing: result.partner.searchRing,
+          distanceKm: result.partner.distanceKm,
+        },
+        ip: req.ip ? String(req.ip) : null,
+      });
+
+      res.json({
+        data: {
+          bookingId,
+          assignedPartner: result.partner,
+          message: "Specialist dispatched successfully via concentric search engine.",
+        },
+      });
+    } catch (err) {
+      res.status(500).json({ error: "Failed to auto-assign booking." });
+    }
+  },
+);
+
+// POST /v1/admin/bookings/:bookingId/unassign — release specialist back to available pool
+router.post(
+  "/bookings/:bookingId/unassign",
+  requireAdminPermission("dispatch:write"),
+  async (req: AdminRequest, res: Response): Promise<void> => {
+    try {
+      await connectMongo();
+      const bookingId = getParam(req, "bookingId");
+      const { reason } = req.body || {};
+
+      const booking = await Booking.findOne({ bookingId });
+      if (!booking) {
+        res.status(404).json({ error: "Booking not found." });
+        return;
+      }
+
+      if (booking.status === "COMPLETED" || booking.status === "CANCELLED" || booking.status === "REFUNDED") {
+        res.status(409).json({
+          error: `Cannot unassign booking in terminal ${booking.status} status.`,
+          code: "BOOKING_IN_TERMINAL_STATE",
+        });
+        return;
+      }
+
+      const previousPartnerUid = booking.assignedPartner?.partnerUid;
+
+      // Cancel any active assignments for this booking
+      await Assignment.updateMany(
+        { bookingId, status: { $in: ["OFFERED", "ASSIGNED", "ACCEPTED", "EN_ROUTE", "ARRIVED", "IN_PROGRESS"] } },
+        { status: "CANCELLED", rejectionReason: reason || "Admin unassigned specialist" },
+      );
+
+      // Reset booking back to CONFIRMED
+      booking.status = "CONFIRMED";
+      (booking as any).assignedPartner = undefined;
+      await booking.save();
+
+      await AuditLog.create({
+        adminUid: req.adminUser?.uid ?? "unknown",
+        adminEmail: req.adminUser?.email ?? null,
+        action: "DISPATCH_UNASSIGNED",
+        entityType: "BOOKING",
+        entityId: bookingId,
+        details: {
+          bookingId,
+          previousPartnerUid,
+          reason: reason || "Manual admin unassignment",
+        },
+        ip: req.ip ? String(req.ip) : null,
+      });
+
+      res.json({
+        data: {
+          bookingId,
+          status: "CONFIRMED",
+          message: "Specialist unassigned successfully. Booking returned to unassigned queue.",
+        },
+      });
+    } catch (err) {
+      res.status(500).json({ error: "Failed to unassign booking." });
+    }
+  },
+);
+
+// GET /v1/admin/dispatch/overview — live telemetry into dispatch engine (Section 5.D)
+router.get(
+  "/dispatch/overview",
+  requireAdminPermission("dispatch:read"),
+  async (_req: AdminRequest, res: Response): Promise<void> => {
+    try {
+      await connectMongo();
+
+      // 1. Unassigned bookings needing dispatch
+      const unassignedBookings = await Booking.find({
+        status: "CONFIRMED",
+        $or: [
+          { assignedPartner: null },
+          { "assignedPartner.partnerUid": null },
+          { "assignedPartner.partnerUid": { $exists: false } },
+        ],
+      })
+        .sort({ scheduledDate: 1, scheduledWindowStart: 1 })
+        .limit(25)
+        .lean();
+
+      // 2. Pending 45s offers in flight
+      const now = new Date();
+      const pendingOffers = await Assignment.find({
+        status: "OFFERED",
+        assignmentExpiresAt: { $gt: now },
+      })
+        .sort({ assignmentExpiresAt: 1 })
+        .limit(20)
+        .lean();
+
+      const offerPartnerUids = pendingOffers.map((o) => o.partnerUid);
+      const offerPartners = await PartnerProfile.find({ uid: { $in: offerPartnerUids } }).lean();
+      const offerPartnerMap = new Map(offerPartners.map((p) => [p.uid, p]));
+
+      const enrichedOffers = pendingOffers.map((o) => {
+        const p = offerPartnerMap.get(o.partnerUid);
+        const msRemaining = o.assignmentExpiresAt ? Math.max(0, o.assignmentExpiresAt.getTime() - now.getTime()) : 0;
+        return {
+          ...o,
+          partnerName: p?.fullName || "Specialist",
+          partnerPhone: p?.phone || "",
+          partnerRating: p?.rating || 4.9,
+          secondsRemaining: Math.ceil(msRemaining / 1000),
+        };
+      });
+
+      // 3. Active jobs across the system
+      const activeJobs = await Booking.find({
+        status: { $in: ["PARTNER_ASSIGNED", "PARTNER_EN_ROUTE", "PARTNER_ARRIVED", "IN_PROGRESS"] },
+      })
+        .sort({ updatedAt: -1 })
+        .limit(25)
+        .lean();
+
+      // 4. Recent expired / rejected offers
+      const recentRejections = await Assignment.find({
+        status: { $in: ["REJECTED", "EXPIRED"] },
+      })
+        .sort({ updatedAt: -1 })
+        .limit(10)
+        .lean();
+
+      res.json({
+        data: {
+          unassignedBookings,
+          pendingOffers: enrichedOffers,
+          activeJobs,
+          recentRejections,
+        },
+      });
+    } catch (err) {
+      res.status(500).json({ error: "Failed to fetch dispatch overview." });
+    }
+  },
+);
 
 // POST /v1/admin/bookings/:bookingId/status — admin override status
 router.post("/bookings/:bookingId/status", requireAdminAuth, async (req: AdminRequest, res: Response): Promise<void> => {
@@ -1346,11 +1680,106 @@ router.post("/bookings/:bookingId/status", requireAdminAuth, async (req: AdminRe
 
 // ─── Partners Roster Admin ────────────────────────────────────────────────────
 
-// GET /v1/admin/partners — list partner profiles
-router.get("/partners", requireAdminAuth, async (_req: Request, res: Response): Promise<void> => {
+// GET /v1/admin/partners — comprehensive specialist operations directory (ZA-ADM-002, Section 5.C)
+router.get("/partners", requireAdminAuth, async (req: Request, res: Response): Promise<void> => {
   await connectMongo();
-  const partners = await PartnerProfile.find().sort({ createdAt: -1 }).lean();
-  res.json({ data: partners });
+  const status = req.query["status"] as string | undefined;
+  const dutyStatus = req.query["dutyStatus"] as string | undefined;
+  const search = (req.query["search"] as string | undefined)?.trim();
+  const page = Math.max(1, parseInt(String(req.query["page"] || 1), 10) || 1);
+  const limit = Math.min(100, Math.max(1, parseInt(String(req.query["limit"] || 50), 10) || 50));
+
+  const filter: Record<string, unknown> = {};
+  if (status && status !== "ALL") {
+    filter["verificationStatus"] = status;
+  }
+  if (search) {
+    const escapedSearch = search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    filter["$or"] = [
+      { uid: { $regex: escapedSearch, $options: "i" } },
+      { fullName: { $regex: escapedSearch, $options: "i" } },
+      { phone: { $regex: escapedSearch, $options: "i" } },
+      { primaryService: { $regex: escapedSearch, $options: "i" } },
+    ];
+  }
+
+  const partners = await PartnerProfile.find(filter).sort({ createdAt: -1 }).lean();
+
+  // Fetch active assignments for all these partners in batch
+  const partnerUids = partners.map((p) => p.uid);
+  const activeAssignments = await Assignment.find({
+    partnerUid: { $in: partnerUids },
+    status: { $in: ["OFFERED", "ASSIGNED", "ACCEPTED", "EN_ROUTE", "ARRIVED", "IN_PROGRESS"] },
+  }).lean();
+
+  const activeAssignmentMap = new Map<string, any>();
+  for (const asg of activeAssignments) {
+    activeAssignmentMap.set(asg.partnerUid, asg);
+  }
+
+  // Fetch pending payouts for these partners in batch
+  const pendingPayouts = await PartnerPayout.aggregate([
+    { $match: { partnerUid: { $in: partnerUids }, status: "PENDING" } },
+    { $group: { _id: "$partnerUid", totalPendingPaise: { $sum: "$netPayoutPaise" } } },
+  ]);
+  const pendingPayoutMap = new Map<string, number>();
+  for (const p of pendingPayouts) {
+    pendingPayoutMap.set(p._id, p.totalPendingPaise);
+  }
+
+  const enrichedPartners = partners.map((p) => {
+    const activeAsg = activeAssignmentMap.get(p.uid);
+    let computedDutyState: "OFFLINE" | "AVAILABLE" | "BUSY" = "OFFLINE";
+    if (p.isOnline) {
+      computedDutyState = activeAsg ? "BUSY" : "AVAILABLE";
+    }
+
+    let isEligible = true;
+    let ineligibilityReason: string | null = null;
+    if (p.verificationStatus !== "APPROVED") {
+      isEligible = false;
+      ineligibilityReason = `KYC_${p.verificationStatus}`;
+    } else if (!p.isOnline) {
+      isEligible = false;
+      ineligibilityReason = "WORKER_OFFLINE";
+    } else if (activeAsg) {
+      isEligible = false;
+      ineligibilityReason = "ACTIVE_JOB_IN_PROGRESS";
+    }
+
+    return {
+      ...p,
+      dutyState: computedDutyState,
+      isBusy: Boolean(activeAsg),
+      activeAssignment: activeAsg
+        ? {
+            bookingId: activeAsg.bookingId,
+            status: activeAsg.status,
+            acceptedAt: activeAsg.acceptedAt,
+          }
+        : null,
+      eligibility: {
+        isEligible,
+        reason: ineligibilityReason,
+      },
+      pendingPayoutPaise: pendingPayoutMap.get(p.uid) ?? 0,
+    };
+  });
+
+  const filteredEnriched =
+    dutyStatus && dutyStatus !== "ALL"
+      ? enrichedPartners.filter((p) => p.dutyState === dutyStatus)
+      : enrichedPartners;
+
+  res.json({
+    data: filteredEnriched.slice((page - 1) * limit, page * limit),
+    pagination: {
+      page,
+      limit,
+      total: filteredEnriched.length,
+      totalPages: Math.ceil(filteredEnriched.length / limit),
+    },
+  });
 });
 
 // POST /v1/admin/partners — add or update partner profile
@@ -1682,105 +2111,154 @@ router.post(
   },
 );
 
-// POST /v1/admin/partners/:uid/verification-status — partner lifecycle state machine transition
+// POST & PUT /v1/admin/partners/:uid/verification-status — partner lifecycle state machine transition
+const handlePartnerVerificationStatusTransition = async (req: AdminRequest, res: Response): Promise<void> => {
+  try {
+    await connectMongo();
+    const uid = getParam(req, "uid");
+    const targetStatus = req.body.status || req.body.verificationStatus;
+    const notes = req.body.notes || req.body.reason || "";
+
+    if (!targetStatus) {
+      res.status(400).json({ error: "Target verification status is required." });
+      return;
+    }
+
+    const partner = await PartnerProfile.findOne({ uid });
+    if (!partner) {
+      res.status(404).json({ error: "Partner not found." });
+      return;
+    }
+
+    const currentStatus = partner.verificationStatus || "DRAFT";
+
+    if (currentStatus !== targetStatus) {
+      const allowed = ALLOWED_PARTNER_TRANSITIONS[currentStatus] || [];
+      if (!allowed.includes(targetStatus)) {
+        res.status(422).json({
+          error: `Invalid verification status transition from ${currentStatus} to ${targetStatus}.`,
+          code: "INVALID_STATE_TRANSITION",
+          currentStatus,
+          targetStatus,
+          allowedTransitions: allowed,
+        });
+        return;
+      }
+    }
+
+    const now = new Date();
+    const adminUid = req.adminUser?.uid ?? "admin-system";
+
+    partner.verificationStatus = targetStatus;
+    partner.reviewedAt = now;
+    partner.reviewerUid = adminUid;
+    partner.reviewNote = notes;
+
+    if (targetStatus === "SUSPENDED" || targetStatus === "REJECTED") {
+      partner.isOnline = false;
+      partner.availabilityStatus = "OFFLINE";
+    }
+
+    await partner.save();
+
+    const kyc = await PartnerKyc.findOne({ partnerUid: uid });
+    if (kyc) {
+      if (targetStatus === "APPROVED") {
+        kyc.onboardingStep = "ONBOARDED";
+      }
+      kyc.auditTrail.push({
+        action: `STATUS_TRANSITION_${targetStatus}`,
+        actorUid: adminUid,
+        actorRole: "ADMIN",
+        fromStatus: currentStatus,
+        toStatus: targetStatus,
+        timestamp: now,
+        notes: notes || `Admin transitioned partner status from ${currentStatus} to ${targetStatus}`,
+      });
+      await kyc.save();
+    }
+
+    await AuditLog.create({
+      adminUid,
+      adminEmail: req.adminUser?.email ?? null,
+      action: "PARTNER_STATUS_CHANGED",
+      entityType: "PARTNER",
+      entityId: uid,
+      before: { verificationStatus: currentStatus },
+      after: { verificationStatus: targetStatus },
+      ip: req.ip ? String(req.ip) : null,
+    });
+
+    res.json({
+      data: partner,
+    });
+  } catch (err) {
+    res.status(500).json({ error: "Failed to update partner verification status." });
+  }
+};
+
 router.post(
   "/partners/:uid/verification-status",
   requireAdminPermission("partners:write"),
-  async (req: AdminRequest, res: Response): Promise<void> => {
-    try {
-      await connectMongo();
-      const uid = getParam(req, "uid");
-      const targetStatus = req.body.status || req.body.verificationStatus;
-      const notes = req.body.notes || req.body.reason || "";
-
-      if (!targetStatus) {
-        res.status(400).json({ error: "Target verification status is required." });
-        return;
-      }
-
-      const partner = await PartnerProfile.findOne({ uid });
-      if (!partner) {
-        res.status(404).json({ error: "Partner not found." });
-        return;
-      }
-
-      const currentStatus = partner.verificationStatus || "DRAFT";
-
-      if (currentStatus !== targetStatus) {
-        const allowed = ALLOWED_PARTNER_TRANSITIONS[currentStatus] || [];
-        if (!allowed.includes(targetStatus)) {
-          res.status(422).json({
-            error: `Invalid verification status transition from ${currentStatus} to ${targetStatus}.`,
-            code: "INVALID_STATE_TRANSITION",
-            currentStatus,
-            targetStatus,
-            allowedTransitions: allowed,
-          });
-          return;
-        }
-      }
-
-      const now = new Date();
-      const adminUid = req.adminUser?.uid ?? "admin-system";
-
-      partner.verificationStatus = targetStatus;
-      partner.reviewedAt = now;
-      partner.reviewerUid = adminUid;
-      partner.reviewNote = notes;
-
-      if (targetStatus === "SUSPENDED" || targetStatus === "REJECTED") {
-        partner.isOnline = false;
-        partner.availabilityStatus = "OFFLINE";
-      }
-
-      await partner.save();
-
-      const kyc = await PartnerKyc.findOne({ partnerUid: uid });
-      if (kyc) {
-        if (targetStatus === "APPROVED") {
-          kyc.onboardingStep = "ONBOARDED";
-        }
-        kyc.auditTrail.push({
-          action: `STATUS_TRANSITION_${targetStatus}`,
-          actorUid: adminUid,
-          actorRole: "ADMIN",
-          fromStatus: currentStatus,
-          toStatus: targetStatus,
-          timestamp: now,
-          notes: notes || `Admin transitioned partner status from ${currentStatus} to ${targetStatus}`,
-        });
-        await kyc.save();
-      }
-
-      await AuditLog.create({
-        adminUid,
-        adminEmail: req.adminUser?.email ?? null,
-        action: "PARTNER_STATUS_CHANGED",
-        entityType: "PARTNER",
-        entityId: uid,
-        before: { verificationStatus: currentStatus },
-        after: { verificationStatus: targetStatus },
-        ip: req.ip ? String(req.ip) : null,
-      });
-
-      res.json({
-        data: partner,
-      });
-    } catch (err) {
-      res.status(500).json({ error: "Failed to update partner verification status." });
-    }
-  },
+  handlePartnerVerificationStatusTransition,
+);
+router.put(
+  "/partners/:uid/verification-status",
+  requireAdminPermission("partners:write"),
+  handlePartnerVerificationStatusTransition,
 );
 
 // ─── Support Tickets & Reviews Management ─────────────────────────────────────
 
-// GET /v1/admin/support/tickets — list all tickets
+// GET /v1/admin/support/tickets — list all tickets with booking context & search (ZA-ADM-009)
 router.get("/support/tickets", requireAdminAuth, async (req: AdminRequest, res: Response): Promise<void> => {
   await connectMongo();
   const status = typeof req.query["status"] === "string" ? req.query["status"] : undefined;
-  const filter: Record<string, unknown> = status && status !== "ALL" ? { status } : {};
+  const search = typeof req.query["search"] === "string" ? req.query["search"].trim() : undefined;
+  const filter: Record<string, unknown> = {};
+
+  if (status && status !== "ALL") {
+    filter["status"] = status;
+  }
+  if (search) {
+    const escaped = search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    filter["$or"] = [
+      { ticketId: { $regex: escaped, $options: "i" } },
+      { customerUid: { $regex: escaped, $options: "i" } },
+      { bookingId: { $regex: escaped, $options: "i" } },
+      { subject: { $regex: escaped, $options: "i" } },
+      { description: { $regex: escaped, $options: "i" } },
+    ];
+  }
+
   const tickets = await SupportTicket.find(filter).sort({ createdAt: -1 }).limit(100).lean();
-  res.json({ data: tickets });
+
+  // Enrich with booking status & payment status where bookingId is linked
+  const linkedBookingIds = tickets
+    .map((t) => t.bookingId)
+    .filter((id): id is string => typeof id === "string" && Boolean(id));
+
+  const bookings = await Booking.find({ bookingId: { $in: linkedBookingIds } }).lean();
+  const bookingMap = new Map<string, any>(bookings.map((b: any) => [b.bookingId, b]));
+
+  const enrichedTickets = tickets.map((t) => {
+    const b = t.bookingId ? (bookingMap.get(t.bookingId) as any) : null;
+    return {
+      ...t,
+      linkedBooking: b
+        ? {
+            bookingId: b.bookingId,
+            status: b.status,
+            paymentStatus: b.paymentStatus,
+            totalPaise: b.totalPaise,
+            scheduledDate: b.scheduledDate,
+            assignedPartnerName: b.assignedPartner?.name || null,
+          }
+        : null,
+    };
+  });
+
+  res.json({ data: enrichedTickets });
 });
 
 // POST /v1/admin/support/tickets/:ticketId/status — update ticket status
@@ -2352,6 +2830,239 @@ router.post(
       });
     } catch (err) {
       res.status(500).json({ error: "Failed to process refund." });
+    }
+  },
+);
+
+// ─── Specialist Payouts Management (Part 5.8 / TSK-065) ────────────────────────
+
+// GET /v1/admin/payouts — list payouts with filters & pagination
+router.get(
+  "/payouts",
+  requireAdminPermission("finance:read"),
+  async (req: AdminRequest, res: Response): Promise<void> => {
+    try {
+      await connectMongo();
+      const status = req.query["status"] as string | undefined;
+      const partnerUid = req.query["partnerUid"] as string | undefined;
+      const limit = Math.min(100, Math.max(1, parseInt(String(req.query["limit"] || 50), 10) || 50));
+      const skip = Math.max(0, parseInt(String(req.query["skip"] || 0), 10) || 0);
+
+      const filter: Record<string, unknown> = {};
+      if (status && status !== "ALL") {
+        filter["status"] = status;
+      }
+      if (partnerUid) {
+        filter["partnerUid"] = partnerUid;
+      }
+
+      const [payouts, total] = await Promise.all([
+        PartnerPayout.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit).lean(),
+        PartnerPayout.countDocuments(filter),
+      ]);
+
+      // Enrich with partner name
+      const pUids = payouts.map((p) => p.partnerUid);
+      const partners = await PartnerProfile.find({ uid: { $in: pUids } }).lean();
+      const pMap = new Map(partners.map((p) => [p.uid, p]));
+
+      const enriched = payouts.map((p) => ({
+        ...p,
+        partnerName: pMap.get(p.partnerUid)?.fullName || "Specialist",
+        partnerPhone: pMap.get(p.partnerUid)?.phone || "",
+      }));
+
+      res.json({
+        data: enriched,
+        total,
+        limit,
+        skip,
+      });
+    } catch (err) {
+      res.status(500).json({ error: "Failed to fetch payouts." });
+    }
+  },
+);
+
+// POST /v1/admin/payouts/generate — batch generate pending payouts for completed bookings
+router.post(
+  "/payouts/generate",
+  requireAdminPermission("finance:payout"),
+  async (req: AdminRequest, res: Response): Promise<void> => {
+    try {
+      await connectMongo();
+
+      // 1. Gather all bookingIds already included in payouts
+      const existingPayouts = await PartnerPayout.find({}, { bookingIds: 1 }).lean();
+      const settledBookingIdSet = new Set<string>();
+      for (const ep of existingPayouts) {
+        for (const bid of ep.bookingIds || []) {
+          settledBookingIdSet.add(bid);
+        }
+      }
+
+      // 2. Find completed bookings with assigned partner that are not in settledBookingIdSet
+      const completedBookings = await Booking.find({
+        status: "COMPLETED",
+        "assignedPartner.partnerUid": { $exists: true, $ne: null },
+      }).lean();
+
+      const unpayoutBookings = completedBookings.filter(
+        (b) => !settledBookingIdSet.has(b.bookingId),
+      );
+
+      if (unpayoutBookings.length === 0) {
+        res.json({
+          data: {
+            generatedCount: 0,
+            payouts: [],
+            message: "All completed bookings have already been processed into payouts.",
+          },
+        });
+        return;
+      }
+
+      // 3. Group by partnerUid
+      const partnerGroups = new Map<string, typeof unpayoutBookings>();
+      for (const b of unpayoutBookings) {
+        const pUid = b.assignedPartner?.partnerUid;
+        if (!pUid) continue;
+        if (!partnerGroups.has(pUid)) {
+          partnerGroups.set(pUid, []);
+        }
+        partnerGroups.get(pUid)!.push(b);
+      }
+
+      const generatedPayouts: any[] = [];
+      const now = new Date();
+
+      for (const [partnerUid, bookingsList] of partnerGroups.entries()) {
+        let totalServicePaise = 0;
+        let earliestDate = now;
+        let latestDate = new Date(0);
+
+        for (const b of bookingsList) {
+          totalServicePaise += b.totalPaise || 0;
+          const dt = b.completedAt || b.createdAt || now;
+          if (dt < earliestDate) earliestDate = dt;
+          if (dt > latestDate) latestDate = dt;
+        }
+
+        // 80% specialist earnings
+        const grossEarningsPaise = Math.round(totalServicePaise * 0.8);
+        // 1% TDS
+        const deductionsPaise = Math.round(grossEarningsPaise * 0.01);
+        const netPayoutPaise = grossEarningsPaise - deductionsPaise;
+
+        // Fetch bank details
+        const kyc = await PartnerKyc.findOne({ partnerUid }).lean();
+        const payoutId = `PO-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
+
+        const payout = await PartnerPayout.create({
+          payoutId,
+          partnerUid,
+          periodStart: earliestDate,
+          periodEnd: latestDate,
+          grossEarningsPaise,
+          incentivesPaise: 0,
+          deductionsPaise,
+          netPayoutPaise,
+          completedJobsCount: bookingsList.length,
+          bookingIds: bookingsList.map((b) => b.bookingId),
+          status: "PENDING",
+          bankAccountMasked: kyc?.bankAccount?.maskedAccountNumber || null,
+          ifscCode: kyc?.bankAccount?.ifscCode || null,
+        });
+
+        generatedPayouts.push(payout);
+      }
+
+      await AuditLog.create({
+        adminUid: req.adminUser?.uid ?? "unknown",
+        adminEmail: req.adminUser?.email ?? null,
+        action: "PAYOUT_GENERATED",
+        entityType: "PAYOUT",
+        entityId: `BATCH-${Date.now()}`,
+        details: {
+          generatedCount: generatedPayouts.length,
+          totalBookingsIncluded: unpayoutBookings.length,
+        },
+        ip: req.ip ? String(req.ip) : null,
+      });
+
+      res.status(201).json({
+        data: {
+          generatedCount: generatedPayouts.length,
+          payouts: generatedPayouts,
+        },
+      });
+    } catch (err) {
+      res.status(500).json({ error: "Failed to generate payouts." });
+    }
+  },
+);
+
+// POST /v1/admin/payouts/:payoutId/settle — settle a pending payout with bank UTR
+router.post(
+  "/payouts/:payoutId/settle",
+  requireAdminPermission("finance:payout"),
+  async (req: AdminRequest, res: Response): Promise<void> => {
+    try {
+      await connectMongo();
+      const payoutId = getParam(req, "payoutId");
+      const { utr } = req.body || {};
+
+      if (!utr || typeof utr !== "string" || !utr.trim()) {
+        res.status(400).json({ error: "UTR transaction reference is required." });
+        return;
+      }
+
+      const payout = await PartnerPayout.findOne({ payoutId });
+      if (!payout) {
+        res.status(404).json({ error: "Payout record not found." });
+        return;
+      }
+
+      if (payout.status === "PAID") {
+        res.status(409).json({
+          error: "Payout has already been marked as PAID.",
+          code: "PAYOUT_ALREADY_SETTLED",
+        });
+        return;
+      }
+
+      payout.status = "PAID";
+      payout.utr = utr.trim().toUpperCase();
+      payout.paidAt = new Date();
+      payout.processedBy = req.adminUser?.uid || "admin-system";
+      await payout.save();
+
+      await AuditLog.create({
+        adminUid: req.adminUser?.uid ?? "unknown",
+        adminEmail: req.adminUser?.email ?? null,
+        action: "PAYOUT_SETTLED",
+        entityType: "PAYOUT",
+        entityId: payoutId,
+        details: {
+          payoutId,
+          partnerUid: payout.partnerUid,
+          netPayoutPaise: payout.netPayoutPaise,
+          utr: payout.utr,
+        },
+        ip: req.ip ? String(req.ip) : null,
+      });
+
+      res.json({
+        data: {
+          payoutId,
+          status: "PAID",
+          utr: payout.utr,
+          paidAt: payout.paidAt,
+          message: "Payout settled successfully.",
+        },
+      });
+    } catch (err) {
+      res.status(500).json({ error: "Failed to settle payout." });
     }
   },
 );

@@ -768,8 +768,10 @@ router.post("/", requireAuth, async (req: AuthRequest, res: Response): Promise<v
   res.status(201).json({
     data: {
       id: booking.bookingId,
+      bookingId: booking.bookingId,
       status: booking.status,
       paymentStatus: booking.paymentStatus,
+      totalPaise: booking.totalPaise,
     },
   });
 });

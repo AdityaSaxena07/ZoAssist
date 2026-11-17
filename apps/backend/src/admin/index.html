@@ -208,13 +208,46 @@
 
     <!-- Tab 2: Bookings & Dispatch (NEW) -->
     <section id="tab-bookings" class="tab-section" style="display: none;">
+      <!-- Live Dispatch Telemetry Widget (Section 5.D) -->
+      <div class="stats-grid" style="margin-bottom: 20px;">
+        <div class="stat-card" style="border-left: 4px solid var(--amber);">
+          <div class="stat-label">Unassigned Waiting Dispatch</div>
+          <div class="stat-val" id="dispatch-unassigned-count" style="color: var(--amber);">-</div>
+          <div class="stat-sub">Needs immediate partner match</div>
+        </div>
+        <div class="stat-card" style="border-left: 4px solid var(--indigo);">
+          <div class="stat-label">Active 45s Offers In-Flight</div>
+          <div class="stat-val" id="dispatch-pending-offers-count" style="color: var(--indigo);">-</div>
+          <div class="stat-sub">Waiting on worker acceptance</div>
+        </div>
+        <div class="stat-card" style="border-left: 4px solid var(--emerald);">
+          <div class="stat-label">Specialists In-Flight</div>
+          <div class="stat-val" id="dispatch-active-jobs-count" style="color: var(--emerald);">-</div>
+          <div class="stat-sub">En-route / Arrived / In-Progress</div>
+        </div>
+      </div>
+
       <div class="table-card">
         <div class="table-header">
           <div>
             <div class="table-title">Customer Bookings & Operations Dispatch</div>
             <div class="table-desc">Real-time booking lifecycle, partner assignment, status transitions, and arrival tracking.</div>
           </div>
-          <button class="btn btn-outline" onclick="loadBookings()">↻ Refresh</button>
+          <div style="display: flex; gap: 8px;">
+            <button class="btn btn-outline" onclick="loadBookings(); loadDispatchOverview();">↻ Refresh</button>
+          </div>
+        </div>
+
+        <!-- Search and Filters Bar -->
+        <div style="display: flex; gap: 12px; margin-bottom: 16px; align-items: center; flex-wrap: wrap;">
+          <input type="text" id="booking-search-input" class="form-input" style="max-width: 320px;" placeholder="🔍 Search Booking ID, phone, customer..." oninput="debounceBookingSearch(this.value)">
+          <select id="booking-payment-filter" class="form-select" style="max-width: 200px;" onchange="loadBookings()">
+            <option value="ALL">All Payment Statuses</option>
+            <option value="PAID">Paid Only</option>
+            <option value="PASS_COVERED">Pass Covered</option>
+            <option value="PENDING">Pending Payment</option>
+            <option value="REFUNDED">Refunded</option>
+          </select>
         </div>
 
         <div class="filter-bar">
@@ -231,8 +264,9 @@
           <thead>
             <tr>
               <th>Booking ID</th>
+              <th>Customer</th>
               <th>Scheduled Slot</th>
-              <th>Locality / City</th>
+              <th>Doorstep Locality</th>
               <th>Selected Tasks</th>
               <th>Amount</th>
               <th>Status</th>
@@ -241,7 +275,7 @@
             </tr>
           </thead>
           <tbody id="bookings-tbody">
-            <tr><td colspan="8" style="text-align:center; padding: 24px; color: var(--muted);">Loading bookings...</td></tr>
+            <tr><td colspan="9" style="text-align:center; padding: 24px; color: var(--muted);">Loading bookings...</td></tr>
           </tbody>
         </table>
       </div>
@@ -253,26 +287,41 @@
         <div class="table-header">
           <div>
             <div class="table-title">Service Partner Specialist Roster</div>
-            <div class="table-desc">Verified background-checked specialists, skill matrix, and sector coverage.</div>
+            <div class="table-desc">Verified background-checked specialists, live duty availability, and sector coverage.</div>
           </div>
           <div style="display: flex; gap: 8px;">
             <button class="btn btn-primary" onclick="openAddPartnerModal()">+ Onboard Partner</button>
             <button class="btn btn-outline" onclick="loadPartners()">↻ Refresh</button>
           </div>
         </div>
+
+        <!-- Search and Duty Filters Bar -->
+        <div style="display: flex; gap: 12px; margin-bottom: 16px; align-items: center; flex-wrap: wrap;">
+          <input type="text" id="partner-search-input" class="form-input" style="max-width: 320px;" placeholder="🔍 Search specialist by name, phone, skill..." oninput="debouncePartnerSearch(this.value)">
+          <div class="filter-bar" style="margin-bottom: 0;">
+            <button class="filter-pill active" onclick="filterPartners('ALL', this)">All</button>
+            <button class="filter-pill" onclick="filterPartners('AVAILABLE', this)">🟢 Available</button>
+            <button class="filter-pill" onclick="filterPartners('BUSY', this)">🔵 Busy (Active Job)</button>
+            <button class="filter-pill" onclick="filterPartners('OFFLINE', this)">⚪ Offline</button>
+            <button class="filter-pill" onclick="filterPartnersStatus('UNDER_REVIEW', this)">⚠️ Under Review</button>
+            <button class="filter-pill" onclick="filterPartnersStatus('SUSPENDED', this)">🚫 Suspended</button>
+          </div>
+        </div>
+
         <table>
           <thead>
             <tr>
               <th>Specialist</th>
               <th>Phone</th>
               <th>Primary Skill</th>
-              <th>Service Zones</th>
+              <th>Live Duty State</th>
               <th>Verification Status</th>
+              <th>Pending Payout</th>
               <th>Actions</th>
             </tr>
           </thead>
           <tbody id="partners-tbody">
-            <tr><td colspan="6" style="text-align:center; padding: 24px; color: var(--muted);">Loading partners...</td></tr>
+            <tr><td colspan="7" style="text-align:center; padding: 24px; color: var(--muted);">Loading partners...</td></tr>
           </tbody>
         </table>
       </div>
@@ -689,6 +738,46 @@
           </tbody>
         </table>
       </div>
+
+      <!-- Specialist Payouts Ledger (TSK-065) -->
+      <div class="table-card" style="margin-top: 32px;">
+        <div class="table-header">
+          <div>
+            <div class="table-title">Specialist Payouts & Settlement Ledger</div>
+            <div class="table-desc">Aggregated net earnings batches (80% revenue split, 1% TDS), bank IFSC destinations, and bank UTR settlements.</div>
+          </div>
+          <div style="display: flex; gap: 8px;">
+            <button class="btn btn-primary" onclick="generatePayoutsBatch()">⚡ Generate Pending Payouts</button>
+            <button class="btn btn-outline" onclick="loadPayouts()">↻ Refresh</button>
+          </div>
+        </div>
+
+        <div class="filter-bar">
+          <button class="filter-pill active" onclick="filterPayouts('ALL', this)">All</button>
+          <button class="filter-pill" onclick="filterPayouts('PENDING', this)">Pending Bank Transfer</button>
+          <button class="filter-pill" onclick="filterPayouts('PAID', this)">Settled (PAID)</button>
+        </div>
+
+        <table>
+          <thead>
+            <tr>
+              <th>Payout ID</th>
+              <th>Specialist</th>
+              <th>Completed Jobs</th>
+              <th>Gross (₹)</th>
+              <th>TDS (₹)</th>
+              <th>Net Payout (₹)</th>
+              <th>Bank Account</th>
+              <th>Status</th>
+              <th>Settlement Reference</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody id="payouts-tbody">
+            <tr><td colspan="10" style="text-align:center; padding: 24px; color: var(--muted);">Loading specialist payouts...</td></tr>
+          </tbody>
+        </table>
+      </div>
     </section>
   </main>
 
@@ -902,6 +991,111 @@
       </div>
       <div class="modal-footer">
         <button class="btn btn-outline" onclick="closeModal('partner-kyc-modal')">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 360-degree Booking Dossier Modal (TSK-065) -->
+  <div class="modal-overlay" id="booking-dossier-modal">
+    <div class="modal-box" style="max-width: 680px;">
+      <div class="modal-header">
+        <div>
+          <div class="modal-title" id="dossier-booking-title">Booking Dossier #BK-000</div>
+          <div style="font-size: 11px; color: var(--muted);" id="dossier-created-time">Created timestamp</div>
+        </div>
+        <button class="btn btn-outline" onclick="closeModal('booking-dossier-modal')">✕</button>
+      </div>
+      <div class="modal-body" style="max-height: 75vh; overflow-y: auto;">
+        <!-- Status & Amount Banner -->
+        <div style="display: flex; justify-content: space-between; align-items: center; background: var(--surface); padding: 12px 16px; border-radius: 8px; margin-bottom: 16px; border: 1px solid var(--border);">
+          <div>
+            <div style="font-size: 11px; color: var(--muted); text-transform: uppercase; font-weight: 700;">Lifecycle Status</div>
+            <div id="dossier-status-pill" style="margin-top: 4px;">-</div>
+          </div>
+          <div>
+            <div style="font-size: 11px; color: var(--muted); text-transform: uppercase; font-weight: 700;">Payment Status</div>
+            <div id="dossier-payment-pill" style="margin-top: 4px;">-</div>
+          </div>
+          <div style="text-align: right;">
+            <div style="font-size: 11px; color: var(--muted); text-transform: uppercase; font-weight: 700;">Total Amount</div>
+            <div id="dossier-total-amount" style="font-size: 18px; font-weight: 800; color: var(--brand);">-</div>
+          </div>
+        </div>
+
+        <!-- Doorstep Location & Contact -->
+        <div style="margin-bottom: 16px;">
+          <div style="font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase; margin-bottom: 6px;">Customer & Doorstep Address</div>
+          <div style="background: white; border: 1px solid var(--border); border-radius: 8px; padding: 12px;">
+            <div style="display: flex; justify-content: space-between;">
+              <div style="font-weight: 700;" id="dossier-customer-name">Customer Name</div>
+              <div style="font-family: monospace;" id="dossier-customer-phone">+91 00000 00000</div>
+            </div>
+            <div style="margin-top: 6px; font-size: 13px;" id="dossier-full-address">Flat, Building, Locality</div>
+            <div style="margin-top: 4px; font-size: 12px; color: var(--muted);" id="dossier-instructions">Instructions: -</div>
+          </div>
+        </div>
+
+        <!-- Tasks & Items List -->
+        <div style="margin-bottom: 16px;">
+          <div style="font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase; margin-bottom: 6px;">Requested Service Items</div>
+          <div id="dossier-items-list" style="background: white; border: 1px solid var(--border); border-radius: 8px; padding: 12px; font-size: 13px;">
+            -
+          </div>
+        </div>
+
+        <!-- Assigned Specialist -->
+        <div style="margin-bottom: 16px;">
+          <div style="font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase; margin-bottom: 6px;">Assigned Specialist & Dispatch</div>
+          <div style="background: white; border: 1px solid var(--border); border-radius: 8px; padding: 12px;" id="dossier-specialist-box">
+            -
+          </div>
+        </div>
+
+        <!-- Linked Support Tickets -->
+        <div id="dossier-tickets-section" style="display: none; margin-bottom: 16px;">
+          <div style="font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase; margin-bottom: 6px;">Linked Support Issues</div>
+          <div id="dossier-tickets-box" style="background: #FEF3C7; border: 1px solid #FCD34D; border-radius: 8px; padding: 12px; font-size: 12px;">
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer" style="display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px;">
+        <div style="display: flex; gap: 8px;">
+          <button class="btn btn-primary" id="dossier-btn-auto-assign" onclick="executeAutoDispatchFromDossier()">⚡ Auto-Dispatch</button>
+          <button class="btn btn-outline" id="dossier-btn-manual-assign" onclick="openDispatchModalFromDossier()">Manual Assign</button>
+          <button class="btn btn-outline" id="dossier-btn-unassign" onclick="executeUnassignFromDossier()">Release Specialist</button>
+        </div>
+        <div style="display: flex; gap: 8px;">
+          <button class="btn btn-danger" id="dossier-btn-refund" onclick="executeRefundFromDossier()">Issue Refund</button>
+          <button class="btn btn-outline" onclick="closeModal('booking-dossier-modal')">Close</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Settle Payout Modal (TSK-065) -->
+  <div class="modal-overlay" id="settle-payout-modal">
+    <div class="modal-box">
+      <div class="modal-header">
+        <div class="modal-title">Record Bank Settlement (UTR)</div>
+        <button class="btn btn-outline" onclick="closeModal('settle-payout-modal')">✕</button>
+      </div>
+      <div class="modal-body">
+        <input type="hidden" id="settle-payout-id">
+        <div style="background: var(--surface); padding: 12px; border-radius: 8px; margin-bottom: 16px;">
+          <div style="font-size: 11px; color: var(--muted);">Specialist Destination</div>
+          <div style="font-weight: 700; margin-top: 2px;" id="settle-payout-partner-label">-</div>
+          <div style="font-size: 12px; color: var(--muted);" id="settle-payout-bank-label">A/C: - • IFSC: -</div>
+          <div style="font-size: 16px; font-weight: 800; color: var(--emerald); margin-top: 6px;" id="settle-payout-amount-label">₹0</div>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Bank UTR Transaction Reference</label>
+          <input type="text" id="settle-payout-utr-input" class="form-input" placeholder="e.g. UTR-20261118-0987654321">
+          <div class="form-hint">Enter the transaction identifier confirmed by your banking portal.</div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-outline" onclick="closeModal('settle-payout-modal')">Cancel</button>
+        <button class="btn btn-primary" onclick="confirmSettlePayout()">Confirm Settlement</button>
       </div>
     </div>
   </div>
@@ -1160,14 +1354,14 @@
       event.target.classList.add("active");
 
       if (tabId === "catalogue") loadCatalogue();
-      if (tabId === "bookings") loadBookings();
+      if (tabId === "bookings") { loadBookings(); loadDispatchOverview(); }
       if (tabId === "partners") loadPartners();
       if (tabId === "promotions") { loadCoupons(); loadBanners(); }
       if (tabId === "sessions") loadDeviceSessions();
       if (tabId === "plans") { loadPlans(); loadSubscriptions(); }
       if (tabId === "areas") loadStatesAndAreas();
       if (tabId === "bundles") loadBundles();
-      if (tabId === "finance") { loadFinanceSummary(); loadPayments(); }
+      if (tabId === "finance") { loadFinanceSummary(); loadPayments(); loadPayouts(); }
       if (tabId === "audit") loadAuditLogs();
       if (tabId === "support") { loadSupportTickets(); loadCustomerReviews(); }
     }
@@ -1177,14 +1371,15 @@
         const res = await fetch("/v1/admin/overview", { headers: HEADERS });
         const json = await res.json();
         if (json.data) {
-          document.getElementById("stat-total-services").innerText = json.data.servicesCount;
-          document.getElementById("stat-live-services").innerText = json.data.activeServicesCount + " bookable";
-          document.getElementById("stat-bookings-count").innerText = json.data.bookingsCount ?? 0;
-          document.getElementById("stat-revenue-inr").innerText = "₹" + Math.round((json.data.totalRevenuePaise ?? 0) / 100);
-          document.getElementById("stat-partners-count").innerText = json.data.partnersCount ?? 0;
-          document.getElementById("stat-audit-count").innerText = json.data.logsCount;
+          const d = json.data;
+          document.getElementById("stat-total-services").innerText = d.servicesCount;
+          document.getElementById("stat-live-services").innerText = d.activeServicesCount + " bookable";
+          document.getElementById("stat-bookings-count").innerText = d.bookingsCount ?? 0;
+          document.getElementById("stat-revenue-inr").innerText = "₹" + Math.round((d.totalRevenuePaise ?? 0) / 100).toLocaleString('en-IN');
+          document.getElementById("stat-partners-count").innerText = d.partnersCount ?? 0;
+          document.getElementById("stat-audit-count").innerText = d.logsCount;
           if (document.getElementById("stat-areas-count")) {
-            document.getElementById("stat-areas-count").innerText = json.data.areasCount ?? 0;
+            document.getElementById("stat-areas-count").innerText = d.areasCount ?? 0;
           }
         }
       } catch (err) {
@@ -1193,25 +1388,74 @@
     }
 
     /* ── Bookings & Dispatch ── */
-    async function loadBookings(statusFilter) {
-      const tbody = document.getElementById("bookings-tbody");
-      tbody.innerHTML = '<tr><td colspan="8" style="text-align:center; padding: 20px;">Fetching bookings...</td></tr>';
+    let currentBookingStatusFilter = 'ALL';
+    let bookingSearchQuery = '';
+    let bookingSearchTimeout = null;
+    let activeDossierBookingId = null;
+
+    function debounceBookingSearch(val) {
+      clearTimeout(bookingSearchTimeout);
+      bookingSearchQuery = (val || '').trim();
+      bookingSearchTimeout = setTimeout(() => {
+        loadBookings();
+      }, 300);
+    }
+
+    function filterBookings(status, btn) {
+      document.querySelectorAll("#tab-bookings .filter-pill").forEach(p => p.classList.remove("active"));
+      if (btn) btn.classList.add("active");
+      currentBookingStatusFilter = status;
+      loadBookings();
+    }
+
+    async function loadDispatchOverview() {
       try {
-        const url = statusFilter && statusFilter !== 'ALL' ? `/v1/admin/bookings?status=${statusFilter}` : '/v1/admin/bookings';
+        const res = await fetch("/v1/admin/dispatch/overview", { headers: HEADERS });
+        const json = await res.json();
+        if (json.data) {
+          const d = json.data;
+          const uEl = document.getElementById("dispatch-unassigned-count");
+          const pEl = document.getElementById("dispatch-pending-offers-count");
+          const aEl = document.getElementById("dispatch-active-jobs-count");
+          if (uEl) uEl.innerText = d.unassignedCount ?? 0;
+          if (pEl) pEl.innerText = d.pendingOffersCount ?? 0;
+          if (aEl) aEl.innerText = d.activeJobsCount ?? 0;
+        }
+      } catch (err) {
+        console.error("Failed to load dispatch telemetry:", err);
+      }
+    }
+
+    async function loadBookings(statusFilter) {
+      if (statusFilter !== undefined && statusFilter !== null) currentBookingStatusFilter = statusFilter;
+      const paymentFilter = document.getElementById("booking-payment-filter")?.value || 'ALL';
+      const tbody = document.getElementById("bookings-tbody");
+      tbody.innerHTML = '<tr><td colspan="9" style="text-align:center; padding: 20px;">Fetching bookings...</td></tr>';
+      try {
+        let url = `/v1/admin/bookings?limit=50`;
+        if (currentBookingStatusFilter && currentBookingStatusFilter !== 'ALL') {
+          url += `&status=${encodeURIComponent(currentBookingStatusFilter)}`;
+        }
+        if (paymentFilter && paymentFilter !== 'ALL') {
+          url += `&paymentStatus=${encodeURIComponent(paymentFilter)}`;
+        }
+        if (bookingSearchQuery) {
+          url += `&search=${encodeURIComponent(bookingSearchQuery)}`;
+        }
         const res = await fetch(url, { headers: HEADERS });
         const json = await res.json();
         tbody.innerHTML = "";
         bookingsCache = json.data || [];
 
         if (bookingsCache.length === 0) {
-          tbody.innerHTML = '<tr><td colspan="8" style="text-align:center; padding: 24px; color: var(--muted);">No bookings found for this filter.</td></tr>';
+          tbody.innerHTML = '<tr><td colspan="9" style="text-align:center; padding: 24px; color: var(--muted);">No bookings found for this filter.</td></tr>';
           return;
         }
 
         bookingsCache.forEach(b => {
           const tr = document.createElement("tr");
-          const totalInr = Math.round(b.totalPaise / 100);
-          const tasksText = (b.items || []).map(i => `${i.serviceName} (${i.taskOptionName} x${i.qty})`).join(", ");
+          const totalInr = Math.round((b.totalPaise || 0) / 100);
+          const tasksText = (b.items || []).map(i => `${escapeHtml(i.serviceName)} (${escapeHtml(i.taskOptionName || '')} x${i.qty})`).join(", ");
           
           let statusBadgeClass = "badge-draft";
           if (b.status === "CONFIRMED") statusBadgeClass = "badge-live";
@@ -1221,45 +1465,213 @@
           if (b.status === "COMPLETED") statusBadgeClass = "badge-model";
           if (b.status === "CANCELLED") statusBadgeClass = "badge-rose";
 
+          const isUnassigned = !b.assignedPartner || !b.assignedPartner.partnerUid;
+
           tr.innerHTML = `
             <td>
-              <div style="font-weight: 700; font-family: monospace;">#${b.bookingId}</div>
+              <div style="font-weight: 700; font-family: monospace;">#${escapeHtml(b.bookingId)}</div>
               <div style="font-size: 11px; color: var(--muted);">${new Date(b.createdAt).toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'})}</div>
             </td>
             <td>
-              <div style="font-weight: 600;">${b.scheduledDate}</div>
-              <div style="font-size: 11px; color: var(--muted);">${b.scheduledWindowStart} - ${b.scheduledWindowEnd}</div>
+              <div style="font-weight: 600;">${escapeHtml(b.contactName || b.customerUid || 'Customer')}</div>
+              <div style="font-size: 11px; color: var(--muted);">${escapeHtml(b.contactPhone || '')}</div>
             </td>
             <td>
-              <div>${b.address?.locality || 'Greater Noida'}</div>
-              <div style="font-size: 11px; color: var(--muted);">${b.address?.city || 'Greater Noida'}</div>
+              <div style="font-weight: 600;">${escapeHtml(b.scheduledDate || '-')}</div>
+              <div style="font-size: 11px; color: var(--muted);">${escapeHtml(b.scheduledWindowStart || '')} - ${escapeHtml(b.scheduledWindowEnd || '')}</div>
             </td>
-            <td style="max-width: 220px; font-size: 12px;">${tasksText}</td>
+            <td>
+              <div>${escapeHtml(b.address?.locality || 'Greater Noida')}</div>
+              <div style="font-size: 11px; color: var(--muted);">${escapeHtml(b.address?.societyOrBuilding || b.address?.city || 'Greater Noida')}</div>
+            </td>
+            <td style="max-width: 200px; font-size: 12px;">${tasksText}</td>
             <td><strong>₹${totalInr}</strong></td>
-            <td><span class="badge ${statusBadgeClass}">${b.status}</span></td>
+            <td><span class="badge ${statusBadgeClass}">${escapeHtml(b.status)}</span></td>
             <td>
-              ${b.assignedPartner?.name 
-                ? `<div><strong>${b.assignedPartner.name}</strong></div><div style="font-size: 11px; color: var(--emerald);">★ ${b.assignedPartner.rating || 4.9} • Verified</div>` 
+              ${!isUnassigned 
+                ? `<div><strong>${escapeHtml(b.assignedPartner.name)}</strong></div><div style="font-size: 11px; color: var(--emerald);">★ ${b.assignedPartner.rating || 4.9} • Verified</div>` 
                 : `<span style="color: var(--amber); font-weight: 600; font-size: 12px;">Unassigned</span>`}
             </td>
             <td>
-              <div style="display: flex; gap: 6px;">
-                <button class="btn btn-primary btn-sm" onclick="openDispatchModal('${b.bookingId}')">Dispatch</button>
-                <button class="btn btn-outline btn-sm" onclick="openStatusModal('${b.bookingId}', '${b.status}')">Status</button>
+              <div style="display: flex; gap: 4px; flex-wrap: wrap;">
+                <button class="btn btn-outline btn-sm" onclick="openBookingDossier('${escapeHtml(b.bookingId)}')">Dossier</button>
+                ${isUnassigned ? `<button class="btn btn-primary btn-sm" onclick="executeAutoDispatch('${escapeHtml(b.bookingId)}')">⚡ Auto</button>` : ''}
+                <button class="btn btn-outline btn-sm" onclick="openStatusModal('${escapeHtml(b.bookingId)}', '${escapeHtml(b.status)}')">Status</button>
               </div>
             </td>
           `;
           tbody.appendChild(tr);
         });
       } catch (err) {
-        tbody.innerHTML = `<tr><td colspan="8" style="color: var(--rose);">Error: ${err.message}</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="9" style="color: var(--rose);">Error: ${escapeHtml(err.message)}</td></tr>`;
       }
     }
 
-    function filterBookings(status, btn) {
-      document.querySelectorAll(".filter-pill").forEach(p => p.classList.remove("active"));
-      btn.classList.add("active");
-      loadBookings(status);
+    async function openBookingDossier(bookingId) {
+      activeDossierBookingId = bookingId;
+      const modal = document.getElementById("booking-dossier-modal");
+      if (!modal) return;
+      modal.classList.add("open");
+
+      document.getElementById("dossier-booking-title").innerText = `Booking Dossier #${bookingId}`;
+      document.getElementById("dossier-created-time").innerText = "Loading dossier details...";
+      document.getElementById("dossier-items-list").innerHTML = "Loading...";
+      document.getElementById("dossier-specialist-box").innerHTML = "Loading...";
+
+      try {
+        const res = await fetch(`/v1/admin/bookings/${bookingId}`, { headers: HEADERS });
+        const json = await res.json();
+        if (!res.ok || !json.data) throw new Error(json.error || "Failed to load booking dossier.");
+
+        const { booking, assignment, payment, supportTickets } = json.data;
+        const b = booking || {};
+
+        document.getElementById("dossier-booking-title").innerText = `Booking Dossier #${b.bookingId}`;
+        document.getElementById("dossier-created-time").innerText = `Created: ${new Date(b.createdAt).toLocaleString()}`;
+
+        let statusBadgeClass = "badge-draft";
+        if (b.status === "CONFIRMED") statusBadgeClass = "badge-live";
+        if (b.status === "PARTNER_ASSIGNED") statusBadgeClass = "badge-blue";
+        if (b.status === "PARTNER_EN_ROUTE") statusBadgeClass = "badge-purple";
+        if (b.status === "IN_PROGRESS") statusBadgeClass = "badge-blue";
+        if (b.status === "COMPLETED") statusBadgeClass = "badge-model";
+        if (b.status === "CANCELLED") statusBadgeClass = "badge-rose";
+
+        document.getElementById("dossier-status-pill").innerHTML = `<span class="badge ${statusBadgeClass}">${escapeHtml(b.status)}</span>`;
+
+        let payBadgeClass = "badge-draft";
+        if (b.paymentStatus === "PAID" || b.paymentStatus === "CAPTURED") payBadgeClass = "badge-live";
+        if (b.paymentStatus === "REFUNDED") payBadgeClass = "badge-rose";
+        document.getElementById("dossier-payment-pill").innerHTML = `<span class="badge ${payBadgeClass}">${escapeHtml(b.paymentStatus || 'PENDING')}</span>`;
+
+        document.getElementById("dossier-total-amount").innerText = `₹${Math.round((b.totalPaise || 0) / 100)}`;
+        document.getElementById("dossier-customer-name").innerText = b.contactName || b.customerUid || 'Customer';
+        document.getElementById("dossier-customer-phone").innerText = b.contactPhone || '-';
+
+        const addr = b.address || {};
+        document.getElementById("dossier-full-address").innerText = `${addr.flatOrHouse || ''} ${addr.societyOrBuilding || ''}, ${addr.locality || ''}, ${addr.city || 'Greater Noida'}`;
+        document.getElementById("dossier-instructions").innerText = `Instructions: ${addr.instructions || 'None provided'}`;
+
+        const itemsHtml = (b.items || []).map(i => `
+          <div style="display: flex; justify-content: space-between; padding: 4px 0; border-bottom: 1px dashed var(--line);">
+            <span><strong>${escapeHtml(i.serviceName)}</strong> (${escapeHtml(i.taskOptionName || '')}) x${i.qty}</span>
+            <span>₹${Math.round((i.totalPricePaise || 0) / 100)}</span>
+          </div>
+        `).join("");
+        document.getElementById("dossier-items-list").innerHTML = itemsHtml || "<div>No items specified</div>";
+
+        const specBox = document.getElementById("dossier-specialist-box");
+        const btnAuto = document.getElementById("dossier-btn-auto-assign");
+        const btnUnassign = document.getElementById("dossier-btn-unassign");
+        const btnRefund = document.getElementById("dossier-btn-refund");
+
+        if (b.assignedPartner && b.assignedPartner.partnerUid) {
+          specBox.innerHTML = `
+            <div style="display: flex; justify-content: space-between; align-items: center;">
+              <div>
+                <div style="font-weight: 700; font-size: 14px;">${escapeHtml(b.assignedPartner.name || 'Assigned Specialist')}</div>
+                <div style="font-size: 12px; color: var(--muted); font-family: monospace;">UID: ${escapeHtml(b.assignedPartner.partnerUid)} • Phone: ${escapeHtml(b.assignedPartner.phone || '-')}</div>
+                <div style="font-size: 11px; color: var(--emerald); margin-top: 2px;">★ ${b.assignedPartner.rating || 4.9} Rating • Verified Background Checked</div>
+              </div>
+              <span class="badge badge-live">Active Assignment</span>
+            </div>
+          `;
+          if (btnAuto) btnAuto.style.display = "none";
+          if (btnUnassign) btnUnassign.style.display = "inline-block";
+        } else {
+          specBox.innerHTML = `
+            <div style="display: flex; justify-content: space-between; align-items: center;">
+              <div style="color: var(--amber); font-weight: 600;">No specialist currently assigned. Waiting in dispatch queue.</div>
+              <span class="badge badge-draft">Unassigned</span>
+            </div>
+          `;
+          if (btnAuto) btnAuto.style.display = "inline-block";
+          if (btnUnassign) btnUnassign.style.display = "none";
+        }
+
+        const tSection = document.getElementById("dossier-tickets-section");
+        const tBox = document.getElementById("dossier-tickets-box");
+        if (supportTickets && supportTickets.length > 0) {
+          tSection.style.display = "block";
+          tBox.innerHTML = supportTickets.map(t => `
+            <div style="padding: 4px 0; border-bottom: 1px dashed #FCD34D;">
+              <strong>#${escapeHtml(t.ticketId)}</strong>: ${escapeHtml(t.subject)} 
+              <span class="badge badge-amber" style="font-size: 10px;">${escapeHtml(t.status)}</span>
+            </div>
+          `).join("");
+        } else {
+          tSection.style.display = "none";
+        }
+
+        if (btnRefund) {
+          const hasCaptured = payment && (payment.status === "CAPTURED" || b.paymentStatus === "PAID" || b.paymentStatus === "CAPTURED");
+          btnRefund.style.display = hasCaptured ? "inline-block" : "none";
+        }
+      } catch (err) {
+        alert("Failed to load booking dossier: " + err.message);
+      }
+    }
+
+    async function executeAutoDispatch(bookingId) {
+      if (!confirm(`Trigger auto-dispatch concentric expansion (<3km, 3-7km, 7-15km) for booking #${bookingId}?`)) return;
+      try {
+        const res = await fetch(`/v1/admin/bookings/${bookingId}/auto-assign`, {
+          method: "POST",
+          headers: HEADERS,
+        });
+        const json = await res.json();
+        if (!res.ok) throw new Error(json.error || "Auto-dispatch failed");
+        showToast(`Assigned booking #${bookingId} to ${json.data.assignedPartnerName}!`);
+        loadBookings();
+        loadDispatchOverview();
+        loadOverview();
+        if (activeDossierBookingId === bookingId) {
+          openBookingDossier(bookingId);
+        }
+      } catch (err) {
+        alert("Auto-dispatch error: " + err.message);
+      }
+    }
+
+    async function executeUnassign(bookingId) {
+      if (!confirm(`Release specialist from booking #${bookingId}? This resets booking to CONFIRMED for redispatch.`)) return;
+      try {
+        const res = await fetch(`/v1/admin/bookings/${bookingId}/unassign`, {
+          method: "POST",
+          headers: HEADERS,
+        });
+        const json = await res.json();
+        if (!res.ok) throw new Error(json.error || "Unassign failed");
+        showToast(`Specialist released from #${bookingId}. Ready for redispatch.`);
+        loadBookings();
+        loadDispatchOverview();
+        loadOverview();
+        if (activeDossierBookingId === bookingId) {
+          openBookingDossier(bookingId);
+        }
+      } catch (err) {
+        alert("Unassign error: " + err.message);
+      }
+    }
+
+    function executeAutoDispatchFromDossier() {
+      if (activeDossierBookingId) executeAutoDispatch(activeDossierBookingId);
+    }
+
+    function openDispatchModalFromDossier() {
+      if (activeDossierBookingId) openDispatchModal(activeDossierBookingId);
+    }
+
+    function executeUnassignFromDossier() {
+      if (activeDossierBookingId) executeUnassign(activeDossierBookingId);
+    }
+
+    function executeRefundFromDossier() {
+      if (activeDossierBookingId) {
+        executeAdminRefund(activeDossierBookingId).then(success => {
+          if (success) openBookingDossier(activeDossierBookingId);
+        });
+      }
     }
 
     async function openDispatchModal(bookingId) {
@@ -1309,7 +1721,11 @@
         closeModal("dispatch-modal");
         showToast(`Dispatched booking #${bookingId} to ${partner?.fullName}!`);
         await loadBookings();
+        await loadDispatchOverview();
         await loadOverview();
+        if (activeDossierBookingId === bookingId) {
+          openBookingDossier(bookingId);
+        }
       } catch (err) {
         alert("Failed to dispatch: " + err.message);
       }
@@ -1339,45 +1755,115 @@
         closeModal("status-modal");
         showToast(`Updated booking #${bookingId} status to ${status}!`);
         await loadBookings();
+        await loadDispatchOverview();
         await loadOverview();
+        if (activeDossierBookingId === bookingId) {
+          openBookingDossier(bookingId);
+        }
       } catch (err) {
         alert("Failed to update status: " + err.message);
       }
     }
 
     /* ── Partners Roster ── */
+    let currentPartnerDutyFilter = 'ALL';
+    let currentPartnerStatusFilter = 'ALL';
+    let partnerSearchQuery = '';
+    let partnerSearchTimeout = null;
+
+    function debouncePartnerSearch(val) {
+      clearTimeout(partnerSearchTimeout);
+      partnerSearchQuery = (val || '').trim();
+      partnerSearchTimeout = setTimeout(() => {
+        loadPartners();
+      }, 300);
+    }
+
+    function filterPartners(dutyState, btn) {
+      document.querySelectorAll("#tab-partners .filter-pill").forEach(p => p.classList.remove("active"));
+      if (btn) btn.classList.add("active");
+      currentPartnerDutyFilter = dutyState;
+      currentPartnerStatusFilter = 'ALL';
+      loadPartners();
+    }
+
+    function filterPartnersStatus(status, btn) {
+      document.querySelectorAll("#tab-partners .filter-pill").forEach(p => p.classList.remove("active"));
+      if (btn) btn.classList.add("active");
+      currentPartnerStatusFilter = status;
+      currentPartnerDutyFilter = 'ALL';
+      loadPartners();
+    }
+
     async function loadPartners() {
       const tbody = document.getElementById("partners-tbody");
-      tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; padding: 20px;">Fetching partners...</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; padding: 20px;">Fetching partners...</td></tr>';
       try {
         const res = await fetch("/v1/admin/partners", { headers: HEADERS });
         const json = await res.json();
         tbody.innerHTML = "";
         partnersCache = json.data || [];
 
-        partnersCache.forEach(p => {
+        let filtered = partnersCache;
+        if (currentPartnerDutyFilter && currentPartnerDutyFilter !== 'ALL') {
+          filtered = filtered.filter(p => p.dutyState === currentPartnerDutyFilter);
+        }
+        if (currentPartnerStatusFilter && currentPartnerStatusFilter !== 'ALL') {
+          filtered = filtered.filter(p => p.verificationStatus === currentPartnerStatusFilter);
+        }
+        if (partnerSearchQuery) {
+          const q = partnerSearchQuery.toLowerCase();
+          filtered = filtered.filter(p => 
+            (p.fullName && p.fullName.toLowerCase().includes(q)) ||
+            (p.phone && p.phone.includes(q)) ||
+            (p.primaryService && p.primaryService.toLowerCase().includes(q)) ||
+            (p.uid && p.uid.toLowerCase().includes(q))
+          );
+        }
+
+        if (filtered.length === 0) {
+          tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; padding: 24px; color: var(--muted);">No specialists match this filter.</td></tr>';
+          return;
+        }
+
+        filtered.forEach(p => {
           const tr = document.createElement("tr");
           const isApproved = p.verificationStatus === "APPROVED";
+          let dutyBadge = "badge-draft";
+          let dutyLabel = "⚪ Offline";
+          if (p.dutyState === "AVAILABLE") {
+            dutyBadge = "badge-live";
+            dutyLabel = "🟢 Available";
+          } else if (p.dutyState === "BUSY") {
+            dutyBadge = "badge-blue";
+            dutyLabel = "🔵 Busy (" + (p.activeAssignment?.bookingId ? '#' + p.activeAssignment.bookingId : 'Active Job') + ")";
+          }
+
+          const pendingPayoutInr = Math.round((p.pendingPayoutPaise || 0) / 100);
+
           tr.innerHTML = `
             <td>
-              <div style="font-weight: 700;">${p.fullName}</div>
-              <div style="font-size: 11px; color: var(--muted); font-family: monospace;">UID: ${p.uid}</div>
+              <div style="font-weight: 700;">${escapeHtml(p.fullName)}</div>
+              <div style="font-size: 11px; color: var(--muted); font-family: monospace;">UID: ${escapeHtml(p.uid)}</div>
             </td>
-            <td>${p.phone}</td>
-            <td><span class="badge badge-model">${p.primaryService}</span></td>
-            <td style="font-size: 12px;">${(p.zones || []).join(", ")}</td>
-            <td><span class="badge ${isApproved ? 'badge-live' : 'badge-draft'}">${p.verificationStatus}</span></td>
+            <td>${escapeHtml(p.phone)}</td>
+            <td><span class="badge badge-model">${escapeHtml(p.primaryService)}</span></td>
+            <td><span class="badge ${dutyBadge}">${dutyLabel}</span></td>
+            <td><span class="badge ${isApproved ? 'badge-live' : (p.verificationStatus === 'SUSPENDED' ? 'badge-rose' : 'badge-draft')}">${escapeHtml(p.verificationStatus)}</span></td>
+            <td><strong>₹${pendingPayoutInr}</strong></td>
             <td>
-              <button class="btn btn-outline btn-sm" onclick="openPartnerKycModal('${p.uid}')" style="margin-right: 4px;">KYC Dossier</button>
-              <button class="btn btn-outline btn-sm" onclick="togglePartnerVerify('${p.uid}', '${isApproved ? 'SUSPENDED' : 'APPROVED'}')">
-                ${isApproved ? 'Suspend' : 'Approve'}
-              </button>
+              <div style="display: flex; gap: 4px;">
+                <button class="btn btn-outline btn-sm" onclick="openPartnerKycModal('${escapeHtml(p.uid)}')">KYC Dossier</button>
+                <button class="btn btn-outline btn-sm" onclick="togglePartnerVerify('${escapeHtml(p.uid)}', '${isApproved ? 'SUSPENDED' : 'APPROVED'}')">
+                  ${isApproved ? 'Suspend' : 'Approve'}
+                </button>
+              </div>
             </td>
           `;
           tbody.appendChild(tr);
         });
       } catch (err) {
-        tbody.innerHTML = `<tr><td colspan="6" style="color: var(--rose);">Error: ${err.message}</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="7" style="color: var(--rose);">Error: ${escapeHtml(err.message)}</td></tr>`;
       }
     }
 
@@ -2258,8 +2744,12 @@
 
           const date = new Date(t.createdAt).toLocaleDateString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
+          const linkedBookingHtml = t.linkedBooking
+            ? `<br><span style="font-size: 11px; color: var(--brand); font-weight: 600;">Booking #${escapeHtml(t.linkedBooking.bookingId)} (${escapeHtml(t.linkedBooking.status)} • ₹${Math.round((t.linkedBooking.totalPaise || 0) / 100)})</span>`
+            : (t.bookingId ? `<br><span style="font-size: 11px; color: var(--muted);">Ref: #${escapeHtml(t.bookingId)}</span>` : "");
+
           tr.innerHTML = `
-            <td><strong>#${escapeHtml(t.ticketId)}</strong>${t.bookingId ? `<br><span style="font-size: 11px; color: var(--muted);">Ref: #${escapeHtml(t.bookingId)}</span>` : ""}</td>
+            <td><strong>#${escapeHtml(t.ticketId)}</strong>${linkedBookingHtml}</td>
             <td><strong>${escapeHtml(t.customerName || "Customer")}</strong><br><span style="font-size: 11px; color: var(--muted);">${escapeHtml(t.customerPhone || t.customerUid)}</span></td>
             <td><span class="badge badge-model">${escapeHtml(t.category)}</span></td>
             <td><strong>${escapeHtml(t.subject)}</strong><br><span style="font-size: 12px; color: var(--muted);">${escapeHtml(t.description)}</span>${t.resolutionNote ? `<br><span style="font-size: 11px; color: var(--teal); font-weight: 600;">Note: ${escapeHtml(t.resolutionNote)}</span>` : ""}</td>
@@ -2466,6 +2956,122 @@
       } catch (err) {
         alert("Refund failed: " + err.message);
         return false;
+      }
+    }
+
+    /* ── Specialist Payouts Ledger & Settlement (TSK-065) ── */
+    let currentPayoutStatusFilter = 'ALL';
+
+    function filterPayouts(status, btn) {
+      document.querySelectorAll("#tab-finance .filter-bar button").forEach(p => p.classList.remove("active"));
+      if (btn) btn.classList.add("active");
+      currentPayoutStatusFilter = status;
+      loadPayouts(status);
+    }
+
+    async function loadPayouts(statusFilter) {
+      const tbody = document.getElementById("payouts-tbody");
+      if (!tbody) return;
+      tbody.innerHTML = '<tr><td colspan="10" style="text-align:center; padding: 24px; color: var(--muted);">Loading specialist payouts...</td></tr>';
+      const status = statusFilter ?? currentPayoutStatusFilter;
+      let url = `/v1/admin/payouts?limit=50`;
+      if (status && status !== 'ALL') {
+        url += `&status=${encodeURIComponent(status)}`;
+      }
+      try {
+        const res = await fetch(url, { headers: HEADERS });
+        const json = await res.json();
+        tbody.innerHTML = "";
+        const payouts = json.data || [];
+
+        if (payouts.length === 0) {
+          tbody.innerHTML = '<tr><td colspan="10" style="text-align:center; padding: 24px; color: var(--muted);">No payout records found for this filter.</td></tr>';
+          return;
+        }
+
+        payouts.forEach(po => {
+          const tr = document.createElement("tr");
+          const grossInr = ((po.grossAmountPaise || 0) / 100).toFixed(2);
+          const tdsInr = ((po.tdsPaise || 0) / 100).toFixed(2);
+          const netInr = ((po.netAmountPaise || 0) / 100).toFixed(2);
+          const isPaid = po.status === "PAID";
+          const statusBadge = isPaid ? "badge-live" : "badge-amber";
+
+          const bankInfo = po.bankDetails 
+            ? `${escapeHtml(po.bankDetails.bankName || 'Bank')} (A/C: ...${escapeHtml(po.bankDetails.accountNumberMasked || po.bankDetails.maskedAccountNumber || 'XXXX')})<br><span style="font-size:11px;color:var(--muted);font-family:monospace;">IFSC: ${escapeHtml(po.bankDetails.ifsc || '-')}</span>`
+            : `<span style="color:var(--muted);">No bank KYC</span>`;
+
+          const settleAction = isPaid
+            ? `<span style="color: var(--emerald); font-size: 12px; font-weight: 600;">✓ Settled</span>`
+            : `<button class="btn btn-primary btn-sm" onclick="openSettlePayoutModal('${escapeHtml(po.payoutId)}', '${escapeHtml((po.partnerName || po.partnerUid || '').replace(/'/g, "\\'"))}', '${escapeHtml((po.bankDetails?.bankName || 'Bank').replace(/'/g, "\\'"))}', '${escapeHtml((po.bankDetails?.ifsc || '-').replace(/'/g, "\\'"))}', '${netInr}')">Settle Bank UTR</button>`;
+
+          tr.innerHTML = `
+            <td><strong style="font-family: monospace;">#${escapeHtml(po.payoutId)}</strong></td>
+            <td>
+              <div><strong>${escapeHtml(po.partnerName || po.partnerUid)}</strong></div>
+              <div style="font-size: 11px; color: var(--muted); font-family: monospace;">${escapeHtml(po.partnerUid)}</div>
+            </td>
+            <td style="text-align: center;"><strong>${(po.bookingIds || []).length}</strong></td>
+            <td>₹${grossInr}</td>
+            <td style="color: var(--rose);">₹${tdsInr}</td>
+            <td><strong style="color: var(--emerald);">₹${netInr}</strong></td>
+            <td style="font-size: 12px;">${bankInfo}</td>
+            <td><span class="badge ${statusBadge}">${escapeHtml(po.status)}</span></td>
+            <td style="font-family: monospace; font-size: 11px;">${escapeHtml(po.settlementRef || '-')}</td>
+            <td>${settleAction}</td>
+          `;
+          tbody.appendChild(tr);
+        });
+      } catch (err) {
+        tbody.innerHTML = `<tr><td colspan="10" style="color: var(--rose);">Error loading payouts: ${escapeHtml(err.message)}</td></tr>`;
+      }
+    }
+
+    async function generatePayoutsBatch() {
+      if (!confirm("Generate payouts for all eligible completed bookings without prior payouts? This calculates 80% specialist earnings with 1% TDS.")) return;
+      try {
+        const res = await fetch("/v1/admin/payouts/generate", {
+          method: "POST",
+          headers: HEADERS,
+        });
+        const json = await res.json();
+        if (!res.ok) throw new Error(json.error || "Batch generation failed");
+        showToast(`Generated ${json.count || 0} specialist payouts (Total: ₹${Math.round((json.totalNetPaise || 0) / 100)})`);
+        loadPayouts();
+        loadOverview();
+      } catch (err) {
+        alert("Failed to generate payouts: " + err.message);
+      }
+    }
+
+    function openSettlePayoutModal(payoutId, partnerName, bank, ifsc, netAmount) {
+      document.getElementById("settle-payout-id").value = payoutId;
+      document.getElementById("settle-payout-partner-label").innerText = partnerName;
+      document.getElementById("settle-payout-bank-label").innerText = `Bank: ${bank} • IFSC: ${ifsc}`;
+      document.getElementById("settle-payout-amount-label").innerText = `₹${netAmount}`;
+      document.getElementById("settle-payout-utr-input").value = "";
+      document.getElementById("settle-payout-modal").classList.add("open");
+    }
+
+    async function confirmSettlePayout() {
+      const payoutId = document.getElementById("settle-payout-id").value;
+      const utr = document.getElementById("settle-payout-utr-input").value.trim();
+      if (!utr) return alert("Please enter the bank UTR reference number.");
+
+      try {
+        const res = await fetch(`/v1/admin/payouts/${payoutId}/settle`, {
+          method: "POST",
+          headers: HEADERS,
+          body: JSON.stringify({ settlementRef: utr }),
+        });
+        const json = await res.json();
+        if (!res.ok) throw new Error(json.error || "Failed to settle payout");
+        closeModal("settle-payout-modal");
+        showToast(`Payout #${payoutId} settled with UTR: ${utr}!`);
+        loadPayouts();
+        loadOverview();
+      } catch (err) {
+        alert("Settlement error: " + err.message);
       }
     }
 

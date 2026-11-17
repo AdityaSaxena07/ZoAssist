@@ -59,9 +59,10 @@ export async function seedCleanDemoData(options?: { quiet?: boolean }): Promise<
     "assignedPartner.partnerUid": { $ne: null, $exists: true },
   }).sort({ createdAt: -1 });
 
-  const seenPartners = new Set<string>();
+  const seenPartners = new Set<string>(["partner-rajesh-02"]);
   for (const job of activeJobs) {
     const jobDoc = job as any;
+    if (jobDoc.bookingId === "BK-DEMO-INPROGRESS-02") continue;
     const pUid = jobDoc.assignedPartner?.partnerUid;
     if (!pUid) continue;
     if (seenPartners.has(pUid)) {

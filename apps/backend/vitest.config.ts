@@ -15,6 +15,7 @@ export default defineConfig({
       MONGODB_URI: "mongodb://127.0.0.1:27017/zoassist_test",
     },
     include: ["src/**/*.test.ts"],
+    fileParallelism: false,
     coverage: {
       provider: "v8",
       reporter: ["text", "lcov"],
