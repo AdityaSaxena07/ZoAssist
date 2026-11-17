@@ -577,8 +577,8 @@ describe("TSK-066: Priority Three — Complete Marketplace Synchronization Workf
       worker1Token = signSessionToken({ uid: worker1Uid, role: "PARTNER", phone: "+919876543221" });
       worker2Token = signSessionToken({ uid: worker2Uid, role: "PARTNER", phone: "+919876543222" });
 
-      // Ensure previous test partner from Workflow 1 is offline and stale assignments are removed
-      await PartnerProfile.updateOne({ uid: "ptr_sync_wf1_worker" }, { $set: { isOnline: false } });
+      // Ensure all other partners are offline and stale assignments are removed
+      await PartnerProfile.updateMany({ uid: { $nin: [worker1Uid, worker2Uid] } }, { $set: { isOnline: false } });
       await Assignment.deleteMany({ partnerUid: { $in: [worker1Uid, worker2Uid, "ptr_sync_wf1_worker"] } });
 
       // Worker 1: Closer (within Ring 1, ~1 km)
