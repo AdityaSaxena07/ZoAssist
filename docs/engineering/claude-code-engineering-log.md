@@ -463,3 +463,133 @@ Run on an isolated database. At each step, record a screenshot of the worker app
 - **Ready for the integrated test:** all frontend paths in the checklist exist, are covered by automated tests, and are checked in the browser where read-only data allows.
 - **Not yet verified:** the full state-changing journey (offer → accept → en route → arrive → start OTP → extension → end OTP → payout). It has **not** been run. It needs Antigravity's isolated test environment, and Claude will assist from the worker side when that is available.
 - **Not done:** physical device testing.
+
+---
+
+# Autonomous continuation, 18 Nov (Antigravity unavailable)
+
+Preflight: the tree was clean at `c1d80ef`, and there were no Antigravity commits after `885d503`. Every commit below stages exact paths, and the staged diff was checked before each one.
+
+## Task 1 — API connectivity and `ApiError` (`b7dc066`)
+`api.ts` was edited under explicit Product Owner authorization, for these sections only.
+
+**Base URL.** Web builds used to force `http://<host>:4000/v1`, and replaced any non-local URL with `localhost:4000`. The new `resolveWebApiUrl` keeps the configured protocol, port and path. A local host is still swapped for the page's hostname, for LAN use. Default dev behaviour and native resolution are unchanged.
+
+**Errors.** `ApiError.remainingAttempts` is set only when the server sends a non-negative integer. The worker's OTP error now shows "2 attempts left." or "No attempts left. Contact partner support to continue this visit."
+
+**Evidence.** `EXPO_PUBLIC_*` values are inlined at compile time, so the URL rule is tested through the pure resolver and the env wiring was verified in a browser:
+- A separate Expo web instance on **8082** (`EXPO_PUBLIC_API_URL=http://localhost:4100/v1`) called `http://localhost:4100/v1/partner/dashboard`.
+- The dev instance on 8081 still calls `:4000`.
+- The 8082 instance was stopped afterwards. Antigravity's 4000 and 8081 processes were not touched.
+
+**Tests:** 13 new. The OTP-attempts and `remainingAttempts` tests fail on `c1d80ef`. Full suite: 24 suites, 143 tests.
+
+| Hash | File |
+|---|---|
+| `08f0c1ce21b31005` | `api.ts` |
+| `8401cf4e8e05f2f8` | `active-job.tsx` |
+| `2684051cdd39b14d` | `partner-api-client.test.tsx` |
+| `1cfa8e5cdfa19678` | `partner-otp-attempts.test.tsx` |
+
+## Task 2 — Ownership proposal (not applied; the register is Antigravity's)
+Please assign to Claude:
+- `apps/mobile/src/lib/offer-countdown.ts`
+- `apps/mobile/src/ui/PartnerAcceptanceModal.tsx`
+- `apps/mobile/src/__tests__/offer-countdown.test.tsx`
+- the base-URL and `ApiError` sections of `apps/mobile/src/lib/api.ts` (authorized for Task 1 above)
+
+Those files were not edited in this session apart from `api.ts`. New worker helpers follow the `partner-*` pattern: `partner-kyc.ts`, `partner-support.ts` and `partner-focus.ts`.
+
+## Task 3 — Bank account onboarding (`dcb0826`)
+- **Before:** the backend endpoint `POST /v1/partner/kyc/bank-account` (TSK-063) existed, but the app had no screen for it.
+- **New screen:** `app/partner/bank-account.tsx`:
+  - shows the server's current status
+  - client checks mirror `bankAccountSubmissionSchema`
+  - one submission per tap
+  - after submitting, only the masked number and "Pending verification" are shown, and the full number is cleared
+  - never shows "verified" unless the bank's own status is `VERIFIED`
+  - replacing a verified account warns that payouts pause
+- **No `api.ts` change:** `src/lib/partner-kyc.ts` uses the exported `api.post` with the worker session.
+- **Profile:** gains an "Add bank account" / "Update bank details" button.
+- **Not done:** no bank details were submitted to any database.
+
+**Tests:** 8 new. Full suite: 25 suites, 150 tests.
+
+| Hash | File |
+|---|---|
+| `aed9bf35f8f3d114` | `bank-account.tsx` |
+| `96374a43d5309859` | `profile.tsx` |
+| `195d52338642a478` | `partner-kyc.ts` |
+| `025343e1cba9cc0c` | `partner-profile.ts` |
+| `e76aa6a58f579a7e` | `partner-bank-account.test.tsx` |
+
+## Task 4 — Worker SOS and support (`160ccc9`)
+**Defect:** the active-job SOS button, the dashboard "Safety & Incident Hotline" and the profile support link all opened `/support`. That is the customer Help Centre (refund and "where is my specialist" flows), and it needs a customer session.
+
+**Fix:** a new `app/partner/support.tsx` offers only real routes:
+- "Emergency: call 112"
+- the current job reference
+- a ZoAssist partner line only when `EXPO_PUBLIC_PARTNER_SUPPORT_PHONE` is configured; otherwise it says in-app partner support isn't available yet
+
+**Tests:** 4 new. The SOS routing test fails on `dcb0826`, which pushed `/support`. Full suite: 26 suites, 154 tests.
+
+| Hash | File |
+|---|---|
+| `b6f9e31be48ce912` | `support.tsx` |
+| `31f94c7b1a33baf4` | `partner-support.ts` |
+| `4fd9d356edcc5827` | `partner-support.test.tsx` |
+
+## Task 8 — Dashboard polling (`b5ba157`)
+The dashboard kept polling every 5 s behind the active-job, history and earnings screens. Polling now runs only while it is the visible screen, with one refresh when the worker returns.
+
+**Measured** with fake timers over 15 s while hidden: **3 requests before, 0 after**. Full suite: 27 suites, 155 tests. tsc clean.
+
+| Hash | File |
+|---|---|
+| `97e49158fd710278` | `dashboard.tsx` |
+| `066baeafb6587dd7` | `partner-focus.ts` |
+| `059b8c6c0881b704` | `partner-dashboard-polling.test.tsx` |
+
+## Task 6 — Admin stored-XSS re-review (read-only, `8c0ee92`)
+**Fixed:** the earlier ranks 1 and 2 are now escaped: the Sessions table (`userAgent`, `deviceModel`, `ipAddress`, `deviceId`, `phone`) and coupon redemptions. Unescaped interpolations fell from 34 to 18. The remaining 18 are escaped where they are built, fixed labels, or nested templates that escape internally. No reachable HTML-body sink was found.
+
+**Remaining:**
+1. **Escaping for the wrong context.**
+   - **Where:** 22 inline handlers such as `onclick="openBookingDossier('${escapeHtml(b.bookingId)}')"` (index.html L1506–1508, L1865–1866, L1954, L1959, L2119, L2210, L2357, L2545–2551, L2670, L2770, L2921, L3017, L3159, L3199, L3228).
+   - **Why it matters:** the browser decodes `&#039;` back to `'` before the handler runs, so `escapeHtml` does not stop a value breaking out of the JavaScript string.
+   - **Reachability:** low. Values are mostly server-generated IDs, and L2770 carries admin-written resolution notes. `p.uid` and `a.cityId` should be confirmed as never user-chosen.
+   - **Fix:** use `data-*` attributes with `addEventListener`.
+2. **CSP:** `script-src 'unsafe-inline'` remains, so there is no defence in depth.
+3. **Invented data in admin:** L1578 `b.assignedPartner.rating || 4.9`.
+
+Static review only. This is not a security certification.
+
+## Task 7 — Acceptance preparation (updates to the W4 checklist)
+**Topology:** backend on 4100 with `MONGODB_DB_NAME=zoassist_e2e`, and Expo web on 8082 with `EXPO_PUBLIC_API_URL=http://localhost:4100/v1`. Verified for routing only.
+
+**New observation points:**
+- the OTP attempts count after a wrong code
+- bank onboarding: submit, see Pending verification, then the admin verifies and the screen shows Verified
+- SOS opens the worker safety screen
+- the dashboard does not poll while the active job is open
+
+**Still blocked:** no state-changing step was run. The PO must approve `zoassist_e2e`, and Antigravity must start the 4100 backend with a seeded customer and worker.
+
+## Task 5 — Customer app: not started this round
+Its files are not in the ownership register, and `sign-in.tsx` and `checkout/review.tsx` were changed by Antigravity in `8c0ee92` (TSK-067).
+
+**Proposed next batch:**
+- booking details and live tracking (`app/booking/[bookingId].tsx`), browser QA with a read-only customer session
+- the three hard-coded "in-service" status lists (bookings, booking details, floating bar)
+
+## Handoffs to Antigravity (new)
+1. **Plain-text account numbers.** `PartnerKyc.bankAccount.accountNumber` stores the full account number in plain text (`routes/partner.ts`, `models/PartnerKyc.ts`). Encrypt it at rest or tokenize it, and keep only the masked form readable.
+2. **Bank field errors.** The 400 response's `details.fieldErrors` from `/kyc/bank-account` is dropped by `ApiError`. Either echo the first field error in `error`, or authorize adding `details` to `ApiError`.
+3. **No partner support or incident API.** There is no `POST /v1/partner/incidents` or equivalent, and no ops helpline. PO decision: set `EXPO_PUBLIC_PARTNER_SUPPORT_PHONE`, or build an incident endpoint so SOS can alert operations.
+4. **Admin XSS remainder:** items 1–3 above.
+
+**Carried over:**
+- the dashboard returning a cancelled job (`ZA-MWHKHVQH`) as active
+- the customer-phone policy (PO)
+- `serverNow` on the start-OTP response
+- `partner-profile.test.tsx` mocking the wrong response shape
