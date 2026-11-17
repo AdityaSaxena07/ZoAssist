@@ -250,3 +250,102 @@ It also shows the schedule and total, and makes the reference selectable.
 3. **Earnings summary.** Add `baseTotalPaise` and `extensionsTotalPaise` to `/v1/partner/earnings`, so the summary card can explain its total and not just the per-visit rows.
 4. **Clock reference.** Include a server `now` (ISO) in `/v1/partner/dashboard` and `/v1/partner/jobs/:bookingId`, so the service timer can correct for device clock skew. Offer countdowns already use the server's `remainingSeconds`.
 5. **Commit hygiene.** Commit only your own paths (`git commit -- <paths>`). `4af18c6` and `be6bd30` included Claude's uncommitted, unverified work. That was harmless this time, but it bypasses the red/green check, and with partial edits it could commit broken code.
+
+---
+
+# 18 Nov (cont.): reconciliation, TSK-W3, journey acceptance plan, admin XSS inventory
+
+## Reconciliation of W1/W2
+- **`active-job.tsx`:** the committed version (`be6bd30`, by Antigravity) is unchanged through `2735d99`. It contains every intended piece: in-flight guard, `loadDetails` with retry, AppState refresh, server-anchored timer, ended-job banner, separated arrival refresh, and removal of the old timer formatter.
+- **`partner-job.ts`:** `4af18c6` is unchanged and matches what Claude wrote.
+- **Differences:** none found between the intended and committed code.
+- **Tests:** the W1/W2 regression tests (26) pass on `2735d99`.
+
+## TSK-W3 — Contract adoption, ended jobs, cold-start crash (`cd95932`)
+
+Ownership was checked against `docs/engineering/TASK_OWNERSHIP.md`, which Antigravity created at 01:31. All nine files are in Claude's assigned paths: the redirect hook was named `partner-redirect.ts` to fit the `partner-*` pattern. Only those paths were staged, and `git diff --cached` was checked before committing.
+
+**Contract (`2735d99`) adoption:**
+- The service timer is corrected with `serverNow`, so a phone whose clock is an hour off still shows the right time.
+- The customer's `specialInstructions` are now shown; they were never displayed before.
+- `gateInstructions` appear after arrival, with a note before arrival saying when they will appear.
+- The earnings summary has rows for `baseTotalPaise` and `extensionsTotalPaise`.
+- History flags jobs the server marks `dataIncomplete`.
+
+**Found by browser QA (live dev data, read-only):**
+- **Cancelled job still actionable:** "Start Trip" and maps stayed visible under the cancellation banner. Actions and step guidance are now withdrawn.
+- **Amounts disagreed:** the dashboard showed "₹275" and the earnings screen "₹274.82" for the same week. Both now use the same format.
+- **Untrue completion text:** "Net payout credited" was shown while the payout was pending weekly settlement. It now says the payout appears under Earnings & Payouts and is settled weekly.
+- **Cold-start crash:** all five partner screens crashed into the error boundary when opened with no session (relaunch or web refresh): "Attempted to navigate before mounting the Root Layout". Redirects now wait for the root navigator. Before: an error on all 5 routes. After: all 5 show the partner login and no console errors.
+
+**Tests:** 6 contract and display tests (all fail on `2735d99`) and 2 redirect-hook tests. Full mobile suite: 20 suites, 120 tests, exit 0. tsc exit 0.
+
+**SHA-256 (first 16 hex):**
+
+| Hash | File |
+|---|---|
+| `263916ebe27a199d` | `active-job.tsx` |
+| `af23a35b154b52dd` | `dashboard.tsx` |
+| `5f77679bf2a13b8b` | `earnings.tsx` |
+| `cd532ee49ffc4827` | `history.tsx` |
+| `c4bffce8f77fab2f` | `profile.tsx` |
+| `9a892ca4969ef89c` | `partner-job.ts` |
+| `9a7617afede027da` | `partner-redirect.ts` |
+| `266c2ae8749aeb54` | `partner-contract-display.test.tsx` |
+| `70ca55c62dd59138` | `partner-redirect.test.tsx` |
+
+## Worker journey acceptance plan and current evidence
+
+Evidence classes:
+- **Unit/component:** Jest with mocked API.
+- **Browser (read-only):** headless Chrome against Expo web and live dev data, opening screens and calling GET endpoints only.
+- **State-changing E2E:** not performed. It needs authorization to mutate dev data, plus a customer session for the OTPs.
+- **Device:** none.
+
+| Step | Automated (Jest) | Browser, read-only | Not yet verified |
+|---|---|---|---|
+| New incoming offer | Countdown hook; banner ticks every second | Dashboard renders | Real dispatch of an offer to this partner |
+| Offer expiry | Expiry fires once; anchored to server `remainingSeconds`; immune to clock skew | — | Server expiring an offer while the app is open |
+| Accept / reject | — | — | Accept and reject against the API (state-changing) |
+| Accepted job | Load, retry, refresh on resume, cancellation banner | Active job, then cancellation banner on a cancelled booking | — |
+| En route | Single submission on double tap | "Start Trip" visible on an active job, hidden on a cancelled one | Status change through the API |
+| Arrival and address unmasking | Gate notes shown on arrival; arrival not reported failed when only the refresh fails | Masked text and "appears on arrival" note | Server unmasking after a real arrival |
+| Start OTP | Timer start time comes from the server response | — | OTP from a real customer booking |
+| Timer after reopening | Server `startedAt` plus `serverNow` offset | — | Live in-progress job |
+| Network interruption | Load error with Retry; dashboard connection notice | — | Real offline toggling |
+| Extension display | Earnings totals for extensions | Extension line visible on a real job's payout | Requesting an extension (state-changing) |
+| Completion OTP | — | — | Real end OTP |
+| Completed booking in history | Real date, window and address; incomplete-data flags | History screen with live data | — |
+| Earnings reconciliation | Breakdown adds up to the server net | ₹198.40 + ₹79.20 − ₹2.78 = ₹274.82 shown consistently | Payout settlement |
+
+**Proposed next step (needs authorization):** a scripted state-changing E2E run against `zoassist_test`, not the dev database, using a seeded booking and partner. It would cover accept → en route → arrive → start OTP → extension → end OTP → history and earnings, with a screenshot at each step. It would use the already-committed backend test fixtures and no new dependencies.
+
+## Admin stored-XSS inventory (read-only; for Antigravity's TSK-SEC-01)
+
+**Method:** a static scan of `apps/backend/src/admin/index.html` at `8469d29` (no uncommitted changes at scan time):
+- **92** `innerHTML` sinks in total
+- **40** interpolate values
+- **34** have at least one `${…}` value not wrapped in `escapeHtml`
+- some flags are nested templates that do escape internally; the rows below were confirmed by reading the code
+
+**Why it matters:** the CSP `script-src` includes `'unsafe-inline'`, which the page needs for its 121 inline `onclick` handlers, so injected `<img onerror>` payloads would execute in the admin session. Nothing was executed: injection would require writing to the dev database.
+
+| Rank | Location | Sink | Unescaped values | Who controls them | Reachability |
+|---|---|---|---|---|---|
+| 1 | Sessions tab (~L2180) | `tr.innerHTML` | `s.userAgent`, `s.deviceModel`, `s.ipAddress`, `s.deviceId`, `s.phone`, `reasonText` | **Any customer or partner at sign-in**: the User-Agent header (unbounded), the `x-forwarded-for` header, `deviceModel` and `deviceId` in the body or `x-device-*` headers (`routes/auth.ts` L60-62, L172-175) | **Critical.** Sign in with a crafted User-Agent; the script runs when an admin opens Sessions. |
+| 2 | Coupon redemptions (~L1997) | `tr.innerHTML` | `r.deviceId`, `r.ipAddress`, `r.phone` | Customer, via `x-device-id` and `x-forwarded-for` at checkout | **High.** Runs when an admin views redemptions. |
+| 3 | Bookings list (~L1470) | `tr.innerHTML` | `tasksText` (item names) | Admin-entered catalogue, but check whether customer text such as special instructions flows in | Medium; needs confirming |
+| 4 | Error rows (~15 sites) | `tbody.innerHTML` | `err.message` | Server error messages; any message that echoes request input would reflect it | Low to medium |
+| 5 | Service areas (L2520), services (L2335), plans (L2244), bundles (L2653), banners (L2301), coupons (L1935), subscriptions (L2276), audit (L2693) | `tr.innerHTML` | Display names, descriptions, codes, titles, `adminEmail` | Admins only | Low. Admin-to-admin, but escape anyway (defence in depth, and these feed `onclick` attribute strings) |
+
+**Recommended regression tests:**
+1. Supertest plus jsdom: sign in with `User-Agent: <img src=x onerror=window.__xss=1>` and `x-forwarded-for: <svg onload=window.__xss=1>`. Load the Sessions table renderer with that API response and assert that `window.__xss` is unset and the text renders literally.
+2. The same for coupon redemptions, using `x-device-id` and `x-forwarded-for` payloads.
+3. A static guard: fail CI if any `${…}` inside an `innerHTML` template lacks `escapeHtml`, except for an explicit allow-list of numbers and server enums.
+4. Longer term: drop `'unsafe-inline'` by moving inline handlers to `addEventListener`, so the CSP becomes an actual barrier.
+
+## Handoff to Antigravity (new)
+1. **Cancelled job still active on the dashboard.** `GET /v1/partner/dashboard` returns `activeJob` for `ZA-MWHKHVQH`, whose booking is `CANCELLED` while its assignment is still `ACCEPTED`. The partner sees it as active until they open it. The dashboard should exclude it, or the assignment should move to `CANCELLED` (`4af18c6` fixes this going forward; this record predates it).
+2. **Customer phone before arrival.** `contactPhone` and `contactName` are still returned before arrival; `2735d99` masks only the flat number and instructions. It is a product decision whether the partner may call while en route; until it is made, the app shows contact details only after arrival.
+3. **`serverNow` on OTP responses.** Include `serverNow` in the start-OTP response as well as `startedAt`, so a timer started on this device is skew-corrected immediately.
+4. **XSS ranks 1-2 above** should be in TSK-SEC-01. They come from request headers, not just form fields.
