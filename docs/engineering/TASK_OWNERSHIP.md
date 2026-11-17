@@ -1,0 +1,66 @@
+# ZoAssist Shared Task Ownership & Cross-Agent Coordination Register
+
+Last Updated: 2026-11-18T01:32:00+05:30  
+Orchestration Authority: Antigravity (Chief Orchestrator)  
+Implementation Partners: Antigravity & Claude Code  
+
+---
+
+## 1. Mandatory Working Tree & Commit Rules
+
+Effective immediately, to ensure zero collisions, zero accidental rollbacks, and strict red-green verification:
+
+1. **Commit Hygiene:**
+   - **NEVER** use unrestricted `git add .` or `git add -A`.
+   - Stage and commit **ONLY** explicitly owned file paths (`git add <exact-path-1> <exact-path-2>`).
+   - Always run and inspect `git diff --cached` before creating any commit to verify no foreign files are staged.
+2. **Strict File Ownership:**
+   - Do **NOT** modify or commit files owned by another active implementation task.
+   - Do **NOT** modify or delete uncommitted files or tests created by the other engineer.
+   - Do **NOT** modify the other engineer's tests to make your code pass without direct coordination.
+3. **Destructive Git Operations Forbidden:**
+   - No `git reset --hard`, no `git rebase`, no `git commit --amend`, no force pushing, and no remote pushing without explicit user instruction.
+4. **Data Honesty:**
+   - Zero fabricated data or invented fallbacks in either mobile UI or backend APIs. All counts, metrics, addresses, and statuses derive strictly from authoritative backend models.
+
+---
+
+## 2. File & Subsystem Ownership Matrix
+
+| Subsystem / Path Pattern | Owner | Status | Notes |
+|---|---|---|---|
+| `apps/backend/src/admin/**` (`index.html`) | **Antigravity** | ACTIVE (Security Remediation) | Sole accountable writer for admin HTML/JS and stored-XSS remediation. |
+| `apps/backend/src/routes/**` | **Antigravity** | ACTIVE | Partner APIs, dispatch, bookings, payments, refunds, admin endpoints. |
+| `apps/backend/src/models/**` | **Antigravity** | ACTIVE | Mongoose schemas and invariants. |
+| `apps/backend/src/seed/**` | **Antigravity** | ACTIVE | Clean demo data seeder, referential integrity. |
+| `apps/backend/src/scripts/**` | **Antigravity** | ACTIVE | Database invariant verifiers and background sweepers. |
+| `apps/backend/src/tests/**` | **Antigravity** | ACTIVE | Backend Vitest test suite. |
+| `.zoassist-orchestration/**` | **Antigravity** | ACTIVE | Project state, task register, orchestrator lock. |
+| `apps/mobile/app/partner/**` | **Claude Code** | ACTIVE | Worker application mobile screens (W1, W2, W3). |
+| `apps/mobile/src/lib/partner-*.ts` | **Claude Code** | ACTIVE | Worker client helpers (earnings, navigation, job guards). |
+| `apps/mobile/src/__tests__/partner-*.tsx` | **Claude Code** | ACTIVE | Worker mobile Jest regression suites. |
+| `docs/engineering/claude-code-engineering-log.md` | **Claude Code** | ACTIVE | Claude's dedicated engineering log and findings. |
+
+---
+
+## 3. Active Tasks Register & Status
+
+| Task ID | Task Description | Accountable Owner | Status | Handoff / Dependencies |
+|---|---|---|---|---|
+| **TSK-066** | Marketplace Synchronization Workflows | Antigravity | **DONE** (`0a6b2fd`) | Completed 5 sync workflows across customer, worker, and admin (15/15 tests PASS). |
+| **TSK-B1** | Doorstep Address Privacy Masking | Antigravity | **DONE** (`2735d99`) | Strips flat/house & instructions on `/v1/partner/jobs/:bookingId` until `ARRIVED`. |
+| **TSK-B2** | Server Time Reference (`serverNow`) | Antigravity | **DONE** (`2735d99`) | Exposed on `/v1/partner/dashboard` and `/v1/partner/jobs/:bookingId`. |
+| **TSK-B3** | Earnings Summary Breakdown Exposure | Antigravity | **DONE** (`2735d99`) | Exposes `baseTotalPaise` and `extensionsTotalPaise` on `/v1/partner/earnings`. |
+| **TSK-B4** | Orphan Completed Assignments & Invariant 5 | Antigravity | **IN PROGRESS** | Clean orphan assignments from demo DB; add Invariant 5 check to verifier and seeder. |
+| **TSK-SEC-01** | Admin Stored-XSS Remediation | Antigravity | **IN PROGRESS** | Escape all 20 template sinks in `apps/backend/src/admin/index.html`; add regression tests. |
+| **TSK-W1** | Worker Earnings Breakdown & Nav Honesty | Claude Code | **DONE** (`6181865`) | Verified in Expo Web. Paise-accurate, no hardcoded coordinates. |
+| **TSK-W2** | Active Job Timer & Double-Tap Protection | Claude Code | **DONE** (`f9b5f44`) | Verified with 6 tests. Server-anchored timer, in-flight guards. |
+| **TSK-W3** | Worker Mobile Experience Polish | Claude Code | **QUEUED** | Mobile UI refinements in assigned paths `apps/mobile/app/partner/**`. |
+
+---
+
+## 4. Coordination Protocol
+
+1. If Claude Code requires backend contract additions or modifications, Claude documents the requirement in `docs/engineering/claude-code-engineering-log.md` under "Handoff to Antigravity".
+2. Antigravity reviews the specification, implements the backend change in `apps/backend/src/**`, runs typecheck and unit tests, and commits solely the backend paths.
+3. Once committed, Antigravity records the commit hash and updated schema in this file so Claude Code can consume it safely.

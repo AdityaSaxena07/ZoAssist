@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Booking } from "../models/Booking.js";
 import { Payment } from "../models/Payment.js";
+import { Assignment } from "../models/Assignment.js";
 
 export interface InvariantVerifierOptions {
   dbUri?: string;
@@ -108,6 +109,21 @@ export async function verifyDatabaseInvariants(
       if (!booking) {
         errors.push(
           `Invariant 4 Violation: Orphan captured payment ${p._id} references non-existent bookingId '${p.bookingId}'.`,
+        );
+      }
+    }
+
+    // ── Invariant 5: No orphan assignments without a corresponding booking ──
+    const assignmentFilter: Record<string, any> = {};
+    if (options.scope?.bookingIdPattern) {
+      assignmentFilter["bookingId"] = options.scope.bookingIdPattern;
+    }
+    const assignments = await Assignment.find(assignmentFilter);
+    for (const a of assignments) {
+      const booking = await Booking.findOne({ bookingId: a.bookingId });
+      if (!booking) {
+        errors.push(
+          `Invariant 5 Violation: Orphan assignment ${a.assignmentId} references non-existent bookingId '${a.bookingId}'.`,
         );
       }
     }

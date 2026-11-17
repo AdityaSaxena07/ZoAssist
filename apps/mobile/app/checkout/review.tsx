@@ -13,7 +13,7 @@ import {
 import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { formatINR, type PriceQuote } from "@zoassist/shared";
-import { bookingApi, getEffectiveAuthToken, paymentApi, quoteApi, subscriptionsApi } from "@/lib/api";
+import { authApi, bookingApi, getEffectiveAuthToken, paymentApi, quoteApi, subscriptionsApi } from "@/lib/api";
 import { useAuthStore, useCartStore, useCheckoutStore, useLocationStore } from "@/store";
 import {
   BRAND,
@@ -71,8 +71,34 @@ export default function CheckoutReviewScreen() {
   const [availablePasses, setAvailablePasses] = useState<any[]>([]);
   const [selectedPassId, setSelectedPassId] = useState<string | null>(null);
   const [createdBookingId, setCreatedBookingId] = useState<string | null>(null);
+  const [sessionError, setSessionError] = useState<string | null>(null);
+  const [isQuickLoggingIn, setIsQuickLoggingIn] = useState(false);
+
+  const isTestMode = Boolean(__DEV__ || (quote as any)?.testMode || process.env["NODE_ENV"] !== "production");
 
   const effectiveAuthToken = firebaseToken || getEffectiveAuthToken();
+
+  async function handleQuickDemoSignIn() {
+    setIsQuickLoggingIn(true);
+    setSessionError(null);
+    try {
+      const res = await authApi.verifyOtp("+919999999999", "123456", undefined, "USR-DEMO-CUSTOMER");
+      const session = res.data;
+      if (session?.user) {
+        useAuthStore.getState().setAuthSession(session);
+        setSessionError(null);
+        setTimeout(() => {
+          void handleConfirmAndPay();
+        }, 150);
+      } else {
+        setSessionError("Failed to authenticate demo account. Please sign in manually.");
+      }
+    } catch (err) {
+      setSessionError("Quick demo sign-in failed. Please sign in manually.");
+    } finally {
+      setIsQuickLoggingIn(false);
+    }
+  }
 
   // Fetch customer's active multi-visit passes
   useEffect(() => {
@@ -255,12 +281,55 @@ export default function CheckoutReviewScreen() {
       }
     }
 
-    // 2. Validate token availability
+    // 2. Validate token availability and expiry
     const currentAuth = useAuthStore.getState();
+    if (currentAuth.tokenExpiresAt && currentAuth.tokenExpiresAt <= Date.now()) {
+      useAuthStore.getState().clearUser();
+      setSessionError("Your session has expired. Please sign in to confirm your booking.");
+      setIsSubmitting(false);
+      Alert.alert(
+        "Sign In Required",
+        "Your session has expired or is invalid. Please sign in to confirm and pay for your booking.",
+        [
+          { text: "Sign In", onPress: () => router.push("/(auth)/sign-in") },
+          ...(isTestMode
+            ? [
+                {
+                  text: "Quick Demo Sign-In",
+                  onPress: () => {
+                    void handleQuickDemoSignIn();
+                  },
+                },
+              ]
+            : []),
+          { text: "Cancel", style: "cancel" as const },
+        ],
+      );
+      return;
+    }
+
     const token = currentAuth.firebaseToken || getEffectiveAuthToken();
     if (!currentAuth.uid || !token) {
       setIsSubmitting(false);
-      router.push("/(auth)/sign-in");
+      setSessionError("Please sign in to confirm and pay for your booking.");
+      Alert.alert(
+        "Sign In Required",
+        "Please sign in to confirm and pay for your booking.",
+        [
+          { text: "Sign In", onPress: () => router.push("/(auth)/sign-in") },
+          ...(isTestMode
+            ? [
+                {
+                  text: "Quick Demo Sign-In",
+                  onPress: () => {
+                    void handleQuickDemoSignIn();
+                  },
+                },
+              ]
+            : []),
+          { text: "Cancel", style: "cancel" as const },
+        ],
+      );
       return; // FAIL CLOSED
     }
 
@@ -468,8 +537,38 @@ export default function CheckoutReviewScreen() {
             ],
           );
         }
-      } catch (payErr) {
+      } catch (payErr: any) {
         setIsSubmitting(false);
+        const isAuthError =
+          payErr?.status === 401 ||
+          payErr?.code === "SESSION_REVOKED" ||
+          payErr?.code === "SESSION_REQUIRED" ||
+          payErr?.code === "AUTH_TOKEN_INVALID";
+
+        if (isAuthError) {
+          useAuthStore.getState().clearUser();
+          setSessionError("Your session has expired. Please sign in to complete payment for your booking.");
+          Alert.alert(
+            "Sign In Required",
+            "Your session has expired or is invalid. Please sign in to complete payment for your booking.",
+            [
+              { text: "Sign In", onPress: () => router.push("/(auth)/sign-in") },
+              ...(isTestMode
+                ? [
+                    {
+                      text: "Quick Demo Sign-In",
+                      onPress: () => {
+                        void handleQuickDemoSignIn();
+                      },
+                    },
+                  ]
+                : []),
+              { text: "Cancel", style: "cancel" as const },
+            ],
+          );
+          return;
+        }
+
         const payErrMsg = errorMessage(payErr, "Could not initialize payment.");
         setQuoteError(payErrMsg);
         Alert.alert(
@@ -503,11 +602,45 @@ export default function CheckoutReviewScreen() {
           ],
         );
       }
-    } catch (err) {
-      Alert.alert(
-        "Booking Failed",
-        errorMessage(err, "We couldn't confirm your booking. Please try again."),
-      );
+    } catch (err: any) {
+      const isAuthError =
+        err?.status === 401 ||
+        err?.code === "SESSION_REVOKED" ||
+        err?.code === "SESSION_REQUIRED" ||
+        err?.code === "AUTH_TOKEN_INVALID" ||
+        err?.message?.includes("SESSION_REVOKED") ||
+        err?.message?.includes("SESSION_REQUIRED") ||
+        err?.message?.includes("AUTH_TOKEN_INVALID") ||
+        err?.message?.toLowerCase?.().includes("unauthorized") ||
+        err?.message?.toLowerCase?.().includes("jwt");
+
+      if (isAuthError) {
+        useAuthStore.getState().clearUser();
+        setSessionError("Your session has expired. Please sign in to confirm your booking.");
+        Alert.alert(
+          "Sign In Required",
+          "Your session has expired or is invalid. Please sign in to confirm and pay for your booking.",
+          [
+            { text: "Sign In", onPress: () => router.push("/(auth)/sign-in") },
+            ...(isTestMode
+              ? [
+                  {
+                    text: "Quick Demo Sign-In",
+                    onPress: () => {
+                      void handleQuickDemoSignIn();
+                    },
+                  },
+                ]
+              : []),
+            { text: "Cancel", style: "cancel" as const },
+          ],
+        );
+      } else {
+        Alert.alert(
+          "Booking Failed",
+          errorMessage(err, "We couldn't confirm your booking. Please try again."),
+        );
+      }
     } finally {
       setIsSubmitting(false);
     }
@@ -519,23 +652,33 @@ export default function CheckoutReviewScreen() {
       footer={
         <PrimaryButton
           label={
-            quote
-              ? quote.totalPaise === 0 && selectedPassId
-                ? "Confirm Booking (Free with Pass)"
-                : `Confirm & Pay · ${formatINR(quote.totalPaise)}`
-              : quoteError
-                ? "Retry Quote Calculation"
-                : "Calculating total..."
+            sessionError
+              ? isTestMode
+                ? "Quick Sign-In & Pay"
+                : "Sign In to Confirm Booking"
+              : quote
+                ? quote.totalPaise === 0 && selectedPassId
+                  ? "Confirm Booking (Free with Pass)"
+                  : `Confirm & Pay · ${formatINR(quote.totalPaise)}`
+                : quoteError
+                  ? "Retry Quote Calculation"
+                  : "Calculating total..."
           }
           onPress={() => {
-            if (quote) {
+            if (sessionError) {
+              if (isTestMode) {
+                void handleQuickDemoSignIn();
+              } else {
+                router.push("/(auth)/sign-in");
+              }
+            } else if (quote) {
               void handleConfirmAndPay();
             } else if (quoteError) {
               setRetryCount((c) => c + 1);
             }
           }}
-          disabled={loadingQuote || isSubmitting || (!quote && !quoteError)}
-          loading={isSubmitting || loadingQuote}
+          disabled={loadingQuote || isSubmitting || isQuickLoggingIn || (!quote && !quoteError && !sessionError)}
+          loading={isSubmitting || loadingQuote || isQuickLoggingIn}
         />
       }
     >
@@ -755,6 +898,43 @@ export default function CheckoutReviewScreen() {
             </Text>
           </View>
         )}
+
+        {/* Session Error / Re-Auth Banner */}
+        {sessionError ? (
+          <View style={styles.sessionErrorBanner} accessibilityRole="alert">
+            <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 10 }}>
+              <Ionicons name="alert-circle" size={20} color="#DC2626" style={{ marginTop: 2 }} />
+              <View style={{ flex: 1 }}>
+                <Text style={styles.sessionErrorTitle}>Sign In Required</Text>
+                <Text style={styles.sessionErrorText}>{sessionError}</Text>
+                <View style={styles.sessionErrorActions}>
+                  <Pressable
+                    style={styles.sessionSignInBtn}
+                    onPress={() => router.push("/(auth)/sign-in")}
+                  >
+                    <Text style={styles.sessionSignInBtnText}>Sign In</Text>
+                  </Pressable>
+                  {isTestMode ? (
+                    <Pressable
+                      style={[styles.sessionDemoSignInBtn, isQuickLoggingIn && { opacity: 0.7 }]}
+                      disabled={isQuickLoggingIn}
+                      onPress={() => void handleQuickDemoSignIn()}
+                    >
+                      {isQuickLoggingIn ? (
+                        <ActivityIndicator size="small" color="#047857" />
+                      ) : (
+                        <Ionicons name="flash" size={14} color="#047857" />
+                      )}
+                      <Text style={styles.sessionDemoSignInBtnText}>
+                        {isQuickLoggingIn ? "Signing In..." : "Quick Demo Sign-In"}
+                      </Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+              </View>
+            </View>
+          </View>
+        ) : null}
 
         {/* Price Summary */}
         <Text style={styles.sectionTitle}>PAYMENT SUMMARY</Text>
@@ -1106,5 +1286,59 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_500Medium",
     color: "#92400E",
     flex: 1,
+  },
+  sessionErrorBanner: {
+    backgroundColor: "#FEF2F2",
+    borderColor: "#FCA5A5",
+    borderWidth: 1,
+    borderRadius: 12,
+    padding: 14,
+    marginVertical: 10,
+  },
+  sessionErrorTitle: {
+    fontSize: 14,
+    fontFamily: "Inter_700Bold",
+    color: "#991B1B",
+  },
+  sessionErrorText: {
+    fontSize: 13,
+    fontFamily: "Inter_400Regular",
+    color: "#B91C1C",
+    marginTop: 4,
+    lineHeight: 18,
+  },
+  sessionErrorActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    marginTop: 12,
+    flexWrap: "wrap",
+  },
+  sessionSignInBtn: {
+    backgroundColor: "#DC2626",
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 8,
+  },
+  sessionSignInBtnText: {
+    color: "#FFFFFF",
+    fontFamily: "Inter_600SemiBold",
+    fontSize: 12,
+  },
+  sessionDemoSignInBtn: {
+    backgroundColor: "#ECFDF5",
+    borderColor: "#A7F3D0",
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 8,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+  },
+  sessionDemoSignInBtnText: {
+    color: "#047857",
+    fontFamily: "Inter_600SemiBold",
+    fontSize: 12,
   },
 });

@@ -309,7 +309,26 @@ export default function SignInScreen() {
             idToken,
             firebaseUid,
           });
-          sessionData = fbRes.data;
+          if ((fbRes as any)?.requiresProfileSelection || (fbRes.data as any)?.requiresProfileSelection) {
+            const profiles = (fbRes.data as any)?.profiles || (fbRes as any)?.profiles || [];
+            if (profiles.length > 0) {
+              const selectedProfile =
+                profiles.find((p: any) => p.uid === "USR-DEMO-CUSTOMER") ||
+                profiles.find((p: any) => p.isPrimaryAccount) ||
+                profiles[0];
+              if (selectedProfile?.uid) {
+                const retryFbRes = await authApi.firebaseSession({
+                  phone: fullPhoneNumber,
+                  idToken,
+                  firebaseUid,
+                  selectedUid: selectedProfile.uid,
+                });
+                sessionData = retryFbRes.data;
+              }
+            }
+          } else {
+            sessionData = fbRes.data;
+          }
         } catch (firebaseErr: any) {
           const fbMsg = String(firebaseErr?.message || "");
           const fbCode = String(firebaseErr?.code || "auth/unknown");
@@ -330,10 +349,24 @@ export default function SignInScreen() {
       // 2. Native verification / Test mode fallback
       if (!sessionData) {
         const res = await authApi.verifyOtp(fullPhoneNumber, targetOtp);
-        sessionData = res.data;
+        if ((res as any)?.requiresProfileSelection || (res.data as any)?.requiresProfileSelection) {
+          const profiles = (res.data as any)?.profiles || (res as any)?.profiles || [];
+          if (profiles.length > 0) {
+            const selectedProfile =
+              profiles.find((p: any) => p.uid === "USR-DEMO-CUSTOMER") ||
+              profiles.find((p: any) => p.isPrimaryAccount) ||
+              profiles[0];
+            if (selectedProfile?.uid) {
+              const retryRes = await authApi.verifyOtp(fullPhoneNumber, targetOtp, undefined, selectedProfile.uid);
+              sessionData = retryRes.data;
+            }
+          }
+        } else {
+          sessionData = res.data;
+        }
       }
 
-      if (!sessionData) {
+      if (!sessionData || !sessionData.user) {
         throw new Error("Unable to establish authenticated session.");
       }
 

@@ -1331,6 +1331,15 @@
         .replace(/"/g, '&quot;')
         .replace(/'/g, '&#039;');
     }
+
+    function safeUrl(url) {
+      if (!url) return '#';
+      const trimmed = String(url).trim();
+      if (/^(https?:|\/)/i.test(trimmed)) {
+        return escapeHtml(trimmed);
+      }
+      return '#';
+    }
     const HEADERS = { "Content-Type": "application/json", "x-admin-key": API_KEY };
     let servicesCache = [];
     let partnersCache = [];
@@ -1836,7 +1845,7 @@
             dutyLabel = "🟢 Available";
           } else if (p.dutyState === "BUSY") {
             dutyBadge = "badge-blue";
-            dutyLabel = "🔵 Busy (" + (p.activeAssignment?.bookingId ? '#' + p.activeAssignment.bookingId : 'Active Job') + ")";
+            dutyLabel = "🔵 Busy (" + (p.activeAssignment?.bookingId ? '#' + escapeHtml(p.activeAssignment.bookingId) : 'Active Job') + ")";
           }
 
           const pendingPayoutInr = Math.round((p.pendingPayoutPaise || 0) / 100);
@@ -1933,21 +1942,21 @@
           const expiryDesc = c.expiresAt ? new Date(c.expiresAt).toLocaleDateString() : "No Expiry";
 
           tr.innerHTML = `
-            <td><strong style="color: var(--brand); font-family: monospace; font-size: 13px;">${c.code}</strong></td>
-            <td style="font-size: 12px; max-width: 180px;">${c.description}</td>
+            <td><strong style="color: var(--brand); font-family: monospace; font-size: 13px;">${escapeHtml(c.code)}</strong></td>
+            <td style="font-size: 12px; max-width: 180px;">${escapeHtml(c.description)}</td>
             <td><span class="badge badge-model">${discountDesc}</span></td>
-            <td style="font-size: 12px;">${minOrderDesc}</td>
+            <td style="font-size: 12px;">${escapeHtml(minOrderDesc)}</td>
             <td>${firstTimeBadge}</td>
-            <td><strong style="font-size: 12px;">${totalLimitDesc}</strong></td>
-            <td style="font-size: 11px; color: var(--muted);">${limitsDesc}</td>
-            <td style="font-size: 11px; color: var(--muted);">${expiryDesc}</td>
+            <td><strong style="font-size: 12px;">${escapeHtml(totalLimitDesc)}</strong></td>
+            <td style="font-size: 11px; color: var(--muted);">${escapeHtml(limitsDesc)}</td>
+            <td style="font-size: 11px; color: var(--muted);">${escapeHtml(expiryDesc)}</td>
             <td>
-              <button class="btn btn-sm ${c.isActive ? 'btn-outline' : 'btn-danger'}" onclick="toggleCouponActive('${c._id}')">
+              <button class="btn btn-sm ${c.isActive ? 'btn-outline' : 'btn-danger'}" onclick="toggleCouponActive('${escapeHtml(c._id)}')">
                 ${c.isActive ? '<span style="color:var(--emerald);">● Active</span>' : '● Disabled'}
               </button>
             </td>
             <td>
-              <button class="btn btn-primary btn-sm" onclick="openCouponRedemptionsModal('${c._id}', '${c.code}')">
+              <button class="btn btn-primary btn-sm" onclick="openCouponRedemptionsModal('${escapeHtml(c._id)}', '${escapeHtml(c.code)}')">
                 Audit (${c.currentRedemptionCount || 0})
               </button>
             </td>
@@ -1955,7 +1964,7 @@
           tbody.appendChild(tr);
         });
       } catch (err) {
-        tbody.innerHTML = `<tr><td colspan="10" style="color: var(--rose);">Error: ${err.message}</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="10" style="color: var(--rose);">Error: ${escapeHtml(err.message)}</td></tr>`;
       }
       loadPromotionalEligibility();
     }
@@ -1995,19 +2004,19 @@
           const tr = document.createElement("tr");
           const date = new Date(r.redeemedAt).toLocaleDateString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
           tr.innerHTML = `
-            <td><strong style="font-family: monospace;">#${r.bookingId}</strong></td>
-            <td style="font-size: 11px; font-family: monospace;">${r.userId}</td>
-            <td style="font-size: 12px;">${r.phone}</td>
-            <td style="font-size: 11px; font-family: monospace; color: var(--muted);">${r.deviceId || 'N/A'}</td>
-            <td style="font-size: 11px; color: var(--muted);">${r.ipAddress || 'N/A'}</td>
+            <td><strong style="font-family: monospace;">#${escapeHtml(r.bookingId)}</strong></td>
+            <td style="font-size: 11px; font-family: monospace;">${escapeHtml(r.userId)}</td>
+            <td style="font-size: 12px;">${escapeHtml(r.phone)}</td>
+            <td style="font-size: 11px; font-family: monospace; color: var(--muted);">${escapeHtml(r.deviceId || 'N/A')}</td>
+            <td style="font-size: 11px; color: var(--muted);">${escapeHtml(r.ipAddress || 'N/A')}</td>
             <td><strong style="color: var(--emerald);">₹${Math.round(r.discountPaise / 100)}</strong></td>
-            <td><span class="badge ${r.status === 'CONFIRMED' ? 'badge-live' : 'badge-draft'}">${r.status}</span></td>
-            <td style="font-size: 11px; color: var(--muted);">${date}</td>
+            <td><span class="badge ${r.status === 'CONFIRMED' ? 'badge-live' : 'badge-draft'}">${escapeHtml(r.status)}</span></td>
+            <td style="font-size: 11px; color: var(--muted);">${escapeHtml(date)}</td>
           `;
           tbody.appendChild(tr);
         });
       } catch (err) {
-        tbody.innerHTML = `<tr><td colspan="8" style="color: var(--rose);">Error loading redemptions: ${err.message}</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="8" style="color: var(--rose);">Error loading redemptions: ${escapeHtml(err.message)}</td></tr>`;
       }
     }
 
@@ -2099,15 +2108,15 @@
           const statusBadge = r.status === 'ACTIVE' ? 'badge-live' : r.status === 'PENDING_APPROVAL' ? 'badge-draft' : 'badge-rose';
 
           tr.innerHTML = `
-            <td><span class="badge badge-model">${r.scope}</span><br><span style="font-size: 11px; font-family: monospace;">${r.scopeId}</span></td>
-            <td><strong>${r.campaignId || 'All Campaigns'}</strong></td>
-            <td><span style="font-family: monospace; font-size: 11px;">${r.designatedDeviceId}</span></td>
-            <td><span style="font-size: 11px;">${r.policy}</span></td>
-            <td style="font-size: 11px; color: var(--muted);">${date}</td>
+            <td><span class="badge badge-model">${escapeHtml(r.scope)}</span><br><span style="font-size: 11px; font-family: monospace;">${escapeHtml(r.scopeId)}</span></td>
+            <td><strong>${escapeHtml(r.campaignId || 'All Campaigns')}</strong></td>
+            <td><span style="font-family: monospace; font-size: 11px;">${escapeHtml(r.designatedDeviceId)}</span></td>
+            <td><span style="font-size: 11px;">${escapeHtml(r.policy)}</span></td>
+            <td style="font-size: 11px; color: var(--muted);">${escapeHtml(date)}</td>
             <td><strong>${r.reassignmentCount}</strong> time${r.reassignmentCount === 1 ? '' : 's'}</td>
-            <td><span class="badge ${statusBadge}">${r.status}</span></td>
+            <td><span class="badge ${statusBadge}">${escapeHtml(r.status)}</span></td>
             <td>
-              <button class="btn btn-outline btn-sm" onclick="adminReassignPromoDevice('${r.scope}', '${r.scopeId}', '${r.campaignId || ''}')">
+              <button class="btn btn-outline btn-sm" onclick="adminReassignPromoDevice('${escapeHtml(r.scope)}', '${escapeHtml(r.scopeId)}', '${escapeHtml(r.campaignId || '')}')">
                 Reassign
               </button>
             </td>
@@ -2115,7 +2124,7 @@
           tbody.appendChild(tr);
         });
       } catch (err) {
-        tbody.innerHTML = `<tr><td colspan="8" style="color: var(--rose);">Error: ${err.message}</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="8" style="color: var(--rose);">Error: ${escapeHtml(err.message)}</td></tr>`;
       }
     }
 
@@ -2175,30 +2184,30 @@
           const lastActive = new Date(s.lastActiveAt).toLocaleDateString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
           const platformBadge = s.platform === 'android' ? 'badge-live' : s.platform === 'ios' ? 'badge-blue' : 'badge-purple';
           const statusBadge = s.isActive ? 'badge-live' : 'badge-draft';
-          const reasonText = s.revocationReason ? `<br><span style="font-size:10px; color:var(--muted);">${s.revocationReason}</span>` : '';
+          const reasonText = s.revocationReason ? `<br><span style="font-size:10px; color:var(--muted);">${escapeHtml(s.revocationReason)}</span>` : '';
 
           tr.innerHTML = `
             <td>
-              <strong>${s.phone || 'Phone N/A'}</strong>
-              <div style="font-size:11px; font-family:monospace; color:var(--muted);">${s.userId}</div>
+              <strong>${escapeHtml(s.phone || 'Phone N/A')}</strong>
+              <div style="font-size:11px; font-family:monospace; color:var(--muted);">${escapeHtml(s.userId)}</div>
             </td>
             <td>
-              <strong>${s.deviceModel || 'Unknown Device'}</strong>
-              <div><span class="badge ${platformBadge}" style="text-transform:uppercase; font-size:10px;">${s.platform}</span> <span style="font-size:11px; color:var(--muted);">v${s.appVersion}</span></div>
+              <strong>${escapeHtml(s.deviceModel || 'Unknown Device')}</strong>
+              <div><span class="badge ${platformBadge}" style="text-transform:uppercase; font-size:10px;">${escapeHtml(s.platform)}</span> <span style="font-size:11px; color:var(--muted);">v${escapeHtml(s.appVersion)}</span></div>
             </td>
-            <td><span style="font-family:monospace; font-size:11px; color:var(--ink);">${s.deviceId}</span></td>
+            <td><span style="font-family:monospace; font-size:11px; color:var(--ink);">${escapeHtml(s.deviceId)}</span></td>
             <td>
-              <span style="font-size:12px; font-family:monospace;">${s.ipAddress}</span>
-              <div style="font-size:10px; color:var(--muted); max-width:140px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${s.userAgent}</div>
+              <span style="font-size:12px; font-family:monospace;">${escapeHtml(s.ipAddress)}</span>
+              <div style="font-size:10px; color:var(--muted); max-width:140px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(s.userAgent)}</div>
             </td>
-            <td style="font-size:11px; color:var(--muted);">${lastActive}</td>
+            <td style="font-size:11px; color:var(--muted);">${escapeHtml(lastActive)}</td>
             <td>
               <span class="badge ${statusBadge}">${s.isActive ? 'Active' : 'Revoked'}</span>
               ${reasonText}
             </td>
             <td>
               ${s.isActive ? `
-                <button class="btn btn-danger btn-sm" onclick="forceRevokeSession('${s.sessionId}')">
+                <button class="btn btn-danger btn-sm" onclick="forceRevokeSession('${escapeHtml(s.sessionId)}')">
                   Force Revoke
                 </button>
               ` : '<span style="color:var(--muted); font-size:11px;">Terminated</span>'}
@@ -2207,7 +2216,7 @@
           tbody.appendChild(tr);
         });
       } catch (err) {
-        tbody.innerHTML = `<tr><td colspan="7" style="color: var(--rose);">Error loading sessions: ${err.message}</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="7" style="color: var(--rose);">Error loading sessions: ${escapeHtml(err.message)}</td></tr>`;
       }
     }
 
@@ -2242,9 +2251,9 @@
         (json.data || []).forEach(p => {
           const tr = document.createElement("tr");
           tr.innerHTML = `
-            <td><strong>${p.name}</strong><div style="font-size:11px;color:var(--muted);">${p.description}</div></td>
-            <td><span class="badge badge-model">${p.serviceId}</span></td>
-            <td><strong>${p.billingFrequency}</strong></td>
+            <td><strong>${escapeHtml(p.name)}</strong><div style="font-size:11px;color:var(--muted);">${escapeHtml(p.description)}</div></td>
+            <td><span class="badge badge-model">${escapeHtml(p.serviceId)}</span></td>
+            <td><strong>${escapeHtml(p.billingFrequency)}</strong></td>
             <td>${p.totalVisits} visits</td>
             <td>${p.visitDurationMinutes} mins/visit</td>
             <td><strong>₹${Math.round(p.pricePaise / 100)}</strong></td>
@@ -2254,7 +2263,7 @@
           tbody.appendChild(tr);
         });
       } catch (err) {
-        tbody.innerHTML = `<tr><td colspan="8" style="color: var(--rose);">Error: ${err.message}</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="8" style="color: var(--rose);">Error: ${escapeHtml(err.message)}</td></tr>`;
       }
     }
 
@@ -2274,17 +2283,17 @@
         json.data.forEach(s => {
           const tr = document.createElement("tr");
           tr.innerHTML = `
-            <td><span style="font-family:monospace; font-weight:700;">#${s.subscriptionId || s._id}</span></td>
-            <td>${s.userId}</td>
-            <td><strong>${s.planName}</strong></td>
-            <td>${s.startDate} to ${s.endDate}</td>
-            <td>${s.preferredSlot}</td>
-            <td><span class="badge badge-live">${s.status}</span></td>
+            <td><span style="font-family:monospace; font-weight:700;">#${escapeHtml(s.subscriptionId || s._id)}</span></td>
+            <td>${escapeHtml(s.userId)}</td>
+            <td><strong>${escapeHtml(s.planName)}</strong></td>
+            <td>${escapeHtml(s.startDate)} to ${escapeHtml(s.endDate)}</td>
+            <td>${escapeHtml(s.preferredSlot)}</td>
+            <td><span class="badge badge-live">${escapeHtml(s.status)}</span></td>
           `;
           tbody.appendChild(tr);
         });
       } catch (err) {
-        tbody.innerHTML = `<tr><td colspan="6" style="color: var(--rose);">Error: ${err.message}</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="6" style="color: var(--rose);">Error: ${escapeHtml(err.message)}</td></tr>`;
       }
     }
 
@@ -2300,19 +2309,19 @@
           const tr = document.createElement("tr");
           tr.innerHTML = `
             <td>
-              <div style="font-weight: 700;">${b.title}</div>
-              <div style="font-size: 11px; color: var(--muted);">${b.subtitle || ''}</div>
+              <div style="font-weight: 700;">${escapeHtml(b.title)}</div>
+              <div style="font-size: 11px; color: var(--muted);">${escapeHtml(b.subtitle || '')}</div>
             </td>
-            <td><span class="badge badge-model">${b.tagText || 'OFFER'}</span></td>
-            <td>${b.actionType}</td>
-            <td>${b.targetId || 'Home'}</td>
+            <td><span class="badge badge-model">${escapeHtml(b.tagText || 'OFFER')}</span></td>
+            <td>${escapeHtml(b.actionType)}</td>
+            <td>${escapeHtml(b.targetId || 'Home')}</td>
             <td>${b.sortOrder ?? 0}</td>
             <td><span class="badge ${b.isActive ? 'badge-live' : 'badge-draft'}">${b.isActive ? 'Active' : 'Draft'}</span></td>
           `;
           tbody.appendChild(tr);
         });
       } catch (err) {
-        tbody.innerHTML = `<tr><td colspan="6" style="color: var(--rose);">Error: ${err.message}</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="6" style="color: var(--rose);">Error: ${escapeHtml(err.message)}</td></tr>`;
       }
     }
 
@@ -2335,22 +2344,22 @@
           tr.innerHTML = `
             <td>
               <div style="font-weight: 700; display: flex; align-items: center; gap: 6px;">
-                <span>${s.badgeEmoji || "🧹"}</span>
-                <span>${s.name}</span>
+                <span>${escapeHtml(s.badgeEmoji || "🧹")}</span>
+                <span>${escapeHtml(s.name)}</span>
               </div>
-              <div style="font-size: 11px; color: var(--muted); font-family: monospace;">slug: ${s.slug}</div>
+              <div style="font-size: 11px; color: var(--muted); font-family: monospace;">slug: ${escapeHtml(s.slug)}</div>
             </td>
-            <td><span class="badge badge-model">${s.categoryId}</span></td>
-            <td><span class="badge badge-draft">${s.pricingModel}</span></td>
-            <td><strong>₹${rateInr}</strong> <span style="font-size: 11px; color: var(--muted);">/ ${s.unitLabel || "task"}</span></td>
-            <td style="max-width: 240px; font-size: 12px; color: var(--muted);">${s.scope || s.description}</td>
+            <td><span class="badge badge-model">${escapeHtml(s.categoryId)}</span></td>
+            <td><span class="badge badge-draft">${escapeHtml(s.pricingModel)}</span></td>
+            <td><strong>₹${rateInr}</strong> <span style="font-size: 11px; color: var(--muted);">/ ${escapeHtml(s.unitLabel || "task")}</span></td>
+            <td style="max-width: 240px; font-size: 12px; color: var(--muted);">${escapeHtml(s.scope || s.description)}</td>
             <td><span class="badge ${isLive ? 'badge-live' : 'badge-draft'}">${isLive ? '● Live' : '○ Draft'}</span></td>
-            <td><button class="btn btn-outline" onclick="openEditModal('${s.slug}')">Configure</button></td>
+            <td><button class="btn btn-outline" onclick="openEditModal('${escapeHtml(s.slug)}')">Configure</button></td>
           `;
           tbody.appendChild(tr);
         });
       } catch (err) {
-        tbody.innerHTML = `<tr><td colspan="7" style="color: var(--rose);">Error: ${err.message}</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="7" style="color: var(--rose);">Error: ${escapeHtml(err.message)}</td></tr>`;
       }
     }
 
@@ -2440,7 +2449,7 @@
             regionsHtml += `
               <div style="display: flex; justify-content: space-between; align-items: center; padding: 6px 0; border-top: 1px solid var(--border);">
                 <div>
-                  <span style="font-size: 13px; font-weight: 600;">${r.region}</span>
+                  <span style="font-size: 13px; font-weight: 600;">${escapeHtml(r.region)}</span>
                   <span style="font-size: 11px; color: var(--muted); margin-left: 6px;">(${r.areaCount} areas)</span>
                 </div>
                 <button class="btn btn-sm ${r.regionActive ? 'btn-primary' : 'btn-outline'}" onclick="toggleRegionActive('${encodeURIComponent(r.region)}', ${!r.regionActive})">
@@ -2453,7 +2462,7 @@
           card.innerHTML = `
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
               <div>
-                <strong style="font-size: 15px;">${s.state}</strong>
+                <strong style="font-size: 15px;">${escapeHtml(s.state)}</strong>
                 <div style="font-size: 11px; color: var(--muted);">State-wide Switch</div>
               </div>
               <button class="btn btn-sm ${s.stateActive ? 'btn-primary' : 'btn-outline'}" onclick="toggleStateActive('${encodeURIComponent(s.state)}', ${!s.stateActive})">
@@ -2466,7 +2475,7 @@
           container.appendChild(card);
         });
       } catch (err) {
-        container.innerHTML = `<div style="color: var(--rose);">Error loading states: ${err.message}</div>`;
+        container.innerHTML = `<div style="color: var(--rose);">Error loading states: ${escapeHtml(err.message)}</div>`;
       }
     }
 
@@ -2519,12 +2528,12 @@
 
           tr.innerHTML = `
             <td>
-              <div style="font-weight: 700;">${a.state || 'Default State'}</div>
-              <div style="font-size: 12px; color: var(--muted);">${a.region || 'Default Region'}</div>
+              <div style="font-weight: 700;">${escapeHtml(a.state || 'Default State')}</div>
+              <div style="font-size: 12px; color: var(--muted);">${escapeHtml(a.region || 'Default Region')}</div>
             </td>
             <td>
-              <div style="font-weight: 700;">${a.displayName}</div>
-              <div style="font-size: 11px; color: var(--muted); font-family: monospace;">${a.cityId}</div>
+              <div style="font-weight: 700;">${escapeHtml(a.displayName)}</div>
+              <div style="font-size: 11px; color: var(--muted); font-family: monospace;">${escapeHtml(a.cityId)}</div>
             </td>
             <td><span class="badge ${stateActive ? 'badge-live' : 'badge-draft'}">${stateActive ? 'Active' : 'Disabled'}</span></td>
             <td><span class="badge ${regionActive ? 'badge-live' : 'badge-draft'}">${regionActive ? 'Active' : 'Disabled'}</span></td>
@@ -2533,13 +2542,13 @@
             <td>${localitiesCount > 0 ? localitiesCount + ' configured' : 'Bounding Box'}</td>
             <td>
               <div style="display: flex; gap: 6px;">
-                <button class="btn btn-sm ${a.isActive ? 'btn-outline' : 'btn-primary'}" onclick="toggleAreaActive('${a.cityId}', ${!a.isActive})">
+                <button class="btn btn-sm ${a.isActive ? 'btn-outline' : 'btn-primary'}" onclick="toggleAreaActive('${escapeHtml(a.cityId)}', ${!a.isActive})">
                   ${a.isActive ? 'Disable' : 'Enable'}
                 </button>
-                <button class="btn btn-outline btn-sm" onclick="toggleAreaPause('${a.cityId}', ${!a.isPaused})">
+                <button class="btn btn-outline btn-sm" onclick="toggleAreaPause('${escapeHtml(a.cityId)}', ${!a.isPaused})">
                   ${a.isPaused ? 'Resume' : 'Pause'}
                 </button>
-                <button class="btn btn-outline btn-sm" style="color: var(--rose);" onclick="deleteArea('${a.cityId}')">
+                <button class="btn btn-outline btn-sm" style="color: var(--rose);" onclick="deleteArea('${escapeHtml(a.cityId)}')">
                   ✕
                 </button>
               </div>
@@ -2548,7 +2557,7 @@
           tbody.appendChild(tr);
         });
       } catch (err) {
-        tbody.innerHTML = `<tr><td colspan="8" style="color: var(--rose);">Error: ${err.message}</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="8" style="color: var(--rose);">Error: ${escapeHtml(err.message)}</td></tr>`;
       }
     }
 
@@ -2650,14 +2659,15 @@
 
         (json.data || []).forEach(b => {
           const tr = document.createElement("tr");
+          const serviceNames = (b.serviceIds || []).map(s => escapeHtml(s)).join(", ");
           tr.innerHTML = `
-            <td><strong>${b.name}</strong><div style="font-size: 12px; color: var(--muted);">${b.description}</div></td>
-            <td><span style="font-size: 12px;">${(b.serviceIds || []).join(", ")}</span></td>
+            <td><strong>${escapeHtml(b.name)}</strong><div style="font-size: 12px; color: var(--muted);">${escapeHtml(b.description)}</div></td>
+            <td><span style="font-size: 12px;">${serviceNames}</span></td>
             <td><strong>₹${Math.round((b.pricePaise || 24900) / 100)}</strong></td>
-            <td><span class="badge badge-model">${b.badgeText || 'Save Offer'}</span></td>
+            <td><span class="badge badge-model">${escapeHtml(b.badgeText || 'Save Offer')}</span></td>
             <td><span class="badge ${b.isActive ? 'badge-live' : 'badge-draft'}">${b.isActive ? '● Live' : '○ Inactive'}</span></td>
             <td>
-              <button class="btn btn-outline btn-sm" onclick="toggleBundleActive('${b._id}', ${!b.isActive})">
+              <button class="btn btn-outline btn-sm" onclick="toggleBundleActive('${escapeHtml(b._id)}', ${!b.isActive})">
                 ${b.isActive ? 'Deactivate' : 'Activate'}
               </button>
             </td>
@@ -2665,7 +2675,7 @@
           tbody.appendChild(tr);
         });
       } catch (err) {
-        tbody.innerHTML = `<tr><td colspan="6" style="color: var(--rose);">Error: ${err.message}</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="6" style="color: var(--rose);">Error: ${escapeHtml(err.message)}</td></tr>`;
       }
     }
 
@@ -2691,16 +2701,16 @@
           const tr = document.createElement("tr");
           const date = new Date(l.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
           tr.innerHTML = `
-            <td style="font-size: 11px; color: var(--muted);">${date}</td>
-            <td><span class="badge badge-model">${l.action}</span></td>
-            <td><strong>${l.entityType}</strong>: ${l.entityId}</td>
-            <td style="font-size: 11px; font-family: monospace;">${l.adminEmail || l.adminUid}</td>
-            <td style="font-size: 11px; color: var(--muted);">${JSON.stringify(l.after || l.details || {})}</td>
+            <td style="font-size: 11px; color: var(--muted);">${escapeHtml(date)}</td>
+            <td><span class="badge badge-model">${escapeHtml(l.action)}</span></td>
+            <td><strong>${escapeHtml(l.entityType)}</strong>: ${escapeHtml(l.entityId)}</td>
+            <td style="font-size: 11px; font-family: monospace;">${escapeHtml(l.adminEmail || l.adminUid)}</td>
+            <td style="font-size: 11px; color: var(--muted);">${escapeHtml(JSON.stringify(l.after || l.details || {}))}</td>
           `;
           tbody.appendChild(tr);
         });
       } catch (err) {
-        tbody.innerHTML = `<tr><td colspan="5" style="color: var(--rose);">Error: ${err.message}</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="5" style="color: var(--rose);">Error: ${escapeHtml(err.message)}</td></tr>`;
       }
     }
 
@@ -2763,7 +2773,7 @@
           tbody.appendChild(tr);
         });
       } catch (err) {
-        tbody.innerHTML = `<tr><td colspan="8" style="color: var(--rose);">Error loading tickets: ${err.message}</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="8" style="color: var(--rose);">Error loading tickets: ${escapeHtml(err.message)}</td></tr>`;
       }
     }
 
@@ -2833,24 +2843,25 @@
 
         json.data.forEach(r => {
           const tr = document.createElement("tr");
-          const stars = "★".repeat(r.rating) + "☆".repeat(5 - r.rating);
+          const safeRating = Math.max(0, Math.min(5, Math.round(r.rating || 0)));
+          const stars = "★".repeat(safeRating) + "☆".repeat(5 - safeRating);
           const date = new Date(r.createdAt).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' });
           const issueTags = (r.issueCategories && r.issueCategories.length > 0)
-            ? r.issueCategories.map(c => `<span class="badge badge-amber" style="margin-right: 4px;">${c}</span>`).join("")
+            ? r.issueCategories.map(c => `<span class="badge badge-amber" style="margin-right: 4px;">${escapeHtml(c)}</span>`).join("")
             : '<span style="color: var(--muted); font-size: 11px;">None</span>';
 
           tr.innerHTML = `
             <td><strong>#${escapeHtml(r.bookingId)}</strong></td>
             <td style="font-size: 11px; font-family: monospace;">${escapeHtml(r.customerUid)}</td>
-            <td><strong style="color: #F59E0B; font-size: 14px;">${stars}</strong> <span style="font-size: 12px; font-weight: 600;">(${r.rating}/5)</span></td>
+            <td><strong style="color: #F59E0B; font-size: 14px;">${stars}</strong> <span style="font-size: 12px; font-weight: 600;">(${safeRating}/5)</span></td>
             <td>${r.text ? `"${escapeHtml(r.text)}"` : '<span style="color: var(--muted); font-style: italic;">No written text</span>'}</td>
             <td>${issueTags}</td>
-            <td style="font-size: 11px; color: var(--muted);">${date}</td>
+            <td style="font-size: 11px; color: var(--muted);">${escapeHtml(date)}</td>
           `;
           tbody.appendChild(tr);
         });
       } catch (err) {
-        tbody.innerHTML = `<tr><td colspan="6" style="color: var(--rose);">Error loading reviews: ${err.message}</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="6" style="color: var(--rose);">Error loading reviews: ${escapeHtml(err.message)}</td></tr>`;
       }
     }
 
@@ -3117,9 +3128,9 @@
           REJECTED: [],
         };
         const validNextStates = allowedTransitionsMap[p.verificationStatus] || [];
-        let transitionOptions = validNextStates.map(s => `<option value="${s}">${s}</option>`).join("");
+        let transitionOptions = validNextStates.map(s => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join("");
         if (!transitionOptions) {
-          transitionOptions = `<option value="">No transitions allowed (${p.verificationStatus})</option>`;
+          transitionOptions = `<option value="">No transitions allowed (${escapeHtml(p.verificationStatus)})</option>`;
         }
 
         let docsHtml = "";
@@ -3142,7 +3153,7 @@
                   <tr>
                     <td style="padding: 8px 10px;"><span class="badge badge-model">${escapeHtml(d.documentType)}</span></td>
                     <td style="padding: 8px 10px; font-family: monospace;">${escapeHtml(d.documentNumber)}</td>
-                    <td style="padding: 8px 10px;"><a href="${escapeHtml(d.documentUrl)}" target="_blank" style="color: var(--brand); font-weight: 600;">View ↗</a></td>
+                    <td style="padding: 8px 10px;"><a href="${safeUrl(d.documentUrl)}" target="_blank" rel="noopener noreferrer" style="color: var(--brand); font-weight: 600;">View ↗</a></td>
                     <td style="padding: 8px 10px;"><span class="badge ${d.verificationStatus === 'VERIFIED' ? 'badge-live' : (d.verificationStatus === 'REJECTED' ? 'badge-rose' : 'badge-draft')}">${escapeHtml(d.verificationStatus)}</span></td>
                     <td style="padding: 8px 10px;">
                       <button class="btn btn-sm btn-primary" onclick="verifyPartnerDoc('${escapeHtml(p.uid)}', '${escapeHtml(d.documentType)}', 'VERIFIED')" style="padding: 2px 6px; font-size: 10px;">Verify</button>
@@ -3203,7 +3214,7 @@
               <div><span style="color: var(--muted);">BG Status:</span> <span class="badge ${bg.status === 'CLEARED' ? 'badge-live' : 'badge-draft'}">${escapeHtml(bg.status || 'NOT_SUBMITTED')}</span></div>
               <div><span style="color: var(--muted);">Police Check:</span> <span class="badge ${bg.policeVerificationStatus === 'CLEARED' ? 'badge-live' : 'badge-draft'}">${escapeHtml(bg.policeVerificationStatus || 'NOT_SUBMITTED')}</span></div>
               <div><span style="color: var(--muted);">Agency:</span> ${escapeHtml(bg.agencyName || 'In-House Verifier')}</div>
-              <div><span style="color: var(--muted);">Report:</span> ${bg.reportUrl ? `<a href="${escapeHtml(bg.reportUrl)}" target="_blank" style="color: var(--brand); font-weight: 600;">View Report ↗</a>` : 'None'}</div>
+              <div><span style="color: var(--muted);">Report:</span> ${bg.reportUrl ? `<a href="${safeUrl(bg.reportUrl)}" target="_blank" rel="noopener noreferrer" style="color: var(--brand); font-weight: 600;">View Report ↗</a>` : 'None'}</div>
             </div>
           </div>
 

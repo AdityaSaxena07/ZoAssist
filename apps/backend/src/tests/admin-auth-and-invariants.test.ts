@@ -7,6 +7,7 @@ import { seedCleanDemoData } from "../seed/seed-clean-demo.js";
 import { verifyDatabaseInvariants } from "../scripts/verify-db-invariants.js";
 import { Booking } from "../models/Booking.js";
 import { Payment } from "../models/Payment.js";
+import { Assignment } from "../models/Assignment.js";
 import { ServicePlan } from "../models/Subscription.js";
 
 describe("TSK-056: Admin Auth & RBAC Hardening, CSP Headers, Clean Demo Seeder, and Database Invariants", () => {
@@ -358,6 +359,26 @@ describe("TSK-056: Admin Auth & RBAC Hardening, CSP Headers, Clean Demo Seeder, 
         expect(result.errors.some((e) => e.includes("Invariant 4 Violation"))).toBe(true);
       } finally {
         await Payment.deleteOne({ _id: orphanPayment._id });
+      }
+    });
+
+    it("detects and flags orphan assignments without a corresponding booking (Invariant 5)", async () => {
+      const orphanBookingId = "BK-INV-FAIL-ORPHAN-ASSIGNMENT-01";
+      const orphanAssignment = await Assignment.create({
+        assignmentId: "ASG-TEST-ORPHAN-01",
+        bookingId: orphanBookingId,
+        partnerUid: "partner-test-01",
+        status: "COMPLETED",
+      });
+
+      try {
+        const result = await verifyDatabaseInvariants({
+          scope: { bookingIdPattern: new RegExp(orphanBookingId) },
+        });
+        expect(result.valid).toBe(false);
+        expect(result.errors.some((e) => e.includes("Invariant 5 Violation"))).toBe(true);
+      } finally {
+        await Assignment.deleteOne({ _id: orphanAssignment._id });
       }
     });
   });

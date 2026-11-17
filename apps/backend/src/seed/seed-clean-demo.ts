@@ -36,6 +36,20 @@ export async function seedCleanDemoData(options?: { quiet?: boolean }): Promise<
   });
   log(`🧹 Cleaned ${deleteResult.deletedCount} stale or invalid bookings.`);
 
+  // Clean up any orphan assignments referencing non-existent bookings (Invariant 5)
+  const allAssignments = await Assignment.find({});
+  let orphanAssignmentsCleaned = 0;
+  for (const asg of allAssignments) {
+    const bookingExists = await Booking.exists({ bookingId: asg.bookingId });
+    if (!bookingExists) {
+      await Assignment.deleteOne({ _id: asg._id });
+      orphanAssignmentsCleaned++;
+    }
+  }
+  if (orphanAssignmentsCleaned > 0) {
+    log(`🧹 Cleaned ${orphanAssignmentsCleaned} orphan assignments without matching bookings.`);
+  }
+
   // Cancel any invalid CONFIRMED bookings without proper payment (Invariant 1)
   await Booking.updateMany(
     { status: "CONFIRMED", paymentStatus: { $nin: ["PAID", "PASS_COVERED"] } },
@@ -75,12 +89,18 @@ export async function seedCleanDemoData(options?: { quiet?: boolean }): Promise<
   }
 
   // 2. Realistic customer profile
+  const DESIGNATED_DEMO_PHONE = "+919999999999";
+  await UserProfile.deleteMany({
+    phone: DESIGNATED_DEMO_PHONE,
+    uid: { $ne: "USR-DEMO-CUSTOMER" },
+  });
+
   await UserProfile.findOneAndUpdate(
     { uid: "USR-DEMO-CUSTOMER" },
     {
       uid: "USR-DEMO-CUSTOMER",
       displayName: "Aditya Sharma",
-      phone: "+919999999999",
+      phone: DESIGNATED_DEMO_PHONE,
       profileType: "INDIVIDUAL",
       isPrimaryAccount: true,
       savedAddresses: [
