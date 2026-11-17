@@ -1136,7 +1136,7 @@ for (const poolData of demandPoolSeeds) {
   const existing = await DemandPool.findOne({ poolId: poolData.poolId });
   let savedPool: any;
   if (existing) {
-    savedPool = await DemandPool.findByIdAndUpdate(existing._id, poolData as any, { new: true });
+    savedPool = await DemandPool.findByIdAndUpdate(existing._id, poolData as any, { returnDocument: "after" });
   } else {
     savedPool = await DemandPool.create(poolData as any);
   }

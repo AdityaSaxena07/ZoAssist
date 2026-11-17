@@ -18,8 +18,10 @@ export function requestLogger(
 ): void {
   const start = Date.now();
   res.on("finish", () => {
+    const requestId = (req as any).requestId || req.headers["x-request-id"];
     logger.info(
       {
+        requestId,
         method: req.method,
         url: req.originalUrl,
         status: res.statusCode,
@@ -43,7 +45,8 @@ export function errorHandler(
   _next: NextFunction,
 ): void {
   const message = err instanceof Error ? err.message : "An unexpected error occurred.";
-  logger.error({ err, url: req.originalUrl }, message);
+  const requestId = (req as any).requestId || req.headers["x-request-id"];
+  logger.error({ err, url: req.originalUrl, requestId }, message);
   const status =
     message.includes("configured") ? 503
     : message.includes("Unauthorized") || message.includes("token") ? 401
@@ -51,5 +54,8 @@ export function errorHandler(
     : message.includes("not found") || message.includes("Not found") ? 404
     : message.includes("stale") || message.includes("expired") || message.includes("mismatch") ? 409
     : 500;
-  res.status(status).json({ error: message });
+  res.status(status).json({
+    error: message,
+    ...(requestId ? { requestId } : {}),
+  });
 }

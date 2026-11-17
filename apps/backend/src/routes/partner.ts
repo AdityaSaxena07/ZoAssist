@@ -482,7 +482,7 @@ router.post("/jobs/:bookingId/accept", requirePartnerAuth, async (req: AuthReque
           },
         },
       },
-      { new: true },
+      { returnDocument: "after" },
     );
 
     if (!assignment) {
@@ -587,7 +587,7 @@ router.post("/jobs/:bookingId/reject", requirePartnerAuth, async (req: AuthReque
           },
         },
       },
-      { new: true },
+      { returnDocument: "after" },
     );
 
     if (!assignment) {

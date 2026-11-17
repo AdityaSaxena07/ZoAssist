@@ -223,7 +223,7 @@ router.post("/admin/coupons", requireAuth, requireRole("ADMIN"), async (req: Req
     const coupon = await Coupon.findOneAndUpdate(
       { code: parsed.data.code.toUpperCase() },
       { ...parsed.data, code: parsed.data.code.toUpperCase(), expiresAt: new Date(parsed.data.expiresAt) },
-      { upsert: true, new: true }
+      { upsert: true, returnDocument: "after" }
     );
     res.status(201).json({ data: coupon });
   } catch (err) {

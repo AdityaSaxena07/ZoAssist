@@ -1,4 +1,5 @@
 import express, { type Request, type Response, type NextFunction } from "express";
+import { randomUUID } from "node:crypto";
 import cors from "cors";
 import helmet from "helmet";
 import rateLimit from "express-rate-limit";
@@ -121,10 +122,25 @@ export function createApp() {
         "x-app-version",
         "x-admin-key",
         "x-admin-role",
+        "x-request-id",
       ],
+      exposedHeaders: ["x-request-id"],
       maxAge: 86400,
     }),
   );
+
+  // ─── Request Correlation ID ────────────────────────────────────────────────
+  app.use((req: Request & { requestId?: string }, res: Response, next: NextFunction) => {
+    const incomingId = req.headers["x-request-id"];
+    const correlationId =
+      typeof incomingId === "string" && incomingId.trim().length > 0 && incomingId.trim().length <= 128
+        ? incomingId.trim()
+        : randomUUID();
+    req.headers["x-request-id"] = correlationId;
+    res.setHeader("x-request-id", correlationId);
+    req.requestId = correlationId;
+    next();
+  });
 
   // ─── Raw body preservation for Razorpay webhook ───────────────────────────
   app.use(
@@ -144,7 +160,12 @@ export function createApp() {
     max: 300,
     standardHeaders: true,
     legacyHeaders: false,
-    skip: (req: Request) => req.method === "OPTIONS" || req.path === "/v1/health" || isTestModeEnabled(),
+    skip: (req: Request) =>
+      req.method === "OPTIONS" ||
+      req.path === "/v1/health" ||
+      req.path === "/v1/ready" ||
+      req.path === "/v1/health/ready" ||
+      isTestModeEnabled(),
     message: { error: "Too many requests. Please slow down." },
   });
   app.use(globalLimiter);
@@ -159,7 +180,7 @@ export function createApp() {
     message: { error: "Too many requests. Please wait a moment." },
   });
 
-  // ─── Health ───────────────────────────────────────────────────────────────
+  // ─── Health & Liveness ────────────────────────────────────────────────────
   app.get("/v1/health", (_req: Request, res: Response) => {
     const dbStateMap: Record<number, string> = {
       0: "disconnected",
@@ -182,6 +203,38 @@ export function createApp() {
       version: "0.0.1",
     });
   });
+
+  // ─── Deep Readiness Probe ──────────────────────────────────────────────────
+  const readinessHandler = async (_req: Request, res: Response): Promise<void> => {
+    const isDbConnected = mongoose.connection.readyState === 1;
+    let dbPingMs: number | null = null;
+
+    if (isDbConnected && mongoose.connection.db) {
+      try {
+        const start = Date.now();
+        await mongoose.connection.db.admin().ping();
+        dbPingMs = Date.now() - start;
+      } catch {
+        dbPingMs = null;
+      }
+    }
+
+    const isReady = isDbConnected && dbPingMs !== null;
+    res.status(isReady ? 200 : 503).json({
+      status: isReady ? "ready" : "not_ready",
+      timestamp: new Date().toISOString(),
+      uptimeSeconds: Math.floor(process.uptime()),
+      checks: {
+        database: {
+          connected: isDbConnected,
+          pingMs: dbPingMs,
+        },
+      },
+    });
+  };
+
+  app.get("/v1/ready", readinessHandler);
+  app.get("/v1/health/ready", readinessHandler);
 
   // ─── Public routes ────────────────────────────────────────────────────────
   app.use("/v1/auth", authRouter);

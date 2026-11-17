@@ -312,7 +312,7 @@ router.post("/orders", requireAuth, async (req: AuthRequest, res: Response): Pro
       currency: "INR",
       status: "ORDER_CREATED",
     },
-    { upsert: true, new: true },
+    { upsert: true, returnDocument: "after" },
   );
 
   res.json({

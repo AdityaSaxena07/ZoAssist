@@ -544,7 +544,7 @@ router.put("/services/:slug", async (req: Request & { adminUser?: any }, res: Re
   const updated = await ServiceDefinition.findOneAndUpdate(
     { slug },
     { $set: updateData },
-    { new: true },
+    { returnDocument: "after" },
   ).lean();
 
   await AuditLog.create({
@@ -586,7 +586,7 @@ router.put(
     const updated = await TaskOption.findByIdAndUpdate(
       optionId,
       { $set: updateData },
-      { new: true },
+      { returnDocument: "after" },
     ).lean();
 
     await AuditLog.create({
@@ -627,7 +627,7 @@ router.put(
     const updated = await AddOn.findByIdAndUpdate(
       addonId,
       { $set: updateData },
-      { new: true },
+      { returnDocument: "after" },
     ).lean();
 
     await AuditLog.create({
@@ -666,7 +666,7 @@ router.put(
           const up = await TaskOption.findByIdAndUpdate(
             opt.id,
             { $set: { unitPaise: opt.unitPaise } },
-            { new: true },
+            { returnDocument: "after" },
           ).lean();
           if (up) updatedOptions.push(up);
         }
@@ -679,7 +679,7 @@ router.put(
           const up = await AddOn.findByIdAndUpdate(
             add.id,
             { $set: { unitPaise: add.unitPaise } },
-            { new: true },
+            { returnDocument: "after" },
           ).lean();
           if (up) updatedAddOns.push(up);
         }
@@ -937,7 +937,7 @@ router.put(
     const updated = await ServiceArea.findOneAndUpdate(
       { cityId },
       { $set: updateData },
-      { new: true },
+      { returnDocument: "after" },
     ).lean();
 
     await AuditLog.create({
@@ -1014,7 +1014,7 @@ router.put(
     if (badgeText !== undefined) updateData["badgeText"] = badgeText;
     if (isActive !== undefined) updateData["isActive"] = isActive;
 
-    const updated = await Bundle.findByIdAndUpdate(bundleId, { $set: updateData }, { new: true }).lean();
+    const updated = await Bundle.findByIdAndUpdate(bundleId, { $set: updateData }, { returnDocument: "after" }).lean();
 
     await AuditLog.create({
       adminUid: req.adminUser?.uid ?? "unknown",
@@ -1066,7 +1066,7 @@ router.post("/coupons", requireAdminPermission("promotions:write"), async (req: 
       isActive: isActive !== false,
       expiresAt: expiresAt ? new Date(expiresAt) : new Date(Date.now() + 60 * 86400 * 1000),
     },
-    { upsert: true, new: true },
+    { upsert: true, returnDocument: "after" },
   ).lean();
 
   await AuditLog.create({
@@ -1110,7 +1110,7 @@ router.post("/plans", requireAdminPermission("subscriptions:write"), async (req:
       pricePaise: Number(pricePaise),
       isActive: isActive !== false,
     },
-    { upsert: true, new: true },
+    { upsert: true, returnDocument: "after" },
   ).lean();
 
   await AuditLog.create({
@@ -1163,7 +1163,7 @@ router.post("/banners", requireAdminAuth, async (req: AdminRequest, res: Respons
       targetId: targetId ?? null,
       isActive: isActive !== false,
     },
-    { upsert: true, new: true },
+    { upsert: true, returnDocument: "after" },
   ).lean();
 
   await AuditLog.create({
@@ -1254,7 +1254,7 @@ router.post("/bookings/:bookingId/assign", requireAdminPermission("dispatch:writ
         },
       },
     },
-    { upsert: true, new: true }
+    { upsert: true, returnDocument: "after" }
   ).lean();
 
   await AuditLog.create({
@@ -1375,7 +1375,7 @@ router.post("/partners", requireAdminPermission("partners:write"), async (req: A
       reviewedAt: new Date(),
       reviewNote: "Verified and onboarded via Admin Engine",
     },
-    { upsert: true, new: true }
+    { upsert: true, returnDocument: "after" }
   ).lean();
 
   await AuditLog.create({
@@ -1404,7 +1404,7 @@ router.put("/partners/:uid/verify", requireAdminAuth, async (req: AdminRequest, 
       reviewedAt: new Date(),
       reviewerUid: req.adminUser?.uid ?? "admin-system",
     },
-    { new: true }
+    { returnDocument: "after" }
   ).lean();
 
   if (!partner) {
@@ -1503,7 +1503,7 @@ router.post("/demand-pools", requireAdminAuth, async (req: AdminRequest, res: Re
 router.patch("/demand-pools/:poolId", requireAdminAuth, async (req: AdminRequest, res: Response): Promise<void> => {
   await connectMongo();
   const poolId = getParam(req, "poolId");
-  const pool = await DemandPool.findByIdAndUpdate(poolId, { $set: req.body }, { new: true });
+  const pool = await DemandPool.findByIdAndUpdate(poolId, { $set: req.body }, { returnDocument: "after" });
   if (!pool) {
     res.status(404).json({ error: "Demand pool not found." });
     return;
@@ -1588,7 +1588,7 @@ router.post("/coupons", async (req: AdminRequest, res: Response): Promise<void> 
       startsAt,
       expiresAt,
     },
-    { upsert: true, new: true },
+    { upsert: true, returnDocument: "after" },
   );
 
   await AuditLog.create({

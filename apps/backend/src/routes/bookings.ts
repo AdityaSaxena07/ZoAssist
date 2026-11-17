@@ -596,7 +596,7 @@ router.post("/", requireAuth, async (req: AuthRequest, res: Response): Promise<v
       $expr: { $lt: ["$bookedCount", "$capacity"] },
     },
     { $inc: { bookedCount: 1 } },
-    { new: true },
+    { returnDocument: "after" },
   ).lean();
   if (!slot) {
     res.status(409).json({ error: "This time slot is no longer available. Please choose another." });
@@ -648,7 +648,7 @@ router.post("/", requireAuth, async (req: AuthRequest, res: Response): Promise<v
           },
         },
       },
-      { new: true }
+      { returnDocument: "after" }
     );
 
     if (!redeemedUserPass) {
@@ -956,7 +956,7 @@ router.post("/:bookingId/review", requireAuth, async (req: AuthRequest, res: Res
       issueCategories: issueCategories ?? [],
       isPublished: true,
     },
-    { upsert: true, new: true }
+    { upsert: true, returnDocument: "after" }
   );
 
   res.status(201).json({ data: review });

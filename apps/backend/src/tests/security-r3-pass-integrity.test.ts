@@ -74,7 +74,7 @@ describe("Remediation Wave 1 (R3): Pass-Covered Bookings & Paid Visit Pack Enfor
           isActive: true,
         },
       },
-      { upsert: true, new: true }
+      { upsert: true, returnDocument: "after" }
     );
     testSlotId = slot._id.toString();
 

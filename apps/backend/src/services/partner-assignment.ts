@@ -235,7 +235,7 @@ export async function autoAssignPartner(
         },
       },
     },
-    { upsert: true, new: true },
+    { upsert: true, returnDocument: "after" },
   );
 
   return {
@@ -329,7 +329,7 @@ export async function sweepExpiredOffers(): Promise<number> {
           },
         },
       },
-      { new: true },
+      { returnDocument: "after" },
     );
 
     if (updated) {

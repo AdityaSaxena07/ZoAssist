@@ -83,7 +83,7 @@ describe("Remediation Wave 1 (R4): Quote Cryptographic Binding & Tamper Resistan
           isActive: true,
         },
       },
-      { upsert: true, new: true },
+      { upsert: true, returnDocument: "after" },
     );
     testSlotId = slot._id.toString();
 

@@ -405,7 +405,7 @@ describe("Production-Grade Coupon & Anti-Abuse Engine", () => {
     expect(findOneAndUpdateSpy).toHaveBeenCalledWith(
       expect.objectContaining({ code: "SAVE50", isActive: true }),
       { $inc: { currentRedemptionCount: 1 } },
-      { new: true }
+      { returnDocument: "after" }
     );
     expect(createRedemptionSpy).toHaveBeenCalledWith(
       expect.objectContaining({
