@@ -279,6 +279,17 @@ export default function PartnerProfileScreen() {
                   {bankView.payoutNote}
                 </Text>
               </View>
+
+              <TouchableOpacity
+                testID="bank-manage"
+                style={styles.bankManageBtn}
+                onPress={() => router.push("/partner/bank-account" as any)}
+                accessibilityRole="button"
+                accessibilityLabel={bankView.hasAccount ? "Update bank details" : "Add bank account"}
+              >
+                <Ionicons name={bankView.hasAccount ? "create-outline" : "add-circle-outline"} size={18} color={BRAND} />
+                <Text style={styles.bankManageText}>{bankView.hasAccount ? "Update bank details" : "Add bank account"}</Text>
+              </TouchableOpacity>
             </View>
 
             {/* Skills & Service Areas */}
@@ -563,6 +574,18 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_600SemiBold",
     color: INK,
   },
+  bankManageBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    minHeight: 44,
+    marginTop: 12,
+    borderRadius: 10,
+    borderWidth: 1.5,
+    borderColor: BRAND,
+  },
+  bankManageText: { fontSize: 14, fontFamily: "Inter_700Bold", color: BRAND },
   bankStatusPill: {
     paddingHorizontal: 8,
     paddingVertical: 3,

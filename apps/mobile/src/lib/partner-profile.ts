@@ -47,7 +47,7 @@ export function describeBankAccount(bank?: BankAccountData | null): BankAccountV
       statusLabel: "Not submitted",
       tone: "missing",
       payoutNote:
-        "No bank account on file, so payouts cannot be sent yet. Your earnings stay pending until a bank account is added and verified. Contact partner support to add one.",
+        "No bank account on file, so payouts cannot be sent yet. Your earnings stay pending until a bank account is added and verified.",
     };
   }
   if (status === "VERIFIED") {
@@ -65,7 +65,7 @@ export function describeBankAccount(bank?: BankAccountData | null): BankAccountV
       rows,
       statusLabel: "Verification failed",
       tone: "problem",
-      payoutNote: "This account could not be verified, so payouts are on hold. Contact partner support to update your bank details.",
+      payoutNote: "This account could not be verified, so payouts are on hold. Update your bank details to continue.",
     };
   }
   return {
