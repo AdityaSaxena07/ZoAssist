@@ -52,6 +52,7 @@ export default function PartnerDashboardScreen() {
   const [isTogglingShift, setIsTogglingShift] = useState(false);
   const [shiftError, setShiftError] = useState<string | null>(null);
   const [isOfferModalOpen, setIsOfferModalOpen] = useState(false);
+  const [dashboardData, setDashboardData] = useState<any>(null);
   // Set when a dashboard sync fails for any reason other than an expired session,
   // so an on-duty partner knows offers may be delayed instead of seeing stale data.
   const [connectionIssue, setConnectionIssue] = useState(false);
@@ -71,6 +72,7 @@ export default function PartnerDashboardScreen() {
       const res = await partnerApi.getDashboard();
       setConnectionIssue(false);
       if (res.data) {
+        setDashboardData(res.data);
         if (res.data.partner) {
           setOnlineStatus(res.data.partner.isOnline);
         }
@@ -215,6 +217,14 @@ export default function PartnerDashboardScreen() {
   };
 
   const todayEarningsRupees = Math.round(Number(todayEarningsPaise || 0) / 100);
+  const weeklyEarningsRupees = Math.round(
+    Number(dashboardData?.weeklyStats?.earningsPaise || 0) / 100,
+  );
+  const verificationStatus = partner?.verificationStatus || dashboardData?.partner?.verificationStatus || "APPROVED";
+  const isApproved = verificationStatus === "APPROVED";
+  const shiftDurationMinutes = dashboardData?.shift?.shiftDurationMinutes ?? 0;
+  const nextScheduled = dashboardData?.nextScheduledAssignment;
+  const alerts = dashboardData?.alerts || [];
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -234,7 +244,11 @@ export default function PartnerDashboardScreen() {
         {/* Top Header Card */}
         <View style={styles.headerCard}>
           <View style={styles.headerTopRow}>
-            <View style={styles.partnerInfo}>
+            <TouchableOpacity
+              style={styles.partnerInfo}
+              onPress={() => router.push("/partner/profile" as any)}
+              activeOpacity={0.8}
+            >
               <Text style={styles.partnerName}>
                 {partner?.fullName || "Service Specialist"}
               </Text>
@@ -244,12 +258,55 @@ export default function PartnerDashboardScreen() {
                     {partner?.primaryService || "Home Specialist"}
                   </Text>
                 </View>
-                <View style={styles.verifiedBadge}>
-                  <Ionicons name="checkmark-circle" size={12} color="#059669" />
-                  <Text style={styles.verifiedBadgeText}>VERIFIED</Text>
+                <View
+                  style={[
+                    styles.verifiedBadge,
+                    verificationStatus === "APPROVED"
+                      ? styles.verifiedBadgeApproved
+                      : verificationStatus === "UNDER_REVIEW" || verificationStatus === "SUBMITTED"
+                      ? styles.verifiedBadgeReview
+                      : verificationStatus === "DRAFT"
+                      ? styles.verifiedBadgeDraft
+                      : styles.verifiedBadgeAlert,
+                  ]}
+                >
+                  <Ionicons
+                    name={
+                      verificationStatus === "APPROVED"
+                        ? "checkmark-circle"
+                        : verificationStatus === "UNDER_REVIEW" || verificationStatus === "SUBMITTED"
+                        ? "time"
+                        : "alert-circle"
+                    }
+                    size={12}
+                    color={
+                      verificationStatus === "APPROVED"
+                        ? "#059669"
+                        : verificationStatus === "UNDER_REVIEW" || verificationStatus === "SUBMITTED"
+                        ? "#D97706"
+                        : "#DC2626"
+                    }
+                  />
+                  <Text
+                    style={[
+                      styles.verifiedBadgeText,
+                      {
+                        color:
+                          verificationStatus === "APPROVED"
+                            ? "#059669"
+                            : verificationStatus === "UNDER_REVIEW" || verificationStatus === "SUBMITTED"
+                            ? "#D97706"
+                            : "#DC2626",
+                      },
+                    ]}
+                  >
+                    {verificationStatus === "APPROVED"
+                      ? "VERIFIED"
+                      : verificationStatus.replace(/_/g, " ")}
+                  </Text>
                 </View>
               </View>
-            </View>
+            </TouchableOpacity>
 
             <TouchableOpacity
               style={styles.exitBtn}
@@ -282,13 +339,17 @@ export default function PartnerDashboardScreen() {
                     { color: isOnline ? "#065F46" : "#475569" },
                   ]}
                 >
-                  {isOnline ? "ON DUTY (READY)" : "OFF DUTY (RESTING)"}
+                  {isOnline
+                    ? `ON DUTY · ${shiftDurationMinutes > 0 ? `${shiftDurationMinutes}m active` : "Shift Active"}`
+                    : "OFF DUTY (RESTING)"}
                 </Text>
               </View>
               <Text style={styles.shiftSubtext}>
                 {isOnline
                   ? "Available to receive concentric 45s dispatch offers."
-                  : "Go online when ready to accept new customer bookings."}
+                  : isApproved
+                  ? "Go online when ready to accept new customer bookings."
+                  : "Complete document & bank verification to activate on-duty shifts."}
               </Text>
             </View>
 
@@ -296,14 +357,61 @@ export default function PartnerDashboardScreen() {
               <ActivityIndicator color={BRAND} size="small" />
             ) : (
               <Switch
-                accessibilityLabel={isOnline ? "On duty. Turn off to stop receiving offers" : "Off duty. Turn on to receive offers"}
+                accessibilityLabel={
+                  isOnline
+                    ? "On duty. Turn off to stop receiving offers"
+                    : "Off duty. Turn on to receive offers"
+                }
                 value={isOnline}
                 onValueChange={handleToggleShift}
+                disabled={!isApproved && !isOnline}
                 trackColor={{ false: "#CBD5E1", true: "#6EE7B7" }}
                 thumbColor={isOnline ? BRAND : "#FFFFFF"}
               />
             )}
           </View>
+
+          {/* Alerts from operations */}
+          {alerts.map((alert: any) => (
+            <TouchableOpacity
+              key={alert.code}
+              style={[
+                styles.alertNoticeCard,
+                alert.type === "WARNING"
+                  ? styles.alertWarning
+                  : alert.type === "ERROR"
+                  ? styles.alertError
+                  : styles.alertInfo,
+              ]}
+              onPress={() => {
+                if (alert.action) router.push(alert.action as any);
+              }}
+              activeOpacity={0.8}
+            >
+              <Ionicons
+                name={
+                  alert.type === "ERROR"
+                    ? "alert-circle"
+                    : alert.type === "WARNING"
+                    ? "warning-outline"
+                    : "information-circle-outline"
+                }
+                size={18}
+                color={
+                  alert.type === "ERROR"
+                    ? "#DC2626"
+                    : alert.type === "WARNING"
+                    ? "#D97706"
+                    : BRAND
+                }
+              />
+              <View style={{ flex: 1 }}>
+                <Text style={styles.alertNoticeTitle}>{alert.title}</Text>
+                <Text style={styles.alertNoticeMessage}>{alert.message}</Text>
+              </View>
+              <Ionicons name="chevron-forward" size={16} color={MUTED} />
+            </TouchableOpacity>
+          ))}
 
           {connectionIssue && (
             <View style={styles.connectionBox} accessibilityRole="alert" testID="partner-connection-issue">
@@ -392,31 +500,71 @@ export default function PartnerDashboardScreen() {
           </View>
         )}
 
-        {/* Today's Key Metrics */}
-        <Text style={styles.sectionHeader}>TODAY'S ACTIVITY</Text>
+        {/* Next Scheduled Assignment Card */}
+        {nextScheduled && !activeJob && (
+          <View style={styles.nextAssignmentCard}>
+            <View style={styles.nextAssignmentHeader}>
+              <Ionicons name="calendar-outline" size={16} color={BRAND} />
+              <Text style={styles.nextAssignmentLabel}>NEXT SCHEDULED VISIT</Text>
+            </View>
+            <Text style={styles.nextAssignmentTitle}>{nextScheduled.serviceName}</Text>
+            <Text style={styles.nextAssignmentMeta}>
+              {nextScheduled.scheduledDate} • {nextScheduled.scheduledWindow}
+            </Text>
+            <Text style={styles.nextAssignmentLocality}>
+              Location: {nextScheduled.locality}, {nextScheduled.city}
+            </Text>
+          </View>
+        )}
+
+        {/* Performance & Activity Metrics */}
+        <Text style={styles.sectionHeader}>PERFORMANCE & STATS</Text>
         <View style={styles.metricsRow}>
           <View style={styles.metricCard}>
-            <Ionicons name="wallet-outline" size={22} color={BRAND} />
+            <Ionicons name="wallet-outline" size={20} color={BRAND} />
             <Text style={styles.metricValue}>₹{todayEarningsRupees}</Text>
             <Text style={styles.metricLabel}>Earned Today</Text>
           </View>
 
           <View style={styles.metricCard}>
-            <Ionicons name="checkmark-done-circle-outline" size={22} color="#059669" />
-            <Text style={styles.metricValue}>{todayCompletedCount}</Text>
-            <Text style={styles.metricLabel}>Completed Jobs</Text>
+            <Ionicons name="trending-up-outline" size={20} color="#047857" />
+            <Text style={styles.metricValue}>₹{weeklyEarningsRupees}</Text>
+            <Text style={styles.metricLabel}>This Week</Text>
           </View>
 
           <View style={styles.metricCard}>
-            <Ionicons name="star" size={22} color="#D97706" />
-            <Text style={styles.metricValue}>{partner?.rating ?? 4.95}</Text>
+            <Ionicons name="checkmark-done-circle-outline" size={20} color="#059669" />
+            <Text style={styles.metricValue}>{todayCompletedCount}</Text>
+            <Text style={styles.metricLabel}>Completed</Text>
+          </View>
+
+          <View style={styles.metricCard}>
+            <Ionicons name="star" size={20} color="#D97706" />
+            <Text style={styles.metricValue}>
+              {dashboardData?.performance?.rating ?? partner?.rating ?? 4.9}
+            </Text>
             <Text style={styles.metricLabel}>Rating</Text>
           </View>
         </View>
 
-        {/* Quick Menu Options */}
+        {/* Specialist Tools Menu */}
         <Text style={styles.sectionHeader}>SPECIALIST TOOLS</Text>
         <View style={styles.menuContainer}>
+          <TouchableOpacity
+            style={styles.menuItem}
+            onPress={() => router.push("/partner/history" as any)}
+            activeOpacity={0.7}
+          >
+            <View style={[styles.menuIconCircle, { backgroundColor: "#EEF2FF" }]}>
+              <Ionicons name="time-outline" size={18} color="#4F46E5" />
+            </View>
+            <View style={styles.menuTextWrap}>
+              <Text style={styles.menuTitle}>Job History & Completed Visits</Text>
+              <Text style={styles.menuSub}>Upcoming, active, and completed booking records</Text>
+            </View>
+            <Ionicons name="chevron-forward" size={16} color={MUTED} />
+          </TouchableOpacity>
+
           <TouchableOpacity
             style={styles.menuItem}
             onPress={() => router.push("/partner/earnings" as any)}
@@ -426,8 +574,23 @@ export default function PartnerDashboardScreen() {
               <Ionicons name="bar-chart-outline" size={18} color={BRAND} />
             </View>
             <View style={styles.menuTextWrap}>
-              <Text style={styles.menuTitle}>Earnings & Payouts</Text>
-              <Text style={styles.menuSub}>Weekly split, deductions & settlement history</Text>
+              <Text style={styles.menuTitle}>Earnings, Splits & Payouts</Text>
+              <Text style={styles.menuSub}>80% split, statutory TDS withholding & settlement records</Text>
+            </View>
+            <Ionicons name="chevron-forward" size={16} color={MUTED} />
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.menuItem}
+            onPress={() => router.push("/partner/profile" as any)}
+            activeOpacity={0.7}
+          >
+            <View style={[styles.menuIconCircle, { backgroundColor: "#F3E8FF" }]}>
+              <Ionicons name="person-outline" size={18} color="#7C3AED" />
+            </View>
+            <View style={styles.menuTextWrap}>
+              <Text style={styles.menuTitle}>Specialist Profile & KYC</Text>
+              <Text style={styles.menuSub}>Identity verification, bank details & service areas</Text>
             </View>
             <Ionicons name="chevron-forward" size={16} color={MUTED} />
           </TouchableOpacity>
@@ -518,10 +681,92 @@ const styles = StyleSheet.create({
     paddingVertical: 3,
     borderRadius: 6,
   },
+  verifiedBadgeApproved: {
+    backgroundColor: "#ECFDF5",
+  },
+  verifiedBadgeReview: {
+    backgroundColor: "#FEF3C7",
+  },
+  verifiedBadgeDraft: {
+    backgroundColor: "#FFEDD5",
+  },
+  verifiedBadgeAlert: {
+    backgroundColor: "#FEE2E2",
+  },
   verifiedBadgeText: {
     fontSize: 10,
     fontFamily: "Inter_700Bold",
     color: "#059669",
+  },
+  alertNoticeCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    padding: 12,
+    borderRadius: 12,
+    marginTop: 10,
+    borderWidth: 1,
+  },
+  alertWarning: {
+    backgroundColor: "#FFFBEB",
+    borderColor: "#FDE68A",
+  },
+  alertError: {
+    backgroundColor: "#FEF2F2",
+    borderColor: "#FECACA",
+  },
+  alertInfo: {
+    backgroundColor: "#F0FDF4",
+    borderColor: "#BBF7D0",
+  },
+  alertNoticeTitle: {
+    fontSize: 12,
+    fontFamily: "Inter_700Bold",
+    color: INK,
+    marginBottom: 2,
+  },
+  alertNoticeMessage: {
+    fontSize: 11,
+    fontFamily: "Inter_400Regular",
+    color: MUTED,
+    lineHeight: 15,
+  },
+  nextAssignmentCard: {
+    backgroundColor: CARD,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: LINE,
+    padding: 14,
+    marginBottom: 14,
+  },
+  nextAssignmentHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    marginBottom: 6,
+  },
+  nextAssignmentLabel: {
+    fontSize: 11,
+    fontFamily: "Inter_700Bold",
+    color: BRAND,
+    letterSpacing: 0.8,
+  },
+  nextAssignmentTitle: {
+    fontSize: 15,
+    fontFamily: "Inter_700Bold",
+    color: INK,
+    marginBottom: 4,
+  },
+  nextAssignmentMeta: {
+    fontSize: 12,
+    fontFamily: "Inter_600SemiBold",
+    color: "#047857",
+    marginBottom: 2,
+  },
+  nextAssignmentLocality: {
+    fontSize: 12,
+    fontFamily: "Inter_400Regular",
+    color: MUTED,
   },
   exitBtn: {
     flexDirection: "row",

@@ -1,6 +1,7 @@
 import { Router, type Request, type Response, type NextFunction } from "express";
 import { timingSafeEqual } from "node:crypto";
-import { isProduction, isExplicitDevOrTest } from "../lib/env-validator.js";
+import { isProduction, isExplicitDevOrTest, isTestModeEnabled } from "../lib/env-validator.js";
+import { isRazorpayConfigured, createRazorpayRefund } from "../lib/razorpay.js";
 import { connectMongo } from "../lib/mongodb.js";
 import { getParam } from "../lib/params.js";
 import {
@@ -2173,5 +2174,186 @@ router.post("/promotional-eligibility/reassign", async (req: AdminRequest, res: 
 
   res.json({ data: result });
 });
+
+// ─── Finance & Payment Operations (Part 5.8 / TSK-064) ─────────────────────────
+
+// GET /v1/admin/payments — list payments with filters & pagination
+router.get(
+  "/payments",
+  requireAdminPermission("finance:read"),
+  async (req: AdminRequest, res: Response): Promise<void> => {
+    try {
+      await connectMongo();
+      const { status, bookingId, customerUid } = req.query;
+      const limit = Math.min(100, Math.max(1, parseInt(String(req.query["limit"] || 50), 10) || 50));
+      const skip = Math.max(0, parseInt(String(req.query["skip"] || 0), 10) || 0);
+
+      const filter: Record<string, unknown> = {};
+      if (typeof status === "string" && status.trim() && status !== "ALL") {
+        filter["status"] = status.trim();
+      }
+      if (typeof bookingId === "string" && bookingId.trim()) {
+        filter["bookingId"] = bookingId.trim();
+      }
+      if (typeof customerUid === "string" && customerUid.trim()) {
+        filter["customerUid"] = customerUid.trim();
+      }
+
+      const [payments, total] = await Promise.all([
+        Payment.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit).lean(),
+        Payment.countDocuments(filter),
+      ]);
+
+      res.json({
+        data: payments,
+        total,
+        limit,
+        skip,
+      });
+    } catch (err) {
+      res.status(500).json({ error: "Failed to fetch payments." });
+    }
+  },
+);
+
+// GET /v1/admin/finance/summary — finance summary KPIs
+router.get(
+  "/finance/summary",
+  requireAdminPermission("finance:read"),
+  async (_req: AdminRequest, res: Response): Promise<void> => {
+    try {
+      await connectMongo();
+
+      const allEligiblePayments = await Payment.find({
+        status: { $in: ["CAPTURED", "REFUNDED"] },
+      }).lean();
+
+      let grossCapturedPaise = 0;
+      let capturedCount = 0;
+      let refundedPaise = 0;
+      let refundedCount = 0;
+
+      for (const p of allEligiblePayments) {
+        grossCapturedPaise += p.amountPaise || 0;
+        capturedCount += 1;
+        if (p.status === "REFUNDED") {
+          refundedCount += 1;
+          refundedPaise += p.refundAmountPaise || p.amountPaise || 0;
+        }
+      }
+
+      const netRevenuePaise = Math.max(0, grossCapturedPaise - refundedPaise);
+
+      res.json({
+        data: {
+          grossCapturedPaise,
+          capturedCount,
+          refundedPaise,
+          refundedCount,
+          netRevenuePaise,
+        },
+      });
+    } catch (err) {
+      res.status(500).json({ error: "Failed to compute finance summary." });
+    }
+  },
+);
+
+// POST /v1/admin/payments/:bookingId/refund — issue refund for a captured booking payment
+router.post(
+  "/payments/:bookingId/refund",
+  requireAdminPermission("finance:refund"),
+  async (req: AdminRequest, res: Response): Promise<void> => {
+    try {
+      await connectMongo();
+      const bookingId = getParam(req, "bookingId");
+      const { reason, note } = req.body || {};
+
+      const booking = await Booking.findOne({ bookingId });
+      if (!booking) {
+        res.status(404).json({ error: "Booking not found." });
+        return;
+      }
+
+      const payment = await Payment.findOne({
+        bookingId,
+        status: "CAPTURED",
+      });
+
+      if (!payment) {
+        res.status(409).json({
+          error: "No captured payment found to refund.",
+          code: "NO_CAPTURED_PAYMENT",
+        });
+        return;
+      }
+
+      let refundId = `rfnd_adm_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+      const testMode = isTestModeEnabled();
+
+      if (isRazorpayConfigured() && !testMode) {
+        try {
+          const pId = payment.providerPaymentId || payment.gatewayPaymentId;
+          if (pId) {
+            const rfnd = await createRazorpayRefund({
+              paymentId: pId,
+              amountPaise: payment.amountPaise,
+              notes: {
+                bookingId,
+                reason: reason || note || "Admin requested refund",
+              },
+            });
+            refundId = rfnd.id;
+          }
+        } catch (err) {
+          console.error("[ADMIN-FINANCE] Razorpay refund API failed:", err);
+          res.status(502).json({
+            error: "Payment gateway refund execution failed.",
+            details: (err as Error)?.message,
+          });
+          return;
+        }
+      }
+
+      const now = new Date();
+      payment.status = "REFUNDED";
+      payment.refundStatus = "COMPLETED";
+      payment.refundId = refundId;
+      payment.refundAmountPaise = payment.amountPaise;
+      payment.refundReason = reason || note || "Admin requested refund";
+      payment.refundedAt = now;
+      await payment.save();
+
+      booking.status = "REFUNDED";
+      booking.paymentStatus = "REFUNDED";
+      await booking.save();
+
+      await AuditLog.create({
+        adminUid: req.adminUser?.uid ?? "unknown",
+        adminEmail: req.adminUser?.email ?? null,
+        action: "PAYMENT_REFUNDED",
+        entityType: "PAYMENT",
+        entityId: payment.providerPaymentId || payment.gatewayPaymentId || payment.bookingId,
+        details: {
+          bookingId,
+          amountPaise: payment.amountPaise,
+          reason: reason || note || "Admin refund",
+          refundId,
+        },
+        ip: req.ip ? String(req.ip) : null,
+      });
+
+      res.json({
+        data: {
+          refundId,
+          amountPaise: payment.amountPaise,
+          status: "REFUNDED",
+        },
+      });
+    } catch (err) {
+      res.status(500).json({ error: "Failed to process refund." });
+    }
+  },
+);
 
 export default router;

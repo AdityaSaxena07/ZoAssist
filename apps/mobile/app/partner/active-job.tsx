@@ -84,14 +84,20 @@ export default function ActiveJobScreen() {
       .getJobDetails(bookingId)
       .then((res) => {
         if (isMounted && res.data) {
-          setBookingDetails(res.data);
-          if (res.data.status && res.data.status !== activeJob.status) {
+          const bookingObj = res.data.booking || res.data;
+          setBookingDetails(bookingObj);
+          const currentAssignmentStatus =
+            res.data.assignment?.status || bookingObj.status;
+          if (
+            currentAssignmentStatus &&
+            currentAssignmentStatus !== activeJob.status
+          ) {
             const mappedStatus =
-              res.data.status === "PARTNER_EN_ROUTE"
+              currentAssignmentStatus === "PARTNER_EN_ROUTE"
                 ? "EN_ROUTE"
-                : res.data.status === "PARTNER_ARRIVED"
+                : currentAssignmentStatus === "PARTNER_ARRIVED"
                 ? "ARRIVED"
-                : (res.data.status as PartnerActiveJob["status"]);
+                : (currentAssignmentStatus as PartnerActiveJob["status"]);
             updateActiveJobStatus(mappedStatus);
           }
         }
@@ -154,7 +160,7 @@ export default function ActiveJobScreen() {
       triggerHaptic("success");
       // Refresh booking details to unmask exact flat/apartment address
       const res = await partnerApi.getJobDetails(bookingId!);
-      if (res.data) setBookingDetails(res.data);
+      if (res.data) setBookingDetails(res.data.booking || res.data);
     } catch (err: any) {
       setStatusError(err?.message || "Failed to update status to Arrived.");
     } finally {
@@ -237,9 +243,17 @@ export default function ActiveJobScreen() {
 
   // Open external navigation (Google / Apple Maps)
   const handleOpenNavigation = () => {
-    const lat = bookingDetails?.address?.coordinates?.[1] || 28.4744;
-    const lng = bookingDetails?.address?.coordinates?.[0] || 77.5040;
-    const label = encodeURIComponent(bookingDetails?.address?.locality || "Customer Location");
+    const lat =
+      bookingDetails?.address?.latitude ||
+      bookingDetails?.location?.coordinates?.[1] ||
+      28.4744;
+    const lng =
+      bookingDetails?.address?.longitude ||
+      bookingDetails?.location?.coordinates?.[0] ||
+      77.5040;
+    const label = encodeURIComponent(
+      bookingDetails?.address?.locality || activeJob.locality || "Customer Location",
+    );
 
     const url = Platform.select({
       ios: `maps:0,0?q=${label}@${lat},${lng}`,
@@ -262,7 +276,7 @@ export default function ActiveJobScreen() {
   const serviceName =
     bookingDetails?.items?.[0]?.serviceName || "Household Specialized Service";
   const addressLocality =
-    bookingDetails?.address?.locality || activeJob.locality || "Greater Noida";
+    bookingDetails?.address?.locality || activeJob.locality || "Customer Locality";
   const addressCity = bookingDetails?.address?.city || activeJob.city || "Noida";
 
   // Address details unmasked upon ARRIVED
@@ -271,10 +285,20 @@ export default function ActiveJobScreen() {
     currentStatus === "IN_PROGRESS" ||
     currentStatus === "COMPLETED";
 
+  const flatOrHouse =
+    bookingDetails?.address?.flatOrHouse || bookingDetails?.address?.apartment || "";
+  const societyOrBuilding = bookingDetails?.address?.societyOrBuilding || "";
+  const landmark = bookingDetails?.address?.landmark || "";
+  const serviceInstructions = bookingDetails?.address?.serviceInstructions || "";
+  const contactName =
+    bookingDetails?.address?.contactName || bookingDetails?.customerName || "Customer";
+  const contactPhone =
+    bookingDetails?.address?.contactPhone || bookingDetails?.customerPhone || "";
+
   const exactAddress = isAddressUnmasked
-    ? bookingDetails?.address?.apartment ||
-      bookingDetails?.address?.street ||
-      "Apartment details visible at doorstep"
+    ? [flatOrHouse, societyOrBuilding, landmark ? `Near ${landmark}` : null]
+        .filter(Boolean)
+        .join(", ") || "Doorstep details visible"
     : "Exact flat & door number unmasked upon arrival";
 
   return (
@@ -445,6 +469,35 @@ export default function ActiveJobScreen() {
               </Text>
             </View>
           </View>
+
+          {/* Customer Access & Gate Instructions */}
+          {isAddressUnmasked && serviceInstructions ? (
+            <View style={styles.instructionsBox}>
+              <Ionicons name="information-circle" size={16} color="#047857" />
+              <View style={{ flex: 1 }}>
+                <Text style={styles.instructionsTitle}>Access & Gate Notes</Text>
+                <Text style={styles.instructionsText}>{serviceInstructions}</Text>
+              </View>
+            </View>
+          ) : null}
+
+          {/* Customer Contact on arrival */}
+          {isAddressUnmasked && contactPhone ? (
+            <View style={styles.contactRow}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.contactLabel}>Customer Contact</Text>
+                <Text style={styles.contactNameText}>{contactName}</Text>
+              </View>
+              <TouchableOpacity
+                style={styles.callCustomerBtn}
+                onPress={() => Linking.openURL(`tel:${contactPhone}`)}
+                activeOpacity={0.8}
+              >
+                <Ionicons name="call" size={14} color="#FFFFFF" />
+                <Text style={styles.callCustomerBtnText}>Call Customer</Text>
+              </TouchableOpacity>
+            </View>
+          ) : null}
 
           {/* External Navigation Button */}
           {(currentStatus === "ACCEPTED" || currentStatus === "EN_ROUTE") && (
@@ -847,6 +900,64 @@ const styles = StyleSheet.create({
   maskedAddressText: {
     color: MUTED,
     fontStyle: "italic",
+  },
+  instructionsBox: {
+    flexDirection: "row",
+    gap: 8,
+    backgroundColor: "#F0FDF4",
+    borderWidth: 1,
+    borderColor: "#BBF7D0",
+    borderRadius: 10,
+    padding: 10,
+    marginBottom: 12,
+  },
+  instructionsTitle: {
+    fontSize: 11,
+    fontFamily: "Inter_700Bold",
+    color: "#065F46",
+    marginBottom: 2,
+  },
+  instructionsText: {
+    fontSize: 12,
+    fontFamily: "Inter_400Regular",
+    color: INK,
+    lineHeight: 16,
+  },
+  contactRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    backgroundColor: SURFACE,
+    borderWidth: 1,
+    borderColor: LINE,
+    borderRadius: 10,
+    padding: 10,
+    marginBottom: 12,
+  },
+  contactLabel: {
+    fontSize: 10,
+    fontFamily: "Inter_700Bold",
+    color: MUTED,
+    textTransform: "uppercase",
+  },
+  contactNameText: {
+    fontSize: 13,
+    fontFamily: "Inter_600SemiBold",
+    color: INK,
+  },
+  callCustomerBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    backgroundColor: BRAND,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 8,
+  },
+  callCustomerBtnText: {
+    fontSize: 11.5,
+    fontFamily: "Inter_700Bold",
+    color: "#FFFFFF",
   },
   navBtn: {
     flexDirection: "row",

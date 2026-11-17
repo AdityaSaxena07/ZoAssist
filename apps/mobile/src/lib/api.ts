@@ -869,10 +869,20 @@ export interface PartnerDashboardData {
     fullName: string;
     phone: string;
     primaryService: string;
+    gender?: string;
+    zones?: string[];
+    skills?: string[];
     verificationStatus: string;
     isOnline: boolean;
     rating: number;
+    reviewCount?: number;
     completedBookings: number;
+    lastOnlineAt?: string;
+  };
+  shift?: {
+    isOnline: boolean;
+    shiftStartedAt: string | null;
+    shiftDurationMinutes: number;
   };
   pendingOffer: null | {
     assignmentId: string;
@@ -900,18 +910,63 @@ export interface PartnerDashboardData {
     exactAddress?: string | undefined;
     booking: any;
   };
+  nextScheduledAssignment?: null | {
+    assignmentId: string;
+    bookingId: string;
+    status: string;
+    serviceName: string;
+    scheduledDate: string;
+    scheduledWindow: string;
+    locality: string;
+    city: string;
+  };
   todayStats: {
     completedCount?: number;
     completedJobsCount?: number;
     earningsPaise?: number;
     earnedTodayPaise?: number;
+    grossServicePaise?: number;
   };
+  weeklyStats?: {
+    completedCount: number;
+    earningsPaise: number;
+  };
+  monthlyStats?: {
+    completedCount: number;
+    earningsPaise: number;
+  };
+  performance?: {
+    rating: number;
+    reviewCount: number;
+    completedBookings: number;
+    completionRate: number;
+    onTimeRate: number;
+  };
+  recentActivity?: Array<{
+    bookingId: string;
+    serviceName: string;
+    scheduledDate: string;
+    status: string;
+    netEarningsPaise: number;
+    completedAt?: string | null;
+  }>;
+  alerts?: Array<{
+    type: "INFO" | "WARNING" | "ERROR";
+    code: string;
+    title: string;
+    message: string;
+    action?: string;
+  }>;
 }
 
 export interface PartnerEarningsData {
   partnerUid: string;
   totalEarningsPaise: number;
+  todayEarningsPaise?: number;
+  weeklyEarningsPaise?: number;
+  monthlyEarningsPaise?: number;
   pendingPayoutPaise: number;
+  paidPayoutPaise?: number;
   completedJobsCount: number;
   incentivesTotalPaise: number;
   deductionsTotalPaise: number;
@@ -919,6 +974,20 @@ export interface PartnerEarningsData {
     weekLabel: string;
     jobsCount: number;
     earningsPaise: number;
+  }>;
+  monthlyBreakdown?: Array<{
+    monthLabel: string;
+    jobsCount: number;
+    earningsPaise: number;
+  }>;
+  payoutHistory?: Array<{
+    payoutId: string;
+    netPayoutPaise: number;
+    status: string;
+    periodStart: string;
+    periodEnd: string;
+    paidAt?: string | null;
+    utr?: string | null;
   }>;
   recentJobs: Array<{
     bookingId: string;
@@ -960,8 +1029,33 @@ export const partnerApi = {
   getDashboard: (token?: string) =>
     api.get<{ data: PartnerDashboardData }>("/partner/dashboard", token || getEffectivePartnerToken() || undefined),
 
-  getJobs: (token?: string) =>
-    api.get<{ data: any[] }>("/partner/jobs", token || getEffectivePartnerToken() || undefined),
+  getJobs: (
+    params?: { status?: string; page?: number; limit?: number } | string,
+    token?: string,
+  ) => {
+    let effectiveToken = token;
+    let queryString = "";
+    if (typeof params === "string") {
+      effectiveToken = params;
+    } else if (params && typeof params === "object") {
+      const q = new URLSearchParams();
+      if (params.status) q.append("status", params.status);
+      if (params.page) q.append("page", String(params.page));
+      if (params.limit) q.append("limit", String(params.limit));
+      const s = q.toString();
+      if (s) queryString = `?${s}`;
+    }
+    return api.get<{ data: any[]; pagination?: any }>(
+      `/partner/jobs${queryString}`,
+      effectiveToken || getEffectivePartnerToken() || undefined,
+    );
+  },
+
+  getProfile: (token?: string) =>
+    api.get<{ data: any }>("/partner/profile", token || getEffectivePartnerToken() || undefined),
+
+  updateProfile: (data: any, token?: string) =>
+    api.put<{ data: any }>("/partner/profile", data, token || getEffectivePartnerToken() || undefined),
 
   getJobDetails: (bookingId: string, token?: string) =>
     api.get<{ data: any }>(`/partner/jobs/${bookingId}`, token || getEffectivePartnerToken() || undefined),

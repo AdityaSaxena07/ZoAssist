@@ -137,6 +137,7 @@
     <button class="tab-btn" onclick="switchTab('plans')">Recurring Plans</button>
     <button class="tab-btn" onclick="switchTab('areas')">Cities & Localities</button>
     <button class="tab-btn" onclick="switchTab('bundles')">Bundles</button>
+    <button class="tab-btn" onclick="switchTab('finance')">Finance & Payments</button>
     <button class="tab-btn" onclick="switchTab('audit')">Audit Logs</button>
     <button class="tab-btn" onclick="switchTab('support')">Support & Reviews</button>
   </nav>
@@ -627,6 +628,68 @@
         </table>
       </div>
     </section>
+
+    <!-- Tab 10: Finance & Payments (Part 5.8 / TSK-064) -->
+    <section id="tab-finance" class="tab-section" style="display: none;">
+      <!-- Finance KPI Cards -->
+      <div class="stats-grid" style="margin-bottom: 24px;">
+        <div class="stat-card">
+          <div class="stat-label">Gross Captured Volume</div>
+          <div class="stat-val" id="finance-gross-volume">-</div>
+          <div class="stat-sub" id="finance-captured-count">- payments</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Total Refunded Volume</div>
+          <div class="stat-val" id="finance-total-refunds" style="color: var(--rose);">-</div>
+          <div class="stat-sub" id="finance-refunded-count">- refunds</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Net Platform Revenue</div>
+          <div class="stat-val" id="finance-net-revenue" style="color: var(--emerald);">-</div>
+          <div class="stat-sub">After all settled refunds</div>
+        </div>
+      </div>
+
+      <!-- Transactions & Refunds Table -->
+      <div class="table-card">
+        <div class="table-header">
+          <div>
+            <div class="table-title">Customer Transactions & Refunds Ledger</div>
+            <div class="table-desc">Settled Razorpay payments, gateway transaction identifiers, and real-time refund executions.</div>
+          </div>
+          <div style="display: flex; gap: 8px;">
+            <button class="btn btn-outline" onclick="loadFinanceSummary(); loadPayments();">↻ Refresh</button>
+          </div>
+        </div>
+
+        <div class="filter-bar">
+          <button class="filter-pill active" onclick="filterPayments('ALL', this)">All</button>
+          <button class="filter-pill" onclick="filterPayments('CAPTURED', this)">Captured</button>
+          <button class="filter-pill" onclick="filterPayments('REFUNDED', this)">Refunded</button>
+          <button class="filter-pill" onclick="filterPayments('ORDER_CREATED', this)">Pending</button>
+          <button class="filter-pill" onclick="filterPayments('FAILED', this)">Failed</button>
+        </div>
+
+        <table>
+          <thead>
+            <tr>
+              <th>Booking ID</th>
+              <th>Customer</th>
+              <th>Payment ID</th>
+              <th>Gateway Ref</th>
+              <th>Amount (₹)</th>
+              <th>Method</th>
+              <th>Status</th>
+              <th>Date</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody id="payments-tbody">
+            <tr><td colspan="9" style="text-align:center; padding: 24px; color: var(--muted);">Loading payment transactions...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
   </main>
 
   <!-- Edit Service Modal -->
@@ -789,6 +852,20 @@
       </div>
       <div class="modal-body">
         <input type="hidden" id="resolve-ticket-id">
+        <input type="hidden" id="resolve-ticket-booking-id">
+
+        <div id="resolve-ticket-booking-box" style="display: none; background: #FEF3C7; border: 1px solid #FCD34D; border-radius: 8px; padding: 12px; margin-bottom: 16px;">
+          <div style="display: flex; justify-content: space-between; align-items: center;">
+            <div>
+              <div style="font-size: 11px; font-weight: 700; color: #92400E; text-transform: uppercase;">Linked Booking</div>
+              <div style="font-weight: 700; font-family: monospace;" id="resolve-ticket-booking-label">#BK-000</div>
+            </div>
+            <button type="button" class="btn btn-danger btn-sm" onclick="issueRefundForLinkedTicketBooking()">
+              ⚡ Issue Refund for Linked Booking
+            </button>
+          </div>
+        </div>
+
         <div class="form-group">
           <label class="form-label">Update Ticket Status</label>
           <select id="resolve-ticket-status" class="form-select">
@@ -806,6 +883,25 @@
       <div class="modal-footer">
         <button class="btn btn-outline" onclick="closeModal('resolve-ticket-modal')">Cancel</button>
         <button class="btn btn-primary" onclick="executeResolveTicket()">Save Resolution</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Partner KYC Dossier Modal (Part 5.4 / TSK-064) -->
+  <div class="modal-overlay" id="partner-kyc-modal">
+    <div class="modal-box" style="max-width: 680px;">
+      <div class="modal-header">
+        <div>
+          <div class="modal-title" id="kyc-modal-partner-name">Partner KYC Dossier</div>
+          <div style="font-size: 12px; color: var(--muted);" id="kyc-modal-partner-sub">UID & Service</div>
+        </div>
+        <button class="btn btn-outline" onclick="closeModal('partner-kyc-modal')">✕</button>
+      </div>
+      <div class="modal-body" id="kyc-modal-body">
+        <div style="text-align: center; padding: 24px; color: var(--muted);">Loading KYC record...</div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-outline" onclick="closeModal('partner-kyc-modal')">Close</button>
       </div>
     </div>
   </div>
@@ -1071,6 +1167,7 @@
       if (tabId === "plans") { loadPlans(); loadSubscriptions(); }
       if (tabId === "areas") loadStatesAndAreas();
       if (tabId === "bundles") loadBundles();
+      if (tabId === "finance") { loadFinanceSummary(); loadPayments(); }
       if (tabId === "audit") loadAuditLogs();
       if (tabId === "support") { loadSupportTickets(); loadCustomerReviews(); }
     }
@@ -1271,6 +1368,7 @@
             <td style="font-size: 12px;">${(p.zones || []).join(", ")}</td>
             <td><span class="badge ${isApproved ? 'badge-live' : 'badge-draft'}">${p.verificationStatus}</span></td>
             <td>
+              <button class="btn btn-outline btn-sm" onclick="openPartnerKycModal('${p.uid}')" style="margin-right: 4px;">KYC Dossier</button>
               <button class="btn btn-outline btn-sm" onclick="togglePartnerVerify('${p.uid}', '${isApproved ? 'SUSPENDED' : 'APPROVED'}')">
                 ${isApproved ? 'Suspend' : 'Approve'}
               </button>
@@ -2169,7 +2267,7 @@
             <td><span class="badge ${statusBadge}">${escapeHtml(t.status)}</span></td>
             <td style="font-size: 11px; color: var(--muted);">${date}</td>
             <td>
-              <button class="btn btn-outline" style="padding: 4px 8px; font-size: 11px;" onclick="openResolveTicketModal('${escapeHtml(t.ticketId)}', '${escapeHtml(t.status)}', '${escapeHtml((t.resolutionNote || '').replace(/'/g, "\\'"))}')">Triage</button>
+              <button class="btn btn-outline" style="padding: 4px 8px; font-size: 11px;" onclick="openResolveTicketModal('${escapeHtml(t.ticketId)}', '${escapeHtml(t.status)}', '${escapeHtml((t.resolutionNote || '').replace(/'/g, "\\'"))}', '${escapeHtml(t.bookingId || '')}')">Triage</button>
             </td>
           `;
           tbody.appendChild(tr);
@@ -2179,11 +2277,33 @@
       }
     }
 
-    function openResolveTicketModal(ticketId, status, note) {
+    function openResolveTicketModal(ticketId, status, note, bookingId) {
       document.getElementById("resolve-ticket-id").value = ticketId;
       document.getElementById("resolve-ticket-status").value = status || "IN_PROGRESS";
       document.getElementById("resolve-ticket-note").value = note || "";
+      document.getElementById("resolve-ticket-booking-id").value = bookingId || "";
+
+      const bookingBox = document.getElementById("resolve-ticket-booking-box");
+      const bookingLabel = document.getElementById("resolve-ticket-booking-label");
+      if (bookingId) {
+        bookingBox.style.display = "block";
+        bookingLabel.innerText = "#" + bookingId;
+      } else {
+        bookingBox.style.display = "none";
+      }
+
       document.getElementById("resolve-ticket-modal").classList.add("open");
+    }
+
+    async function issueRefundForLinkedTicketBooking() {
+      const bookingId = document.getElementById("resolve-ticket-booking-id").value;
+      if (!bookingId) return;
+      const success = await executeAdminRefund(bookingId);
+      if (success) {
+        const noteEl = document.getElementById("resolve-ticket-note");
+        noteEl.value = (noteEl.value ? noteEl.value + " | " : "") + `Full refund processed for linked booking #${bookingId}`;
+        document.getElementById("resolve-ticket-status").value = "RESOLVED";
+      }
     }
 
     async function executeResolveTicket() {
@@ -2241,6 +2361,323 @@
         });
       } catch (err) {
         tbody.innerHTML = `<tr><td colspan="6" style="color: var(--rose);">Error loading reviews: ${err.message}</td></tr>`;
+      }
+    }
+
+    /* ── Finance & Payments Operations (TSK-064) ── */
+    let currentPaymentFilter = "ALL";
+    function filterPayments(status, btn) {
+      document.querySelectorAll("#tab-finance .filter-pill").forEach(p => p.classList.remove("active"));
+      btn.classList.add("active");
+      currentPaymentFilter = status;
+      loadPayments(status);
+    }
+
+    async function loadFinanceSummary() {
+      try {
+        const res = await fetch("/v1/admin/finance/summary", { headers: HEADERS });
+        const json = await res.json();
+        if (json.data) {
+          const { grossCapturedPaise, capturedCount, refundedPaise, refundedCount, netRevenuePaise } = json.data;
+          document.getElementById("finance-gross-volume").innerText = "₹" + ((grossCapturedPaise || 0) / 100).toLocaleString('en-IN', { minimumFractionDigits: 2 });
+          document.getElementById("finance-captured-count").innerText = (capturedCount || 0) + " payments";
+          document.getElementById("finance-total-refunds").innerText = "₹" + ((refundedPaise || 0) / 100).toLocaleString('en-IN', { minimumFractionDigits: 2 });
+          document.getElementById("finance-refunded-count").innerText = (refundedCount || 0) + " refunds";
+          document.getElementById("finance-net-revenue").innerText = "₹" + ((netRevenuePaise || 0) / 100).toLocaleString('en-IN', { minimumFractionDigits: 2 });
+        }
+      } catch (err) {
+        console.error("Failed to load finance summary:", err);
+      }
+    }
+
+    async function loadPayments(statusFilter) {
+      const tbody = document.getElementById("payments-tbody");
+      tbody.innerHTML = '<tr><td colspan="9" style="text-align:center; padding: 24px; color: var(--muted);">Loading payment transactions...</td></tr>';
+      const status = statusFilter ?? currentPaymentFilter;
+      const url = status && status !== "ALL" ? `/v1/admin/payments?status=${status}&limit=50` : "/v1/admin/payments?limit=50";
+
+      try {
+        const res = await fetch(url, { headers: HEADERS });
+        const json = await res.json();
+        tbody.innerHTML = "";
+
+        if (!json.data || json.data.length === 0) {
+          tbody.innerHTML = '<tr><td colspan="9" style="text-align:center; padding: 24px; color: var(--muted);">No payment records found for this filter.</td></tr>';
+          return;
+        }
+
+        json.data.forEach(p => {
+          const tr = document.createElement("tr");
+          let statusBadge = "badge-amber";
+          if (p.status === "CAPTURED") statusBadge = "badge-live";
+          else if (p.status === "REFUNDED") statusBadge = "badge-rose";
+          else if (p.status === "FAILED") statusBadge = "badge-off";
+
+          const amountFormatted = "₹" + ((p.amountPaise || 0) / 100).toLocaleString('en-IN', { minimumFractionDigits: 2 });
+          const dateFormatted = new Date(p.createdAt).toLocaleDateString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+
+          const refundBtn = p.status === "CAPTURED"
+            ? `<button class="btn btn-danger btn-sm" onclick="executeAdminRefund('${escapeHtml(p.bookingId)}')">Refund</button>`
+            : `<span style="color: var(--muted); font-size: 11px;">${p.status === "REFUNDED" ? "Refunded" : "-"}</span>`;
+
+          tr.innerHTML = `
+            <td><strong>#${escapeHtml(p.bookingId)}</strong></td>
+            <td><span style="font-size: 11px; font-family: monospace;">${escapeHtml(p.customerUid)}</span></td>
+            <td style="font-size: 11px; font-family: monospace;">${escapeHtml(p.providerPaymentId || p._id || "-")}</td>
+            <td style="font-size: 11px; font-family: monospace;">${escapeHtml(p.gatewayPaymentId || p.providerOrderId || "-")}</td>
+            <td><strong>${amountFormatted}</strong></td>
+            <td><span class="badge badge-model">${escapeHtml(p.method || "card/upi")}</span></td>
+            <td><span class="badge ${statusBadge}">${escapeHtml(p.status)}</span></td>
+            <td style="font-size: 11px; color: var(--muted);">${dateFormatted}</td>
+            <td>${refundBtn}</td>
+          `;
+          tbody.appendChild(tr);
+        });
+      } catch (err) {
+        tbody.innerHTML = `<tr><td colspan="9" style="color: var(--rose);">Error loading payments: ${escapeHtml(err.message)}</td></tr>`;
+      }
+    }
+
+    async function executeAdminRefund(bookingId) {
+      if (!bookingId) return false;
+      if (!confirm(`Are you sure you want to issue a full refund for booking #${bookingId}? This will trigger an automatic refund on Razorpay and mark the booking/payment as REFUNDED.`)) {
+        return false;
+      }
+      const reason = prompt("Enter refund reason:", "Customer Support resolution") || "Customer Support resolution";
+
+      try {
+        const res = await fetch(`/v1/admin/payments/${bookingId}/refund`, {
+          method: "POST",
+          headers: HEADERS,
+          body: JSON.stringify({ reason }),
+        });
+        const json = await res.json();
+        if (res.status === 409) {
+          alert("Cannot refund: " + (json.error || "No captured payment found to refund."));
+          return false;
+        }
+        if (!res.ok) {
+          throw new Error(json.error || "Refund request failed.");
+        }
+        showToast(`Refund processed successfully for booking #${bookingId}! (Refund ID: ${json.data.refundId})`);
+        loadFinanceSummary();
+        loadPayments();
+        return true;
+      } catch (err) {
+        alert("Refund failed: " + err.message);
+        return false;
+      }
+    }
+
+    /* ── Partner KYC Console (TSK-064) ── */
+    async function openPartnerKycModal(uid) {
+      const modal = document.getElementById("partner-kyc-modal");
+      const modalBody = document.getElementById("kyc-modal-body");
+      const modalTitle = document.getElementById("kyc-modal-partner-name");
+      const modalSub = document.getElementById("kyc-modal-partner-sub");
+
+      modalTitle.innerText = "Partner KYC Dossier";
+      modalSub.innerText = "UID: " + uid;
+      modalBody.innerHTML = '<div style="text-align: center; padding: 24px; color: var(--muted);">Loading KYC record...</div>';
+      modal.classList.add("open");
+
+      try {
+        const res = await fetch(`/v1/admin/partners/${uid}/kyc`, { headers: HEADERS });
+        const json = await res.json();
+        if (!res.ok || !json.data) {
+          throw new Error(json.error || "Failed to load partner KYC dossier.");
+        }
+
+        const { partner, kyc } = json.data;
+        const p = partner || {};
+        const k = kyc || {};
+        const bank = k.bankAccount || {};
+        const docs = k.documents || [];
+        const bg = k.backgroundCheck || {};
+
+        modalTitle.innerText = `${p.fullName || 'Partner'} — KYC Dossier`;
+        modalSub.innerText = `UID: ${p.uid} | Phone: ${p.phone || '-'} | Service: ${p.primaryService || '-'}`;
+
+        const isApproved = p.verificationStatus === "APPROVED";
+        const statusBadgeClass = isApproved ? 'badge-live' : (p.verificationStatus === 'SUSPENDED' ? 'badge-rose' : 'badge-draft');
+
+        const allowedTransitionsMap = {
+          DRAFT: ["UNDER_REVIEW", "SUBMITTED"],
+          SUBMITTED: ["UNDER_REVIEW", "APPROVED", "REJECTED", "ADDITIONAL_INFO_REQUIRED"],
+          UNDER_REVIEW: ["APPROVED", "REJECTED", "ADDITIONAL_INFO_REQUIRED"],
+          ADDITIONAL_INFO_REQUIRED: ["SUBMITTED", "UNDER_REVIEW"],
+          APPROVED: ["SUSPENDED"],
+          SUSPENDED: ["APPROVED"],
+          REJECTED: [],
+        };
+        const validNextStates = allowedTransitionsMap[p.verificationStatus] || [];
+        let transitionOptions = validNextStates.map(s => `<option value="${s}">${s}</option>`).join("");
+        if (!transitionOptions) {
+          transitionOptions = `<option value="">No transitions allowed (${p.verificationStatus})</option>`;
+        }
+
+        let docsHtml = "";
+        if (docs.length === 0) {
+          docsHtml = '<div style="color: var(--muted); font-size: 12px; font-style: italic;">No identity documents submitted yet.</div>';
+        } else {
+          docsHtml = `
+            <table style="width: 100%; margin-top: 8px;">
+              <thead>
+                <tr>
+                  <th style="padding: 6px 10px;">Type</th>
+                  <th style="padding: 6px 10px;">Number</th>
+                  <th style="padding: 6px 10px;">Link</th>
+                  <th style="padding: 6px 10px;">Status</th>
+                  <th style="padding: 6px 10px;">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${docs.map(d => `
+                  <tr>
+                    <td style="padding: 8px 10px;"><span class="badge badge-model">${escapeHtml(d.documentType)}</span></td>
+                    <td style="padding: 8px 10px; font-family: monospace;">${escapeHtml(d.documentNumber)}</td>
+                    <td style="padding: 8px 10px;"><a href="${escapeHtml(d.documentUrl)}" target="_blank" style="color: var(--brand); font-weight: 600;">View ↗</a></td>
+                    <td style="padding: 8px 10px;"><span class="badge ${d.verificationStatus === 'VERIFIED' ? 'badge-live' : (d.verificationStatus === 'REJECTED' ? 'badge-rose' : 'badge-draft')}">${escapeHtml(d.verificationStatus)}</span></td>
+                    <td style="padding: 8px 10px;">
+                      <button class="btn btn-sm btn-primary" onclick="verifyPartnerDoc('${escapeHtml(p.uid)}', '${escapeHtml(d.documentType)}', 'VERIFIED')" style="padding: 2px 6px; font-size: 10px;">Verify</button>
+                      <button class="btn btn-sm btn-danger" onclick="verifyPartnerDoc('${escapeHtml(p.uid)}', '${escapeHtml(d.documentType)}', 'REJECTED')" style="padding: 2px 6px; font-size: 10px;">Reject</button>
+                    </td>
+                  </tr>
+                `).join("")}
+              </tbody>
+            </table>
+          `;
+        }
+
+        modalBody.innerHTML = `
+          <!-- Lifecycle Status Card -->
+          <div style="background: #F8FAFC; border: 1px solid var(--line); border-radius: 10px; padding: 14px; margin-bottom: 16px;">
+            <div style="display: flex; justify-content: space-between; align-items: center;">
+              <div>
+                <div style="font-size: 11px; text-transform: uppercase; color: var(--muted); font-weight: 700;">Account Lifecycle Status</div>
+                <div style="font-size: 16px; font-weight: 800; margin-top: 2px;">
+                  <span class="badge ${statusBadgeClass}" style="font-size: 13px; padding: 4px 10px;">${escapeHtml(p.verificationStatus || 'DRAFT')}</span>
+                </div>
+              </div>
+              <div>
+                <div style="font-size: 11px; color: var(--muted);">Onboarding Step</div>
+                <div style="font-size: 12px; font-weight: 600;">${escapeHtml(k.onboardingStep || 'PROFILE_DETAILS')}</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Bank Details Box -->
+          <div style="border: 1px solid var(--line); border-radius: 10px; padding: 14px; margin-bottom: 16px;">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+              <div style="font-weight: 700;">Bank Account Details (Payouts)</div>
+              <span class="badge ${bank.verificationStatus === 'VERIFIED' ? 'badge-live' : (bank.verificationStatus === 'REJECTED' ? 'badge-rose' : 'badge-draft')}">${escapeHtml(bank.verificationStatus || 'NOT_SUBMITTED')}</span>
+            </div>
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; font-size: 13px;">
+              <div><span style="color: var(--muted);">Account:</span> <strong>${escapeHtml(bank.maskedAccountNumber || 'Not provided')}</strong></div>
+              <div><span style="color: var(--muted);">IFSC:</span> <strong style="font-family: monospace;">${escapeHtml(bank.ifscCode || '-')}</strong></div>
+              <div><span style="color: var(--muted);">Holder:</span> ${escapeHtml(bank.accountHolderName || '-')}</div>
+              <div><span style="color: var(--muted);">Bank:</span> ${escapeHtml(bank.bankName || '-')} ${bank.branchName ? `(${escapeHtml(bank.branchName)})` : ''}</div>
+            </div>
+            <div style="margin-top: 12px; display: flex; gap: 8px;">
+              <button class="btn btn-sm btn-primary" onclick="verifyPartnerBank('${escapeHtml(p.uid)}', 'VERIFIED')">Verify Bank Account</button>
+              <button class="btn btn-sm btn-danger" onclick="verifyPartnerBank('${escapeHtml(p.uid)}', 'REJECTED')">Reject Bank Account</button>
+            </div>
+          </div>
+
+          <!-- Identity Documents Box -->
+          <div style="border: 1px solid var(--line); border-radius: 10px; padding: 14px; margin-bottom: 16px;">
+            <div style="font-weight: 700; margin-bottom: 6px;">Submitted Identity Documents</div>
+            ${docsHtml}
+          </div>
+
+          <!-- Background Verification Box -->
+          <div style="border: 1px solid var(--line); border-radius: 10px; padding: 14px; margin-bottom: 16px;">
+            <div style="font-weight: 700; margin-bottom: 8px;">Police & Background Verification</div>
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; font-size: 13px;">
+              <div><span style="color: var(--muted);">BG Status:</span> <span class="badge ${bg.status === 'CLEARED' ? 'badge-live' : 'badge-draft'}">${escapeHtml(bg.status || 'NOT_SUBMITTED')}</span></div>
+              <div><span style="color: var(--muted);">Police Check:</span> <span class="badge ${bg.policeVerificationStatus === 'CLEARED' ? 'badge-live' : 'badge-draft'}">${escapeHtml(bg.policeVerificationStatus || 'NOT_SUBMITTED')}</span></div>
+              <div><span style="color: var(--muted);">Agency:</span> ${escapeHtml(bg.agencyName || 'In-House Verifier')}</div>
+              <div><span style="color: var(--muted);">Report:</span> ${bg.reportUrl ? `<a href="${escapeHtml(bg.reportUrl)}" target="_blank" style="color: var(--brand); font-weight: 600;">View Report ↗</a>` : 'None'}</div>
+            </div>
+          </div>
+
+          <!-- Lifecycle Transition Console -->
+          <div style="background: #F8FAFC; border: 1px solid var(--line); border-radius: 10px; padding: 14px;">
+            <div style="font-weight: 700; margin-bottom: 8px;">Execute Lifecycle State Machine Transition</div>
+            <div style="display: flex; gap: 8px; align-items: center; margin-bottom: 8px;">
+              <select id="kyc-transition-select" class="form-select" style="flex: 1;">
+                ${transitionOptions}
+              </select>
+              <button class="btn btn-primary" onclick="updatePartnerLifecycleStatus('${escapeHtml(p.uid)}')" ${validNextStates.length === 0 ? 'disabled' : ''}>
+                Update Status
+              </button>
+            </div>
+            <input type="text" id="kyc-transition-note" class="form-input" placeholder="Optional audit remark (e.g. KYC approved after document check)">
+          </div>
+        `;
+      } catch (err) {
+        modalBody.innerHTML = `<div style="color: var(--rose); padding: 16px;">Error loading dossier: ${escapeHtml(err.message)}</div>`;
+      }
+    }
+
+    async function verifyPartnerDoc(uid, docType, status) {
+      try {
+        const res = await fetch(`/v1/admin/partners/${uid}/kyc/verify-document`, {
+          method: "POST",
+          headers: HEADERS,
+          body: JSON.stringify({ documentType: docType, status, notes: `Admin marked ${docType} as ${status}` }),
+        });
+        const json = await res.json();
+        if (!res.ok) throw new Error(json.error || "Failed to update document.");
+        showToast(`Document ${docType} marked as ${status}`);
+        openPartnerKycModal(uid);
+      } catch (err) {
+        alert("Document verification failed: " + err.message);
+      }
+    }
+
+    async function verifyPartnerBank(uid, status) {
+      try {
+        const res = await fetch(`/v1/admin/partners/${uid}/kyc/verify-bank`, {
+          method: "POST",
+          headers: HEADERS,
+          body: JSON.stringify({ status, notes: `Admin marked bank account as ${status}` }),
+        });
+        const json = await res.json();
+        if (!res.ok) throw new Error(json.error || "Failed to update bank account.");
+        showToast(`Bank account marked as ${status}`);
+        openPartnerKycModal(uid);
+      } catch (err) {
+        alert("Bank verification failed: " + err.message);
+      }
+    }
+
+    async function updatePartnerLifecycleStatus(uid) {
+      const select = document.getElementById("kyc-transition-select");
+      const noteInput = document.getElementById("kyc-transition-note");
+      const targetStatus = select ? select.value : "";
+      const notes = noteInput ? noteInput.value.trim() : "";
+
+      if (!targetStatus) {
+        return alert("Please select a target verification status.");
+      }
+
+      try {
+        const res = await fetch(`/v1/admin/partners/${uid}/verification-status`, {
+          method: "POST",
+          headers: HEADERS,
+          body: JSON.stringify({ status: targetStatus, notes }),
+        });
+        const json = await res.json();
+        if (!res.ok) {
+          throw new Error(json.error || "Failed to update status.");
+        }
+        showToast(`Partner status transitioned to ${targetStatus}!`);
+        loadPartners();
+        loadOverview();
+        openPartnerKycModal(uid);
+      } catch (err) {
+        alert("Status transition failed: " + err.message);
       }
     }
 

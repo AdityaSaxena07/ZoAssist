@@ -23,18 +23,18 @@ export const EMERALD = "#10B981";        // Savings / Confirmed Pill Accent
 export const WARNING_BG = "#FEF3C7";     // Warning Badge Surface
 export const WARNING_TEXT = "#92400E";   // Warning Badge Text
 
-export function triggerHaptic(type: "light" | "medium" | "success" = "light") {
+export function triggerHaptic(type: "light" | "medium" | "success" | "selection" = "light") {
   try {
     if (Platform.OS === "web") {
       const nav = typeof navigator !== "undefined" ? (navigator as unknown as { vibrate?: (pattern: number | number[]) => boolean }) : undefined;
       if (nav && typeof nav.vibrate === "function") {
-        if (type === "light") nav.vibrate(8);
+        if (type === "light" || type === "selection") nav.vibrate(8);
         else if (type === "medium") nav.vibrate(15);
         else if (type === "success") nav.vibrate([10, 30, 15]);
       }
     } else {
       // Native iOS & Android tactile haptics via Vibration engine
-      if (type === "light") {
+      if (type === "light" || type === "selection") {
         Vibration.vibrate(10);
       } else if (type === "medium") {
         Vibration.vibrate(20);

@@ -479,10 +479,15 @@ export interface PartnerProfileSummary {
   fullName: string;
   phone: string;
   primaryService: string;
+  gender?: string;
+  zones?: string[];
+  skills?: string[];
   verificationStatus: string;
   isOnline: boolean;
   rating: number;
+  reviewCount?: number;
   completedBookings: number;
+  lastOnlineAt?: string;
 }
 
 export interface PartnerPendingOffer {
@@ -521,6 +526,8 @@ interface PartnerState {
   activeJob: PartnerActiveJob | null;
   todayEarningsPaise: number;
   todayCompletedCount: number;
+  weeklyEarningsPaise?: number;
+  weeklyCompletedCount?: number;
   isLoading: boolean;
 
   setPartnerSession: (token: string, partner: PartnerProfileSummary) => void;
@@ -529,6 +536,7 @@ interface PartnerState {
   setActiveJob: (job: PartnerActiveJob | null) => void;
   updateActiveJobStatus: (status: PartnerActiveJob["status"]) => void;
   setTodayStats: (stats: { earnedTodayPaise: number; completedJobsCount: number }) => void;
+  setWeeklyStats?: (stats: { weeklyEarningsPaise: number; weeklyCompletedCount: number }) => void;
   clearPartnerSession: () => void;
   setLoading: (loading: boolean) => void;
 }
@@ -543,6 +551,8 @@ export const usePartnerStore = create<PartnerState>()(
       activeJob: null,
       todayEarningsPaise: 0,
       todayCompletedCount: 0,
+      weeklyEarningsPaise: 0,
+      weeklyCompletedCount: 0,
       isLoading: false,
 
       setPartnerSession: (token, partner) =>
@@ -568,6 +578,12 @@ export const usePartnerStore = create<PartnerState>()(
         set({
           todayEarningsPaise: stats.earnedTodayPaise,
           todayCompletedCount: stats.completedJobsCount,
+        }),
+
+      setWeeklyStats: (stats) =>
+        set({
+          weeklyEarningsPaise: stats.weeklyEarningsPaise,
+          weeklyCompletedCount: stats.weeklyCompletedCount,
         }),
 
       clearPartnerSession: () =>

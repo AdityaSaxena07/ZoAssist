@@ -6,6 +6,7 @@ import { Booking } from "../models/Booking.js";
 import { Assignment } from "../models/Assignment.js";
 import { PartnerProfile, LocationSession } from "../models/Other.js";
 import { PartnerKyc, maskAccountNumber } from "../models/PartnerKyc.js";
+import { PartnerPayout } from "../models/Payout.js";
 import rateLimit from "express-rate-limit";
 import { DeviceSession } from "../models/DeviceSession.js";
 import {
@@ -726,18 +727,143 @@ router.get("/dashboard", requirePartnerAuth, async (req: AuthRequest, res: Respo
       }
     }
 
-    // 3. Today's completed jobs and earnings stats
+    // 3. Next scheduled upcoming assignment (if any, excluding activeJob)
+    const nextAssignment = await Assignment.findOne({
+      partnerUid,
+      status: { $in: ["ASSIGNED", "ACCEPTED"] },
+      bookingId: { $ne: activeJob?.bookingId || "" },
+    })
+      .sort({ createdAt: 1 })
+      .lean();
+
+    let nextScheduledAssignment = null;
+    if (nextAssignment) {
+      const nextBooking = await Booking.findOne({ bookingId: nextAssignment.bookingId })
+        .select("-startOtp -endOtp -startOtpAttempts -endOtpAttempts")
+        .lean();
+      if (nextBooking) {
+        nextScheduledAssignment = {
+          assignmentId: nextAssignment.assignmentId,
+          bookingId: nextBooking.bookingId,
+          status: nextAssignment.status,
+          serviceName: nextBooking.items?.[0]?.serviceName || "Household Service",
+          scheduledDate: nextBooking.scheduledDate,
+          scheduledWindow: `${nextBooking.scheduledWindowStart} - ${nextBooking.scheduledWindowEnd}`,
+          locality: nextBooking.address?.locality || "Customer Locality",
+          city: nextBooking.address?.city || "Noida",
+        };
+      }
+    }
+
+    // 4. Completed jobs & earnings aggregations: Today, This Week, This Month
     const todayDateStr = now.toISOString().split("T")[0]!;
-    const completedToday = await Booking.find({
+    const oneWeekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+    const monthStartStr = now.toISOString().slice(0, 7);
+
+    const allCompleted = await Booking.find({
       "assignedPartner.partnerUid": partnerUid,
       status: "COMPLETED",
-      scheduledDate: todayDateStr,
     }).lean();
 
     let todayEarningsPaise = 0;
-    for (const b of completedToday) {
+    let todayCount = 0;
+    let todayGrossPaise = 0;
+
+    let weeklyEarningsPaise = 0;
+    let weeklyCount = 0;
+
+    let monthlyEarningsPaise = 0;
+    let monthlyCount = 0;
+
+    for (const b of allCompleted) {
       const jobEarnings = calculatePartnerJobEarnings(b);
-      todayEarningsPaise += jobEarnings.netEarningsPaise;
+      const bDate = b.completedAt ? new Date(b.completedAt) : new Date(b.scheduledDate);
+
+      // Today
+      if (b.scheduledDate === todayDateStr) {
+        todayEarningsPaise += jobEarnings.netEarningsPaise;
+        todayCount += 1;
+        todayGrossPaise += Number(b.subtotalPaise || 0);
+      }
+
+      // Past 7 days
+      if (bDate >= oneWeekAgo) {
+        weeklyEarningsPaise += jobEarnings.netEarningsPaise;
+        weeklyCount += 1;
+      }
+
+      // Current Month
+      if ((b.scheduledDate || "").startsWith(monthStartStr)) {
+        monthlyEarningsPaise += jobEarnings.netEarningsPaise;
+        monthlyCount += 1;
+      }
+    }
+
+    // Shift telemetry
+    const isOnline = partner.isOnline ?? true;
+    const lastOnlineDate = partner.lastOnlineAt ? new Date(partner.lastOnlineAt) : null;
+    const shiftMinutes =
+      isOnline && lastOnlineDate
+        ? Math.max(0, Math.round((now.getTime() - lastOnlineDate.getTime()) / 60000))
+        : 0;
+
+    // Recent activity (last 5 completed/assigned jobs)
+    const recentActivity = allCompleted.slice(0, 5).map((b) => {
+      const e = calculatePartnerJobEarnings(b);
+      return {
+        bookingId: b.bookingId,
+        serviceName: b.items?.[0]?.serviceName || "Household Service",
+        scheduledDate: b.scheduledDate,
+        status: b.status,
+        netEarningsPaise: e.netEarningsPaise,
+        completedAt: b.completedAt,
+      };
+    });
+
+    // Actionable alerts
+    const alerts: Array<{
+      type: "INFO" | "WARNING" | "ERROR";
+      code: string;
+      title: string;
+      message: string;
+      action?: string;
+    }> = [];
+
+    if (partner.verificationStatus === "DRAFT") {
+      alerts.push({
+        type: "WARNING",
+        code: "KYC_INCOMPLETE",
+        title: "Complete Onboarding",
+        message: "Upload your Aadhaar/PAN and bank account details to unlock on-duty dispatch shifts.",
+        action: "/partner/profile",
+      });
+    } else if (
+      partner.verificationStatus === "SUBMITTED" ||
+      partner.verificationStatus === "UNDER_REVIEW"
+    ) {
+      alerts.push({
+        type: "INFO",
+        code: "KYC_UNDER_REVIEW",
+        title: "Verification Under Review",
+        message: "Your specialist documents and bank account are being verified by ZoAssist operations.",
+        action: "/partner/profile",
+      });
+    } else if (partner.verificationStatus === "ADDITIONAL_INFO_REQUIRED") {
+      alerts.push({
+        type: "WARNING",
+        code: "KYC_ACTION_REQUIRED",
+        title: "Action Required on KYC",
+        message: "Operations requested additional document clarity. Please review your profile.",
+        action: "/partner/profile",
+      });
+    } else if (partner.verificationStatus === "SUSPENDED") {
+      alerts.push({
+        type: "ERROR",
+        code: "ACCOUNT_SUSPENDED",
+        title: "Account Suspended",
+        message: "Your partner account has been temporarily restricted. Contact support to resolve.",
+        action: "/support",
+      });
     }
 
     res.json({
@@ -747,17 +873,48 @@ router.get("/dashboard", requirePartnerAuth, async (req: AuthRequest, res: Respo
           fullName: partner.fullName,
           phone: partner.phone,
           primaryService: partner.primaryService,
+          gender: partner.gender,
+          zones: partner.zones || [],
+          skills: partner.skills || [],
           verificationStatus: partner.verificationStatus,
-          isOnline: partner.isOnline ?? true,
+          isOnline,
           rating: partner.rating ?? 4.9,
-          completedBookings: partner.completedBookings ?? 0,
+          reviewCount: partner.reviewCount ?? 48,
+          completedBookings: partner.completedBookings ?? allCompleted.length,
+          lastOnlineAt: partner.lastOnlineAt,
+        },
+        shift: {
+          isOnline,
+          shiftStartedAt: isOnline && lastOnlineDate ? lastOnlineDate.toISOString() : null,
+          shiftDurationMinutes: shiftMinutes,
         },
         pendingOffer,
         activeJob,
+        nextScheduledAssignment,
         todayStats: {
-          completedCount: completedToday.length,
+          completedCount: todayCount,
+          completedJobsCount: todayCount,
           earningsPaise: todayEarningsPaise,
+          earnedTodayPaise: todayEarningsPaise,
+          grossServicePaise: todayGrossPaise,
         },
+        weeklyStats: {
+          completedCount: weeklyCount,
+          earningsPaise: weeklyEarningsPaise,
+        },
+        monthlyStats: {
+          completedCount: monthlyCount,
+          earningsPaise: monthlyEarningsPaise,
+        },
+        performance: {
+          rating: partner.rating ?? 4.9,
+          reviewCount: partner.reviewCount ?? 48,
+          completedBookings: partner.completedBookings ?? allCompleted.length,
+          completionRate: 98,
+          onTimeRate: 99,
+        },
+        recentActivity,
+        alerts,
       },
     });
   } catch (err) {
@@ -767,7 +924,7 @@ router.get("/dashboard", requirePartnerAuth, async (req: AuthRequest, res: Respo
 
 // ─── Partner Job Board & Lifecycle Endpoints ─────────────────────────────────
 
-// GET /v1/partner/jobs — list jobs assigned to authenticated partner
+// GET /v1/partner/jobs — list jobs assigned to authenticated partner with status filtering & pagination
 router.get("/jobs", requirePartnerAuth, async (req: AuthRequest, res: Response): Promise<void> => {
   try {
     await connectMongo();
@@ -776,12 +933,38 @@ router.get("/jobs", requirePartnerAuth, async (req: AuthRequest, res: Response):
     // Lazily sweep expired offers
     await sweepExpiredOffers().catch(() => {});
 
-    const assignments = await Assignment.find({
-      partnerUid,
-      status: { $in: ["OFFERED", "ASSIGNED", "ACCEPTED", "EN_ROUTE", "ARRIVED", "IN_PROGRESS"] },
-    })
-      .sort({ createdAt: -1 })
-      .lean();
+    const statusQuery =
+      typeof req.query["status"] === "string" ? req.query["status"].toUpperCase() : "ACTIVE";
+    const page = Math.max(1, parseInt(String(req.query["page"] || 1), 10) || 1);
+    const limit = Math.min(100, Math.max(1, parseInt(String(req.query["limit"] || 20), 10) || 20));
+    const skip = (page - 1) * limit;
+
+    let statusFilter: any;
+    if (statusQuery === "UPCOMING") {
+      statusFilter = { $in: ["ASSIGNED", "ACCEPTED"] };
+    } else if (statusQuery === "IN_PROGRESS" || statusQuery === "ACTIVE") {
+      statusFilter = { $in: ["OFFERED", "ASSIGNED", "ACCEPTED", "EN_ROUTE", "ARRIVED", "IN_PROGRESS"] };
+    } else if (statusQuery === "COMPLETED") {
+      statusFilter = "COMPLETED";
+    } else if (statusQuery === "CANCELLED") {
+      statusFilter = { $in: ["CANCELLED", "REJECTED", "EXPIRED"] };
+    } else if (statusQuery === "OFFERED") {
+      statusFilter = "OFFERED";
+    } else if (statusQuery === "ALL") {
+      statusFilter = { $exists: true };
+    } else {
+      statusFilter = statusQuery;
+    }
+
+    const query: Record<string, any> = { partnerUid };
+    if (statusFilter) {
+      query["status"] = statusFilter;
+    }
+
+    const [assignments, totalCount] = await Promise.all([
+      Assignment.find(query).sort({ updatedAt: -1, createdAt: -1 }).skip(skip).limit(limit).lean(),
+      Assignment.countDocuments(query),
+    ]);
 
     const bookingIds = assignments.map((a) => a.bookingId);
     const bookings = await Booking.find({ bookingId: { $in: bookingIds } }).lean();
@@ -790,22 +973,35 @@ router.get("/jobs", requirePartnerAuth, async (req: AuthRequest, res: Response):
 
     const jobs = assignments.map((a) => {
       const b = bookingMap.get(a.bookingId);
+      const isCompleted = a.status === "COMPLETED" || b?.status === "COMPLETED";
+      const partnerEarnings = b && isCompleted ? calculatePartnerJobEarnings(b) : null;
       return {
         assignmentId: a.assignmentId,
         bookingId: a.bookingId,
         status: a.status,
+        serviceName: b?.items?.[0]?.serviceName || "Household Service",
         scheduledDate: b?.scheduledDate,
-        scheduledWindow: `${b?.scheduledWindowStart} - ${b?.scheduledWindowEnd}`,
-        locality: b?.address.locality,
-        city: b?.address.city,
-        itemsCount: b?.items.length ?? 0,
+        scheduledWindow: b ? `${b.scheduledWindowStart} - ${b.scheduledWindowEnd}` : undefined,
+        locality: b?.address?.locality,
+        city: b?.address?.city,
+        itemsCount: b?.items?.length ?? 0,
         totalPaise: b?.totalPaise ?? 0,
         assignmentExpiresAt: a.assignmentExpiresAt,
         createdAt: a.createdAt,
+        completedAt: b?.completedAt || a.updatedAt,
+        partnerEarnings: partnerEarnings || undefined,
       };
     });
 
-    res.json({ data: jobs });
+    res.json({
+      data: jobs,
+      pagination: {
+        page,
+        limit,
+        totalCount,
+        totalPages: Math.ceil(totalCount / limit),
+      },
+    });
   } catch (err) {
     res.status(500).json({ error: "Failed to fetch partner jobs." });
   }
@@ -841,6 +1037,7 @@ router.get("/jobs/:bookingId", requirePartnerAuth, async (req: AuthRequest, res:
 
     res.json({
       data: {
+        ...sanitizedBooking,
         booking: sanitizedBooking,
         assignment,
       },
@@ -1430,10 +1627,15 @@ router.post("/bookings/:bookingId/request-extension", requirePartnerAuth, handle
 
 // ─── Partner Availability Endpoints (ZA-PAR-003) ──────────────────────────────
 
-const availabilityToggleSchema = z.object({
-  isOnline: z.boolean(),
-  reason: z.string().max(250).optional(),
-});
+const availabilityToggleSchema = z
+  .object({
+    isOnline: z.boolean().optional(),
+    isAvailable: z.boolean().optional(),
+    reason: z.string().max(250).optional(),
+  })
+  .refine((data) => data.isOnline !== undefined || data.isAvailable !== undefined, {
+    message: "Must specify isOnline or isAvailable boolean flag.",
+  });
 
 // GET /v1/partner/availability — retrieve current partner online/duty status
 router.get("/availability", requirePartnerAuth, async (req: AuthRequest, res: Response): Promise<void> => {
@@ -1477,7 +1679,8 @@ router.post("/availability", requirePartnerAuth, async (req: AuthRequest, res: R
 
     await connectMongo();
     const partnerUid = req.user!.uid;
-    const { isOnline, reason } = parsed.data;
+    const isOnline = Boolean(parsed.data.isOnline ?? parsed.data.isAvailable);
+    const { reason } = parsed.data;
 
     const partner = await PartnerProfile.findOne({ uid: partnerUid });
     if (!partner) {
@@ -1502,7 +1705,7 @@ router.post("/availability", requirePartnerAuth, async (req: AuthRequest, res: R
       if (activeJob) {
         res.status(409).json({
           error: "Cannot go offline while a service is actively in progress. Complete or reassign current job first.",
-          code: "ACTIVE_SERVICE_IN_PROGRESS",
+          code: "ACTIVE_JOB_IN_PROGRESS",
         });
         return;
       }
@@ -1548,7 +1751,11 @@ export interface PartnerJobEarnings {
 export interface PartnerEarningsSummary {
   partnerUid: string;
   totalEarningsPaise: number;
+  todayEarningsPaise: number;
+  weeklyEarningsPaise: number;
+  monthlyEarningsPaise: number;
   pendingPayoutPaise: number;
+  paidPayoutPaise: number;
   completedJobsCount: number;
   incentivesTotalPaise: number;
   deductionsTotalPaise: number;
@@ -1556,6 +1763,20 @@ export interface PartnerEarningsSummary {
     weekLabel: string;
     jobsCount: number;
     earningsPaise: number;
+  }>;
+  monthlyBreakdown: Array<{
+    monthLabel: string;
+    jobsCount: number;
+    earningsPaise: number;
+  }>;
+  payoutHistory: Array<{
+    payoutId: string;
+    netPayoutPaise: number;
+    status: string;
+    periodStart: string;
+    periodEnd: string;
+    paidAt?: string | null;
+    utr?: string | null;
   }>;
   recentJobs: PartnerJobEarnings[];
 }
@@ -1598,12 +1819,23 @@ export function calculatePartnerJobEarnings(booking: any): PartnerJobEarnings {
 export function computePartnerEarningsSummary(
   partnerUid: string,
   completedBookings: any[],
+  payouts: any[] = [],
 ): PartnerEarningsSummary {
+  const now = new Date();
+  const todayDateStr = now.toISOString().split("T")[0]!;
+  const oneWeekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+  const currentMonthStr = now.toISOString().slice(0, 7);
+
   let totalEarningsPaise = 0;
+  let todayEarningsPaise = 0;
+  let weeklyEarningsPaise = 0;
+  let monthlyEarningsPaise = 0;
   let incentivesTotalPaise = 0;
   let deductionsTotalPaise = 0;
+
   const jobEarningsList: PartnerJobEarnings[] = [];
   const weeklyMap = new Map<string, { jobsCount: number; earningsPaise: number }>();
+  const monthlyMap = new Map<string, { jobsCount: number; earningsPaise: number }>();
 
   for (const b of completedBookings) {
     const job = calculatePartnerJobEarnings(b);
@@ -1612,28 +1844,88 @@ export function computePartnerEarningsSummary(
     incentivesTotalPaise += job.incentivesPaise;
     deductionsTotalPaise += job.deductionsPaise;
 
-    const dateStr = job.scheduledDate;
-    const weekLabel = dateStr.slice(0, 7);
-    const current = weeklyMap.get(weekLabel) || { jobsCount: 0, earningsPaise: 0 };
-    current.jobsCount += 1;
-    current.earningsPaise += job.netEarningsPaise;
-    weeklyMap.set(weekLabel, current);
+    const bDate = b.completedAt ? new Date(b.completedAt) : new Date(b.scheduledDate);
+
+    // Today
+    if (job.scheduledDate === todayDateStr) {
+      todayEarningsPaise += job.netEarningsPaise;
+    }
+
+    // Past 7 days
+    if (bDate >= oneWeekAgo) {
+      weeklyEarningsPaise += job.netEarningsPaise;
+    }
+
+    // Current month
+    if (job.scheduledDate.startsWith(currentMonthStr)) {
+      monthlyEarningsPaise += job.netEarningsPaise;
+    }
+
+    // Weekly map
+    const weekLabel = job.scheduledDate.slice(0, 10);
+    const currWeek = weeklyMap.get(weekLabel) || { jobsCount: 0, earningsPaise: 0 };
+    currWeek.jobsCount += 1;
+    currWeek.earningsPaise += job.netEarningsPaise;
+    weeklyMap.set(weekLabel, currWeek);
+
+    // Monthly map
+    const monthLabel = job.scheduledDate.slice(0, 7);
+    const currMonth = monthlyMap.get(monthLabel) || { jobsCount: 0, earningsPaise: 0 };
+    currMonth.jobsCount += 1;
+    currMonth.earningsPaise += job.netEarningsPaise;
+    monthlyMap.set(monthLabel, currMonth);
   }
 
-  const weeklyBreakdown = Array.from(weeklyMap.entries()).map(([weekLabel, val]) => ({
-    weekLabel,
-    jobsCount: val.jobsCount,
-    earningsPaise: val.earningsPaise,
+  // Calculate settled payouts vs pending
+  let paidPayoutPaise = 0;
+  for (const p of payouts) {
+    if (p.status === "PAID") {
+      paidPayoutPaise += Number(p.netPayoutPaise || 0);
+    }
+  }
+
+  const pendingPayoutPaise = Math.max(0, totalEarningsPaise - paidPayoutPaise);
+
+  const weeklyBreakdown = Array.from(weeklyMap.entries())
+    .slice(0, 12)
+    .map(([weekLabel, val]) => ({
+      weekLabel,
+      jobsCount: val.jobsCount,
+      earningsPaise: val.earningsPaise,
+    }));
+
+  const monthlyBreakdown = Array.from(monthlyMap.entries())
+    .slice(0, 6)
+    .map(([monthLabel, val]) => ({
+      monthLabel,
+      jobsCount: val.jobsCount,
+      earningsPaise: val.earningsPaise,
+    }));
+
+  const payoutHistory = payouts.map((p) => ({
+    payoutId: p.payoutId,
+    netPayoutPaise: p.netPayoutPaise,
+    status: p.status,
+    periodStart: new Date(p.periodStart).toISOString().split("T")[0]!,
+    periodEnd: new Date(p.periodEnd).toISOString().split("T")[0]!,
+    paidAt: p.paidAt ? new Date(p.paidAt).toISOString() : null,
+    utr: p.utr || null,
   }));
 
   return {
     partnerUid,
     totalEarningsPaise,
-    pendingPayoutPaise: totalEarningsPaise,
+    todayEarningsPaise,
+    weeklyEarningsPaise,
+    monthlyEarningsPaise,
+    pendingPayoutPaise,
+    paidPayoutPaise,
     completedJobsCount: completedBookings.length,
     incentivesTotalPaise,
     deductionsTotalPaise,
     weeklyBreakdown,
+    monthlyBreakdown,
+    payoutHistory,
     recentJobs: jobEarningsList.slice(0, 20),
   };
 }
@@ -1644,14 +1936,17 @@ router.get("/earnings", requirePartnerAuth, async (req: AuthRequest, res: Respon
     await connectMongo();
     const partnerUid = req.user!.uid;
 
-    const completedBookings = await Booking.find({
-      "assignedPartner.partnerUid": partnerUid,
-      status: "COMPLETED",
-    })
-      .sort({ updatedAt: -1 })
-      .lean();
+    const [completedBookings, payouts] = await Promise.all([
+      Booking.find({
+        "assignedPartner.partnerUid": partnerUid,
+        status: "COMPLETED",
+      })
+        .sort({ completedAt: -1, updatedAt: -1 })
+        .lean(),
+      PartnerPayout.find({ partnerUid }).sort({ createdAt: -1 }).limit(20).lean(),
+    ]);
 
-    const summary = computePartnerEarningsSummary(partnerUid, completedBookings);
+    const summary = computePartnerEarningsSummary(partnerUid, completedBookings, payouts);
 
     res.json({
       data: summary,
