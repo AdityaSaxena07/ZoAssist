@@ -206,6 +206,7 @@ export default function ActiveJobScreen() {
     if (startOtp.length < 4 || !beginAction()) return;
     setIsVerifyingOtp(true);
     setOtpError(null);
+    setRemainingAttempts(null);
     triggerHaptic("medium");
 
     try {
@@ -218,6 +219,7 @@ export default function ActiveJobScreen() {
     } catch (err: any) {
       if (err instanceof ApiError) {
         setOtpError(err.message || "Invalid start verification code.");
+        setRemainingAttempts(err.remainingAttempts ?? null);
       } else {
         setOtpError(err?.message || "Failed to verify start code.");
       }
@@ -232,6 +234,7 @@ export default function ActiveJobScreen() {
     if (endOtp.length < 4 || !beginAction()) return;
     setIsVerifyingOtp(true);
     setOtpError(null);
+    setRemainingAttempts(null);
     triggerHaptic("medium");
 
     try {
@@ -243,6 +246,7 @@ export default function ActiveJobScreen() {
     } catch (err: any) {
       if (err instanceof ApiError) {
         setOtpError(err.message || "Invalid completion verification code.");
+        setRemainingAttempts(err.remainingAttempts ?? null);
       } else {
         setOtpError(err?.message || "Failed to verify completion code.");
       }
@@ -676,9 +680,17 @@ export default function ActiveJobScreen() {
             />
 
             {otpError && (
-              <View style={styles.errorBox}>
+              <View style={styles.errorBox} accessibilityRole="alert">
                 <Ionicons name="alert-circle" size={14} color="#DC2626" />
-                <Text style={styles.errorText}>{otpError}</Text>
+                <Text style={styles.errorText}>
+                  {otpError}
+                  {/* Only the server's own count; nothing shown when it sends none. */}
+                  {remainingAttempts !== null
+                    ? remainingAttempts === 0
+                      ? " No attempts left. Contact partner support to continue this visit."
+                      : ` ${remainingAttempts} ${remainingAttempts === 1 ? "attempt" : "attempts"} left.`
+                    : ""}
+                </Text>
               </View>
             )}
 
@@ -740,9 +752,17 @@ export default function ActiveJobScreen() {
             />
 
             {otpError && (
-              <View style={styles.errorBox}>
+              <View style={styles.errorBox} accessibilityRole="alert">
                 <Ionicons name="alert-circle" size={14} color="#DC2626" />
-                <Text style={styles.errorText}>{otpError}</Text>
+                <Text style={styles.errorText}>
+                  {otpError}
+                  {/* Only the server's own count; nothing shown when it sends none. */}
+                  {remainingAttempts !== null
+                    ? remainingAttempts === 0
+                      ? " No attempts left. Contact partner support to continue this visit."
+                      : ` ${remainingAttempts} ${remainingAttempts === 1 ? "attempt" : "attempts"} left.`
+                    : ""}
+                </Text>
               </View>
             )}
 

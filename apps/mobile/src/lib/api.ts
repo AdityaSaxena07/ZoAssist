@@ -14,19 +14,32 @@ export const DEFAULT_LAN_API_URL = "http://192.168.1.6:4000/v1";
 
 const rawEnvUrl = (process.env["EXPO_PUBLIC_API_URL"] ?? "http://localhost:4000/v1").replace(/\/$/, "");
 
+const LOCAL_API_HOST = /^(localhost|127\.0\.0\.1|192\.168\.\d{1,3}\.\d{1,3})$/;
+
+/**
+ * Web API URL. A local API host (localhost, 127.0.0.1, 192.168.x.x) is swapped for
+ * the page's own hostname, so the web app also works when opened from another
+ * device on the LAN. The configured protocol, port and path are always kept, so
+ * EXPO_PUBLIC_API_URL=http://localhost:4100/v1 reaches an isolated backend on
+ * 4100. Any other URL (e.g. a deployed https API) is used exactly as configured.
+ */
+export function resolveWebApiUrl(envUrl: string, pageHostname?: string): string {
+  const trimmed = envUrl.replace(/\/$/, "");
+  const match = /^(https?:)\/\/([^/:]+)(:\d+)?(\/.*)?$/i.exec(trimmed);
+  if (!match) return trimmed;
+  const [, protocol, host, port = "", path = ""] = match;
+  if (pageHostname && LOCAL_API_HOST.test(host!)) {
+    return `${protocol}//${pageHostname}${port}${path}`;
+  }
+  return trimmed;
+}
+
 // On physical Android devices, 'localhost' refers to the phone's loopback, not the developer machine.
 // Automatically resolve to the host machine's Wi-Fi IP address on Android.
 export function getBaseUrl(): string {
   if (Platform.OS === "web") {
     const loc = typeof globalThis !== "undefined" ? (globalThis as any).location : undefined;
-    if (loc) {
-      const hostname = loc.hostname || "localhost";
-      // Ensure web client always speaks to current hostname:4000
-      if (rawEnvUrl.includes("localhost") || rawEnvUrl.includes("127.0.0.1") || rawEnvUrl.includes("192.168.")) {
-        return `http://${hostname}:4000/v1`;
-      }
-    }
-    return rawEnvUrl.includes("localhost") ? rawEnvUrl : "http://localhost:4000/v1";
+    return resolveWebApiUrl(rawEnvUrl, loc?.hostname || undefined);
   }
   if (Platform.OS === "android" && (rawEnvUrl.includes("localhost") || rawEnvUrl.includes("127.0.0.1"))) {
     return DEFAULT_LAN_API_URL;
@@ -37,13 +50,21 @@ export function getBaseUrl(): string {
 export const BASE_URL = getBaseUrl();
 
 export class ApiError extends Error {
+  /** Attempts left on a server-checked code (e.g. job OTPs); only when the server sends it. */
+  public readonly remainingAttempts?: number;
+
   constructor(
     message: string,
     public readonly status: number,
     public readonly code?: string,
+    extras?: { remainingAttempts?: unknown },
   ) {
     super(message);
     this.name = "ApiError";
+    const attempts = extras?.remainingAttempts;
+    if (typeof attempts === "number" && Number.isInteger(attempts) && attempts >= 0) {
+      this.remainingAttempts = attempts;
+    }
   }
 }
 
@@ -209,6 +230,7 @@ async function request<T>(
         body.error ?? `Request failed with status ${response.status}`,
         response.status,
         body.code,
+        { remainingAttempts: body.remainingAttempts },
       );
     }
 
