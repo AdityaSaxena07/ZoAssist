@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import {
   View,
   Text,
@@ -10,6 +10,7 @@ import {
   Linking,
   Alert,
   Platform,
+  AppState,
 } from "react-native";
 import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
@@ -18,6 +19,13 @@ import { partnerApi, ApiError } from "@/lib/api";
 import { usePartnerStore, type PartnerActiveJob } from "@/store";
 import { buildNavigationUrl } from "@/lib/partner-navigation";
 import { formatLocality, formatTimeWindow } from "@/lib/partner-earnings";
+import {
+  elapsedServiceSeconds,
+  formatServiceTimer,
+  jobEndedReason,
+  parseTimestamp,
+  toPartnerJobStatus,
+} from "@/lib/partner-job";
 import {
   BRAND,
   BRAND_DARK,
@@ -59,8 +67,26 @@ export default function ActiveJobScreen() {
   const [isRequestingExtension, setIsRequestingExtension] = useState(false);
   const [extensionSuccessMsg, setExtensionSuccessMsg] = useState<string | null>(null);
 
-  // Elapsed Service Timer
-  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  // Service timer anchored to when the service actually started (server
+  // booking.startedAt, or the moment this device verified the start OTP).
+  const [startedAtMs, setStartedAtMs] = useState<number | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  // Load failures and a job that is no longer the partner's (cancelled, withdrawn).
+  const [detailsError, setDetailsError] = useState<string | null>(null);
+  const [endedReason, setEndedReason] = useState<string | null>(null);
+
+  // Synchronous guard against double taps: state updates land a frame later, so two
+  // quick taps could both pass an isUpdating check and submit twice.
+  const inFlightRef = useRef(false);
+  const beginAction = () => {
+    if (inFlightRef.current) return false;
+    inFlightRef.current = true;
+    return true;
+  };
+  const endAction = () => {
+    inFlightRef.current = false;
+  };
 
   // Redirect if no active job or no token
   useEffect(() => {
@@ -75,57 +101,58 @@ export default function ActiveJobScreen() {
 
   const bookingId = activeJob?.bookingId;
 
-  // Fetch full booking details for active job
-  useEffect(() => {
+  // Fetch full booking details for active job; re-run on app resume and on retry.
+  const activeStatus = activeJob?.status;
+  const loadDetails = useCallback(async () => {
     if (!bookingId || !partnerToken) return;
-
-    let isMounted = true;
     setLoadingDetails(true);
+    try {
+      const res = await partnerApi.getJobDetails(bookingId);
+      if (!res.data) return;
+      const bookingObj = res.data.booking || res.data;
+      setBookingDetails(bookingObj);
+      setDetailsError(null);
+      const assignmentStatus = res.data.assignment?.status;
+      setEndedReason(jobEndedReason(bookingObj.status, assignmentStatus));
+      const serverStart = parseTimestamp(bookingObj.startedAt);
+      if (serverStart !== null) setStartedAtMs(serverStart);
+      const mappedStatus = toPartnerJobStatus(assignmentStatus || bookingObj.status);
+      if (mappedStatus && mappedStatus !== activeStatus) {
+        updateActiveJobStatus(mappedStatus);
+      }
+    } catch (err: any) {
+      if (err instanceof ApiError && err.status === 401) {
+        router.replace("/partner/login" as any);
+        return;
+      }
+      setDetailsError("Couldn't refresh this job. Check your connection and try again.");
+    } finally {
+      setLoadingDetails(false);
+    }
+  }, [bookingId, partnerToken, activeStatus, updateActiveJobStatus, router]);
 
-    partnerApi
-      .getJobDetails(bookingId)
-      .then((res) => {
-        if (isMounted && res.data) {
-          const bookingObj = res.data.booking || res.data;
-          setBookingDetails(bookingObj);
-          const currentAssignmentStatus =
-            res.data.assignment?.status || bookingObj.status;
-          if (
-            currentAssignmentStatus &&
-            currentAssignmentStatus !== activeJob.status
-          ) {
-            const mappedStatus =
-              currentAssignmentStatus === "PARTNER_EN_ROUTE"
-                ? "EN_ROUTE"
-                : currentAssignmentStatus === "PARTNER_ARRIVED"
-                ? "ARRIVED"
-                : (currentAssignmentStatus as PartnerActiveJob["status"]);
-            updateActiveJobStatus(mappedStatus);
-          }
-        }
-      })
-      .catch((err) => {
-        console.warn("Failed to fetch active job details:", err);
-      })
-      .finally(() => {
-        if (isMounted) setLoadingDetails(false);
-      });
-
-    return () => {
-      isMounted = false;
-    };
+  useEffect(() => {
+    void loadDetails();
+    // Only when the job itself changes; status changes are applied by loadDetails.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bookingId, partnerToken]);
 
-  // Elapsed timer when in progress
+  useEffect(() => {
+    if (!bookingId) return;
+    const sub = AppState.addEventListener("change", (state) => {
+      if (state === "active") void loadDetails();
+    });
+    return () => sub.remove();
+  }, [bookingId, loadDetails]);
+
+  // Tick the service timer while in progress; the value is derived from startedAtMs.
   useEffect(() => {
     if (activeJob?.status !== "IN_PROGRESS") return;
-
-    const interval = setInterval(() => {
-      setElapsedSeconds((s) => s + 1);
-    }, 1000);
-
+    setNowMs(Date.now());
+    const interval = setInterval(() => setNowMs(Date.now()), 1000);
     return () => clearInterval(interval);
   }, [activeJob?.status]);
+  const elapsedSeconds = elapsedServiceSeconds(startedAtMs, nowMs);
 
   if (!activeJob) return null;
 
@@ -133,7 +160,7 @@ export default function ActiveJobScreen() {
 
   // 1. Mark En Route
   const handleMarkEnRoute = async () => {
-    if (isUpdatingStatus) return;
+    if (!beginAction()) return;
     setIsUpdatingStatus(true);
     setStatusError(null);
     triggerHaptic("medium");
@@ -146,12 +173,13 @@ export default function ActiveJobScreen() {
       setStatusError(err?.message || "Failed to update status to En Route.");
     } finally {
       setIsUpdatingStatus(false);
+      endAction();
     }
   };
 
   // 2. Mark Arrived
   const handleMarkArrived = async () => {
-    if (isUpdatingStatus) return;
+    if (!beginAction()) return;
     setIsUpdatingStatus(true);
     setStatusError(null);
     triggerHaptic("medium");
@@ -160,19 +188,21 @@ export default function ActiveJobScreen() {
       await partnerApi.updateStatus(bookingId!, "ARRIVED", "Specialist arrived at doorstep");
       updateActiveJobStatus("ARRIVED");
       triggerHaptic("success");
-      // Refresh booking details to unmask exact flat/apartment address
-      const res = await partnerApi.getJobDetails(bookingId!);
-      if (res.data) setBookingDetails(res.data.booking || res.data);
     } catch (err: any) {
       setStatusError(err?.message || "Failed to update status to Arrived.");
+      return;
     } finally {
       setIsUpdatingStatus(false);
+      endAction();
     }
+    // Arrival is recorded; refresh details (full address) separately so a refresh
+    // failure is not reported as a failed arrival.
+    void loadDetails();
   };
 
   // 3. Verify Customer Start-OTP
   const handleVerifyStartOtp = async () => {
-    if (startOtp.length < 4 || isVerifyingOtp) return;
+    if (startOtp.length < 4 || !beginAction()) return;
     setIsVerifyingOtp(true);
     setOtpError(null);
     triggerHaptic("medium");
@@ -180,6 +210,7 @@ export default function ActiveJobScreen() {
     try {
       const res = await partnerApi.verifyOtpHandshake(bookingId!, startOtp, "START");
       if (res.success) {
+        setStartedAtMs(parseTimestamp((res as any).startedAt) ?? Date.now());
         updateActiveJobStatus("IN_PROGRESS");
         triggerHaptic("success");
       }
@@ -191,12 +222,13 @@ export default function ActiveJobScreen() {
       }
     } finally {
       setIsVerifyingOtp(false);
+      endAction();
     }
   };
 
   // 4. Verify Customer End-OTP
   const handleVerifyEndOtp = async () => {
-    if (endOtp.length < 4 || isVerifyingOtp) return;
+    if (endOtp.length < 4 || !beginAction()) return;
     setIsVerifyingOtp(true);
     setOtpError(null);
     triggerHaptic("medium");
@@ -215,12 +247,13 @@ export default function ActiveJobScreen() {
       }
     } finally {
       setIsVerifyingOtp(false);
+      endAction();
     }
   };
 
   // 5. Request Duration Extension
   const handleRequestExtension = async () => {
-    if (isRequestingExtension) return;
+    if (isRequestingExtension || !beginAction()) return;
     setIsRequestingExtension(true);
     triggerHaptic("medium");
 
@@ -240,6 +273,7 @@ export default function ActiveJobScreen() {
       Alert.alert("Extension Error", err?.message || "Failed to request extension.");
     } finally {
       setIsRequestingExtension(false);
+      endAction();
     }
   };
 
@@ -266,12 +300,6 @@ export default function ActiveJobScreen() {
     });
   };
 
-  // Format elapsed time
-  const formatTimer = (sec: number) => {
-    const mins = Math.floor(sec / 60);
-    const secs = sec % 60;
-    return `${mins.toString().padStart(2, "0")}:${secs.toString().padStart(2, "0")}`;
-  };
 
   const serviceName =
     bookingDetails?.items?.[0]?.serviceName || "Household Specialized Service";
@@ -440,7 +468,9 @@ export default function ActiveJobScreen() {
           <View style={styles.timerBanner}>
             <Ionicons name="time" size={20} color="#047857" />
             <Text style={styles.timerLabel}>Active Service Time:</Text>
-            <Text style={styles.timerDigits}>{formatTimer(elapsedSeconds)}</Text>
+            <Text style={styles.timerDigits} testID="service-timer">
+              {startedAtMs === null ? "--:--" : formatServiceTimer(elapsedSeconds)}
+            </Text>
           </View>
         )}
 
@@ -514,6 +544,38 @@ export default function ActiveJobScreen() {
             </TouchableOpacity>
           )}
         </View>
+
+        {endedReason ? (
+          <View style={styles.errorBox} accessibilityRole="alert" testID="job-ended-banner">
+            <Ionicons name="close-circle" size={16} color="#DC2626" />
+            <Text style={styles.errorText}>{endedReason}</Text>
+            <TouchableOpacity
+              onPress={() => {
+                setActiveJob(null);
+                router.replace("/partner/dashboard" as any);
+              }}
+              accessibilityRole="button"
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            >
+              <Text style={[styles.errorText, { fontFamily: "Inter_700Bold", flex: 0 }]}>Dashboard</Text>
+            </TouchableOpacity>
+          </View>
+        ) : null}
+
+        {detailsError ? (
+          <View style={styles.errorBox} accessibilityRole="alert" testID="job-details-error">
+            <Ionicons name="cloud-offline-outline" size={16} color="#DC2626" />
+            <Text style={styles.errorText}>{detailsError}</Text>
+            <TouchableOpacity
+              onPress={() => void loadDetails()}
+              accessibilityRole="button"
+              accessibilityLabel="Retry loading job"
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            >
+              <Text style={[styles.errorText, { fontFamily: "Inter_700Bold", flex: 0 }]}>Retry</Text>
+            </TouchableOpacity>
+          </View>
+        ) : null}
 
         {statusError && (
           <View style={styles.errorBox}>
