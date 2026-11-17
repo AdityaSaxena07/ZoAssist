@@ -5,6 +5,7 @@ import { connectMongo } from "../lib/mongodb.js";
 import { Booking } from "../models/Booking.js";
 import { Assignment } from "../models/Assignment.js";
 import { PartnerProfile, LocationSession } from "../models/Other.js";
+import { PartnerKyc, maskAccountNumber } from "../models/PartnerKyc.js";
 import rateLimit from "express-rate-limit";
 import { DeviceSession } from "../models/DeviceSession.js";
 import {
@@ -244,6 +245,404 @@ router.post("/auth/verify-otp", async (req: AuthRequest, res: Response): Promise
   }
 });
 
+// ─── Partner Profile & KYC Onboarding Endpoints (Part 4.1 / TSK-063) ──────────────
+
+const bankAccountSubmissionSchema = z.object({
+  accountNumber: z
+    .string()
+    .trim()
+    .regex(/^\d{9,18}$/, "Bank account number must be between 9 and 18 numeric digits"),
+  ifscCode: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .regex(/^[A-Z]{4}0[A-Z0-9]{6}$/, "Invalid IFSC code format (e.g. HDFC0001234)"),
+  accountHolderName: z.string().trim().min(1, "Account holder name is required"),
+  bankName: z.string().trim().min(1, "Bank name is required"),
+  branchName: z.string().trim().optional(),
+});
+
+const documentSubmissionSchema = z.object({
+  documentType: z.enum([
+    "AADHAAR",
+    "PAN",
+    "DRIVING_LICENSE",
+    "VOTER_ID",
+    "POLICE_VERIFICATION",
+  ]),
+  documentNumber: z.string().trim().min(1, "Document number is required"),
+  documentUrl: z.string().trim().min(1, "Document URL is required"),
+});
+
+const partnerProfileUpdateSchema = z.object({
+  fullName: z.string().trim().min(1).optional(),
+  gender: z.enum(["FEMALE", "MALE", "OTHER"]).optional(),
+  bio: z.string().trim().max(1000).optional(),
+  experienceYears: z.number().min(0).max(50).optional(),
+  skills: z.array(z.string().trim()).optional(),
+  zones: z.array(z.string().trim()).optional(),
+  serviceRadiusKm: z.number().min(1).max(100).optional(),
+});
+
+// GET /v1/partner/profile — partner profile + KYC status summary with masked bank details
+router.get("/profile", requirePartnerAuth, async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    await connectMongo();
+    const partnerUid = req.user!.uid;
+
+    const partner = await PartnerProfile.findOne({ uid: partnerUid }).lean();
+    if (!partner) {
+      res.status(404).json({ error: "Partner profile not found." });
+      return;
+    }
+
+    const kyc = await PartnerKyc.findOne({ partnerUid }).lean();
+
+    const sanitizedBankAccount = kyc?.bankAccount
+      ? {
+          maskedAccountNumber:
+            kyc.bankAccount.maskedAccountNumber ||
+            (kyc.bankAccount.accountNumber
+              ? maskAccountNumber(kyc.bankAccount.accountNumber)
+              : null),
+          ifscCode: kyc.bankAccount.ifscCode || null,
+          accountHolderName: kyc.bankAccount.accountHolderName || null,
+          bankName: kyc.bankAccount.bankName || null,
+          branchName: kyc.bankAccount.branchName || null,
+          verificationStatus: kyc.bankAccount.verificationStatus || "NOT_SUBMITTED",
+          rejectionReason: kyc.bankAccount.rejectionReason || null,
+          submittedAt: kyc.bankAccount.submittedAt || null,
+          verifiedAt: kyc.bankAccount.verifiedAt || null,
+        }
+      : {
+          maskedAccountNumber: null,
+          ifscCode: null,
+          accountHolderName: null,
+          bankName: null,
+          branchName: null,
+          verificationStatus: "NOT_SUBMITTED",
+          rejectionReason: null,
+          submittedAt: null,
+          verifiedAt: null,
+        };
+
+    res.json({
+      data: {
+        profile: partner,
+        kyc: {
+          partnerUid,
+          bankAccount: sanitizedBankAccount,
+          documents: kyc?.documents || [],
+          backgroundCheck: kyc?.backgroundCheck || {
+            status: "NOT_SUBMITTED",
+            policeVerificationStatus: "NOT_SUBMITTED",
+          },
+          onboardingStep: kyc?.onboardingStep || "PROFILE_DETAILS",
+          auditTrail: kyc?.auditTrail || [],
+        },
+      },
+    });
+  } catch (err) {
+    res.status(500).json({ error: "Failed to fetch partner profile." });
+  }
+});
+
+// PUT /v1/partner/profile — update profile fields
+router.put("/profile", requirePartnerAuth, async (req: AuthRequest, res: Response): Promise<void> => {
+  const parsed = partnerProfileUpdateSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({
+      error: "Invalid profile data.",
+      details: parsed.error.flatten().fieldErrors,
+    });
+    return;
+  }
+
+  try {
+    await connectMongo();
+    const partnerUid = req.user!.uid;
+
+    const partner = await PartnerProfile.findOneAndUpdate(
+      { uid: partnerUid },
+      { $set: parsed.data },
+      { returnDocument: "after" },
+    ).lean();
+
+    if (!partner) {
+      res.status(404).json({ error: "Partner profile not found." });
+      return;
+    }
+
+    const kyc = await PartnerKyc.findOne({ partnerUid });
+    if (kyc && kyc.onboardingStep === "PROFILE_DETAILS") {
+      kyc.onboardingStep = "DOCUMENTS_PENDING";
+      await kyc.save();
+    }
+
+    res.json({ data: partner });
+  } catch (err) {
+    res.status(500).json({ error: "Failed to update partner profile." });
+  }
+});
+
+// POST /v1/partner/kyc/bank-account — submit bank account details (stores masked account number)
+router.post(
+  "/kyc/bank-account",
+  requirePartnerAuth,
+  async (req: AuthRequest, res: Response): Promise<void> => {
+    const parsed = bankAccountSubmissionSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: "Invalid bank account details.",
+        details: parsed.error.flatten().fieldErrors,
+      });
+      return;
+    }
+
+    try {
+      await connectMongo();
+      const partnerUid = req.user!.uid;
+      const { accountNumber, ifscCode, accountHolderName, bankName, branchName } =
+        parsed.data;
+      const cleanIfsc = ifscCode.toUpperCase().trim();
+      const masked = maskAccountNumber(accountNumber);
+      const now = new Date();
+
+      let kyc = await PartnerKyc.findOne({ partnerUid });
+      if (!kyc) {
+        kyc = new PartnerKyc({ partnerUid });
+      }
+
+      const prevStatus = kyc.bankAccount?.verificationStatus || "NOT_SUBMITTED";
+
+      kyc.bankAccount = {
+        accountNumber,
+        maskedAccountNumber: masked,
+        ifscCode: cleanIfsc,
+        accountHolderName,
+        bankName,
+        branchName: branchName || null,
+        verificationStatus: "PENDING",
+        rejectionReason: null,
+        submittedAt: now,
+        verifiedAt: null,
+        verifiedBy: null,
+      };
+
+      if (kyc.onboardingStep === "BANK_PENDING") {
+        kyc.onboardingStep = "VERIFICATION_IN_PROGRESS";
+      }
+
+      kyc.auditTrail.push({
+        action: "BANK_ACCOUNT_SUBMITTED",
+        actorUid: partnerUid,
+        actorRole: "PARTNER",
+        fromStatus: prevStatus,
+        toStatus: "PENDING",
+        timestamp: now,
+        notes: `Submitted bank account ${masked} at ${bankName} (${cleanIfsc})`,
+      });
+
+      await kyc.save();
+
+      res.status(200).json({
+        data: {
+          maskedAccountNumber: masked,
+          ifscCode: cleanIfsc,
+          accountHolderName,
+          bankName,
+          branchName: branchName || null,
+          verificationStatus: "PENDING",
+          submittedAt: now,
+        },
+      });
+    } catch (err) {
+      res.status(500).json({ error: "Failed to submit bank account details." });
+    }
+  },
+);
+
+// POST /v1/partner/kyc/documents — submit identity document
+router.post(
+  "/kyc/documents",
+  requirePartnerAuth,
+  async (req: AuthRequest, res: Response): Promise<void> => {
+    const parsed = documentSubmissionSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: "Invalid document details.",
+        details: parsed.error.flatten().fieldErrors,
+      });
+      return;
+    }
+
+    const { documentType, documentNumber, documentUrl } = parsed.data;
+
+    // Strict validation per document type
+    if (documentType === "PAN") {
+      const panRegex = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
+      if (!panRegex.test(documentNumber.toUpperCase().trim())) {
+        res.status(400).json({
+          error: "Invalid PAN format. Expected format: ABCDE1234F",
+          code: "INVALID_PAN_FORMAT",
+        });
+        return;
+      }
+    } else if (documentType === "AADHAAR") {
+      const aadhaarRegex = /^\d{12}$/;
+      if (!aadhaarRegex.test(documentNumber.trim())) {
+        res.status(400).json({
+          error: "Invalid Aadhaar format. Expected 12 numeric digits.",
+          code: "INVALID_AADHAAR_FORMAT",
+        });
+        return;
+      }
+    }
+
+    try {
+      await connectMongo();
+      const partnerUid = req.user!.uid;
+      const cleanDocNum = documentNumber.trim().toUpperCase();
+      const now = new Date();
+
+      let kyc = await PartnerKyc.findOne({ partnerUid });
+      if (!kyc) {
+        kyc = new PartnerKyc({ partnerUid });
+      }
+
+      const existingIdx = kyc.documents.findIndex(
+        (d) => d.documentType === documentType,
+      );
+      if (existingIdx >= 0) {
+        kyc.documents[existingIdx] = {
+          documentType,
+          documentNumber: cleanDocNum,
+          documentUrl,
+          verificationStatus: "PENDING_VERIFICATION",
+          rejectionReason: null,
+          submittedAt: now,
+          verifiedAt: null,
+          verifiedBy: null,
+        };
+      } else {
+        kyc.documents.push({
+          documentType,
+          documentNumber: cleanDocNum,
+          documentUrl,
+          verificationStatus: "PENDING_VERIFICATION",
+          rejectionReason: null,
+          submittedAt: now,
+          verifiedAt: null,
+          verifiedBy: null,
+        });
+      }
+
+      if (kyc.onboardingStep === "DOCUMENTS_PENDING") {
+        kyc.onboardingStep = "BANK_PENDING";
+      }
+
+      kyc.auditTrail.push({
+        action: "DOCUMENT_SUBMITTED",
+        actorUid: partnerUid,
+        actorRole: "PARTNER",
+        toStatus: "PENDING_VERIFICATION",
+        timestamp: now,
+        notes: `Submitted ${documentType} document for verification.`,
+      });
+
+      await kyc.save();
+
+      res.status(200).json({
+        data: kyc.documents,
+      });
+    } catch (err) {
+      res.status(500).json({ error: "Failed to submit document." });
+    }
+  },
+);
+
+// POST /v1/partner/kyc/submit — finalize and submit partner KYC for admin approval
+router.post(
+  "/kyc/submit",
+  requirePartnerAuth,
+  async (req: AuthRequest, res: Response): Promise<void> => {
+    try {
+      await connectMongo();
+      const partnerUid = req.user!.uid;
+
+      const partner = await PartnerProfile.findOne({ uid: partnerUid });
+      if (!partner) {
+        res.status(404).json({ error: "Partner profile not found." });
+        return;
+      }
+
+      const kyc = await PartnerKyc.findOne({ partnerUid });
+      if (!kyc) {
+        res.status(400).json({
+          error: "KYC details not found. Please submit documents and bank details first.",
+          code: "KYC_INCOMPLETE",
+        });
+        return;
+      }
+
+      const missingRequirements: string[] = [];
+      if (!partner.fullName || !partner.phone || !partner.primaryService) {
+        missingRequirements.push("Complete profile details (full name, phone, primary service)");
+      }
+      if (!kyc.documents || kyc.documents.length === 0) {
+        missingRequirements.push("At least one identity document (e.g. Aadhaar, PAN)");
+      }
+      if (
+        !kyc.bankAccount ||
+        !kyc.bankAccount.accountNumber ||
+        kyc.bankAccount.verificationStatus === "NOT_SUBMITTED"
+      ) {
+        missingRequirements.push("Bank account details for payout processing");
+      }
+
+      if (missingRequirements.length > 0) {
+        res.status(400).json({
+          error: "Cannot submit KYC. Missing required onboarding information.",
+          missing: missingRequirements,
+          code: "KYC_PREREQUISITES_MISSING",
+        });
+        return;
+      }
+
+      const prevStatus = partner.verificationStatus;
+      if (prevStatus === "DRAFT" || prevStatus === "ADDITIONAL_INFO_REQUIRED") {
+        partner.verificationStatus = "SUBMITTED";
+        partner.submittedAt = new Date();
+        await partner.save();
+      }
+
+      kyc.onboardingStep = "VERIFICATION_IN_PROGRESS";
+      kyc.auditTrail.push({
+        action: "KYC_APPLICATION_SUBMITTED",
+        actorUid: partnerUid,
+        actorRole: "PARTNER",
+        fromStatus: prevStatus,
+        toStatus: partner.verificationStatus,
+        timestamp: new Date(),
+        notes: "Partner submitted all KYC documents and bank account for verification.",
+      });
+      await kyc.save();
+
+      res.status(200).json({
+        data: {
+          partnerUid,
+          verificationStatus: partner.verificationStatus,
+          onboardingStep: kyc.onboardingStep,
+          message:
+            "KYC application submitted successfully. Your profile is now pending admin verification.",
+        },
+      });
+    } catch (err) {
+      res.status(500).json({ error: "Failed to submit KYC application." });
+    }
+  },
+);
+
 // ─── Unified Partner Dashboard API (ZA-PAR-002) ───────────────────────────────
 
 // GET /v1/partner/dashboard — unified summary for mobile home view
@@ -458,6 +857,15 @@ router.post("/jobs/:bookingId/accept", requirePartnerAuth, async (req: AuthReque
     const bookingId = getParam(req, "bookingId");
     const partnerUid = req.user!.uid;
     const now = new Date();
+
+    const partner = await PartnerProfile.findOne({ uid: partnerUid }).lean();
+    if (!partner || partner.verificationStatus !== "APPROVED") {
+      res.status(403).json({
+        error: `Partner account is not approved for active duty. Current status: ${partner?.verificationStatus || "NOT_FOUND"}`,
+        code: "PARTNER_NOT_VERIFIED",
+      });
+      return;
+    }
 
     // Atomically claim the assignment before assignmentExpiresAt deadline
     // STRICT: Only status: "OFFERED" and assignmentExpiresAt strictly > now
@@ -1074,6 +1482,14 @@ router.post("/availability", requirePartnerAuth, async (req: AuthRequest, res: R
     const partner = await PartnerProfile.findOne({ uid: partnerUid });
     if (!partner) {
       res.status(404).json({ error: "Partner profile not found." });
+      return;
+    }
+
+    if (isOnline && partner.verificationStatus !== "APPROVED") {
+      res.status(403).json({
+        error: `Partner account is not approved for active duty. Current status: ${partner.verificationStatus}`,
+        code: "PARTNER_NOT_VERIFIED",
+      });
       return;
     }
 

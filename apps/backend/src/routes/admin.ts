@@ -21,6 +21,7 @@ import { Booking } from "../models/Booking.js";
 import { Payment } from "../models/Payment.js";
 import { Assignment } from "../models/Assignment.js";
 import { PartnerProfile, SupportTicket, Review } from "../models/Other.js";
+import { PartnerKyc } from "../models/PartnerKyc.js";
 import { DemandPool, PoolCommitment } from "../models/DemandPool.js";
 import { verifyBearerToken } from "../lib/firebase-admin.js";
 import { invalidateSessionCache } from "../middleware/auth.js";
@@ -1397,13 +1398,20 @@ router.put("/partners/:uid/verify", requireAdminAuth, async (req: AdminRequest, 
   const uid = getParam(req, "uid");
   const { verificationStatus } = req.body;
 
+  const updateFields: Record<string, unknown> = {
+    verificationStatus: verificationStatus ?? "APPROVED",
+    reviewedAt: new Date(),
+    reviewerUid: req.adminUser?.uid ?? "admin-system",
+  };
+
+  if (verificationStatus === "SUSPENDED" || verificationStatus === "REJECTED") {
+    updateFields["isOnline"] = false;
+    updateFields["availabilityStatus"] = "OFFLINE";
+  }
+
   const partner = await PartnerProfile.findOneAndUpdate(
     { uid },
-    {
-      verificationStatus: verificationStatus ?? "APPROVED",
-      reviewedAt: new Date(),
-      reviewerUid: req.adminUser?.uid ?? "admin-system",
-    },
+    updateFields,
     { returnDocument: "after" }
   ).lean();
 
@@ -1414,6 +1422,354 @@ router.put("/partners/:uid/verify", requireAdminAuth, async (req: AdminRequest, 
 
   res.json({ data: partner });
 });
+
+// ─── Partner KYC Review & Lifecycle State Machine (Part 5.4 / 7.5 / TSK-063) ──
+
+const ALLOWED_PARTNER_TRANSITIONS: Record<string, string[]> = {
+  DRAFT: ["UNDER_REVIEW", "SUBMITTED"],
+  SUBMITTED: ["UNDER_REVIEW", "APPROVED", "REJECTED", "ADDITIONAL_INFO_REQUIRED"],
+  UNDER_REVIEW: ["APPROVED", "REJECTED", "ADDITIONAL_INFO_REQUIRED"],
+  ADDITIONAL_INFO_REQUIRED: ["SUBMITTED", "UNDER_REVIEW"],
+  APPROVED: ["SUSPENDED"],
+  SUSPENDED: ["APPROVED"],
+  REJECTED: [],
+};
+
+// GET /v1/admin/partners/:uid/kyc — inspect partner KYC dossier
+router.get(
+  "/partners/:uid/kyc",
+  requireAdminPermission("partners:read"),
+  async (req: AdminRequest, res: Response): Promise<void> => {
+    try {
+      await connectMongo();
+      const uid = getParam(req, "uid");
+
+      const partner = await PartnerProfile.findOne({ uid }).lean();
+      if (!partner) {
+        res.status(404).json({ error: "Partner not found." });
+        return;
+      }
+
+      let kyc = await PartnerKyc.findOne({ partnerUid: uid }).lean();
+      if (!kyc) {
+        kyc = {
+          partnerUid: uid,
+          bankAccount: {
+            verificationStatus: "NOT_SUBMITTED",
+          },
+          documents: [],
+          backgroundCheck: {
+            status: "NOT_SUBMITTED",
+            policeVerificationStatus: "NOT_SUBMITTED",
+          },
+          onboardingStep: "PROFILE_DETAILS",
+          auditTrail: [],
+        } as any;
+      }
+
+      res.json({
+        data: {
+          ...kyc,
+          partner,
+          kyc,
+        },
+      });
+    } catch (err) {
+      res.status(500).json({ error: "Failed to fetch partner KYC dossier." });
+    }
+  },
+);
+
+// POST /v1/admin/partners/:uid/kyc/verify-document — approve or reject partner KYC document
+router.post(
+  "/partners/:uid/kyc/verify-document",
+  requireAdminPermission("partners:write"),
+  async (req: AdminRequest, res: Response): Promise<void> => {
+    try {
+      await connectMongo();
+      const uid = getParam(req, "uid");
+      const { documentType, status, rejectionReason, notes } = req.body;
+
+      if (!documentType || !status || !["VERIFIED", "REJECTED"].includes(status)) {
+        res.status(400).json({
+          error: "documentType and valid status ('VERIFIED' | 'REJECTED') are required.",
+        });
+        return;
+      }
+
+      const kyc = await PartnerKyc.findOne({ partnerUid: uid });
+      if (!kyc) {
+        res.status(404).json({ error: "Partner KYC record not found." });
+        return;
+      }
+
+      const docIndex = kyc.documents.findIndex((d) => d.documentType === documentType);
+      if (docIndex < 0) {
+        res.status(404).json({ error: `Document type '${documentType}' not found in KYC dossier.` });
+        return;
+      }
+
+      const now = new Date();
+      const adminUid = req.adminUser?.uid ?? "admin-system";
+      const doc = kyc.documents[docIndex]!;
+      doc.verificationStatus = status;
+      doc.verifiedAt = now;
+      doc.verifiedBy = adminUid;
+      doc.rejectionReason = status === "REJECTED" ? (rejectionReason || notes || "Rejected by admin") : null;
+
+      kyc.auditTrail.push({
+        action: `DOCUMENT_${status}`,
+        actorUid: adminUid,
+        actorRole: "ADMIN",
+        toStatus: status,
+        timestamp: now,
+        notes: notes || `Document ${documentType} marked as ${status}.`,
+      });
+
+      await kyc.save();
+
+      await AuditLog.create({
+        adminUid,
+        adminEmail: req.adminUser?.email ?? null,
+        action: status === "VERIFIED" ? "PARTNER_DOCUMENT_VERIFIED" : "PARTNER_DOCUMENT_REJECTED",
+        entityType: "PARTNER",
+        entityId: uid,
+        after: doc,
+        ip: req.ip ? String(req.ip) : null,
+      });
+
+      res.json({
+        data: {
+          document: doc,
+          kyc,
+        },
+      });
+    } catch (err) {
+      res.status(500).json({ error: "Failed to verify partner document." });
+    }
+  },
+);
+
+// POST /v1/admin/partners/:uid/kyc/verify-bank — approve or reject partner bank account
+router.post(
+  "/partners/:uid/kyc/verify-bank",
+  requireAdminPermission("partners:write"),
+  async (req: AdminRequest, res: Response): Promise<void> => {
+    try {
+      await connectMongo();
+      const uid = getParam(req, "uid");
+      const { status, rejectionReason, notes } = req.body;
+
+      if (!status || !["VERIFIED", "REJECTED"].includes(status)) {
+        res.status(400).json({ error: "Valid status ('VERIFIED' | 'REJECTED') is required." });
+        return;
+      }
+
+      const kyc = await PartnerKyc.findOne({ partnerUid: uid });
+      if (!kyc || !kyc.bankAccount || !kyc.bankAccount.accountNumber) {
+        res.status(404).json({ error: "Partner bank account details not found." });
+        return;
+      }
+
+      const now = new Date();
+      const adminUid = req.adminUser?.uid ?? "admin-system";
+      kyc.bankAccount.verificationStatus = status;
+      kyc.bankAccount.verifiedAt = now;
+      kyc.bankAccount.verifiedBy = adminUid;
+      kyc.bankAccount.rejectionReason =
+        status === "REJECTED" ? (rejectionReason || notes || "Rejected by admin") : null;
+
+      kyc.auditTrail.push({
+        action: `BANK_${status}`,
+        actorUid: adminUid,
+        actorRole: "ADMIN",
+        toStatus: status,
+        timestamp: now,
+        notes: notes || `Bank account marked as ${status}.`,
+      });
+
+      await kyc.save();
+
+      await AuditLog.create({
+        adminUid,
+        adminEmail: req.adminUser?.email ?? null,
+        action: status === "VERIFIED" ? "PARTNER_BANK_VERIFIED" : "PARTNER_BANK_REJECTED",
+        entityType: "PARTNER",
+        entityId: uid,
+        after: kyc.bankAccount,
+        ip: req.ip ? String(req.ip) : null,
+      });
+
+      res.json({
+        data: {
+          bankAccount: kyc.bankAccount,
+          kyc,
+        },
+      });
+    } catch (err) {
+      res.status(500).json({ error: "Failed to verify partner bank account." });
+    }
+  },
+);
+
+// POST /v1/admin/partners/:uid/kyc/background-check — record background/police verification
+router.post(
+  "/partners/:uid/kyc/background-check",
+  requireAdminPermission("partners:write"),
+  async (req: AdminRequest, res: Response): Promise<void> => {
+    try {
+      await connectMongo();
+      const uid = getParam(req, "uid");
+      const { status, policeVerificationStatus, agencyName, reportUrl, notes } = req.body;
+
+      let kyc = await PartnerKyc.findOne({ partnerUid: uid });
+      if (!kyc) {
+        kyc = new PartnerKyc({ partnerUid: uid });
+      }
+
+      const now = new Date();
+      const adminUid = req.adminUser?.uid ?? "admin-system";
+
+      if (status) {
+        kyc.backgroundCheck.status = status;
+      }
+      if (policeVerificationStatus) {
+        kyc.backgroundCheck.policeVerificationStatus = policeVerificationStatus;
+      }
+      if (agencyName !== undefined) {
+        kyc.backgroundCheck.agencyName = agencyName;
+      }
+      if (reportUrl !== undefined) {
+        kyc.backgroundCheck.reportUrl = reportUrl;
+      }
+      if (notes !== undefined) {
+        kyc.backgroundCheck.notes = notes;
+      }
+      kyc.backgroundCheck.verifiedAt = now;
+      kyc.backgroundCheck.verifiedBy = adminUid;
+
+      kyc.auditTrail.push({
+        action: "BACKGROUND_CHECK_UPDATED",
+        actorUid: adminUid,
+        actorRole: "ADMIN",
+        toStatus: kyc.backgroundCheck.status,
+        timestamp: now,
+        notes: notes || "Background check updated by admin.",
+      });
+
+      await kyc.save();
+
+      await AuditLog.create({
+        adminUid,
+        adminEmail: req.adminUser?.email ?? null,
+        action: "PARTNER_BACKGROUND_CHECK_UPDATED",
+        entityType: "PARTNER",
+        entityId: uid,
+        after: kyc.backgroundCheck,
+        ip: req.ip ? String(req.ip) : null,
+      });
+
+      res.json({
+        data: {
+          backgroundCheck: kyc.backgroundCheck,
+          kyc,
+        },
+      });
+    } catch (err) {
+      res.status(500).json({ error: "Failed to update background check." });
+    }
+  },
+);
+
+// POST /v1/admin/partners/:uid/verification-status — partner lifecycle state machine transition
+router.post(
+  "/partners/:uid/verification-status",
+  requireAdminPermission("partners:write"),
+  async (req: AdminRequest, res: Response): Promise<void> => {
+    try {
+      await connectMongo();
+      const uid = getParam(req, "uid");
+      const targetStatus = req.body.status || req.body.verificationStatus;
+      const notes = req.body.notes || req.body.reason || "";
+
+      if (!targetStatus) {
+        res.status(400).json({ error: "Target verification status is required." });
+        return;
+      }
+
+      const partner = await PartnerProfile.findOne({ uid });
+      if (!partner) {
+        res.status(404).json({ error: "Partner not found." });
+        return;
+      }
+
+      const currentStatus = partner.verificationStatus || "DRAFT";
+
+      if (currentStatus !== targetStatus) {
+        const allowed = ALLOWED_PARTNER_TRANSITIONS[currentStatus] || [];
+        if (!allowed.includes(targetStatus)) {
+          res.status(422).json({
+            error: `Invalid verification status transition from ${currentStatus} to ${targetStatus}.`,
+            code: "INVALID_STATE_TRANSITION",
+            currentStatus,
+            targetStatus,
+            allowedTransitions: allowed,
+          });
+          return;
+        }
+      }
+
+      const now = new Date();
+      const adminUid = req.adminUser?.uid ?? "admin-system";
+
+      partner.verificationStatus = targetStatus;
+      partner.reviewedAt = now;
+      partner.reviewerUid = adminUid;
+      partner.reviewNote = notes;
+
+      if (targetStatus === "SUSPENDED" || targetStatus === "REJECTED") {
+        partner.isOnline = false;
+        partner.availabilityStatus = "OFFLINE";
+      }
+
+      await partner.save();
+
+      const kyc = await PartnerKyc.findOne({ partnerUid: uid });
+      if (kyc) {
+        if (targetStatus === "APPROVED") {
+          kyc.onboardingStep = "ONBOARDED";
+        }
+        kyc.auditTrail.push({
+          action: `STATUS_TRANSITION_${targetStatus}`,
+          actorUid: adminUid,
+          actorRole: "ADMIN",
+          fromStatus: currentStatus,
+          toStatus: targetStatus,
+          timestamp: now,
+          notes: notes || `Admin transitioned partner status from ${currentStatus} to ${targetStatus}`,
+        });
+        await kyc.save();
+      }
+
+      await AuditLog.create({
+        adminUid,
+        adminEmail: req.adminUser?.email ?? null,
+        action: "PARTNER_STATUS_CHANGED",
+        entityType: "PARTNER",
+        entityId: uid,
+        before: { verificationStatus: currentStatus },
+        after: { verificationStatus: targetStatus },
+        ip: req.ip ? String(req.ip) : null,
+      });
+
+      res.json({
+        data: partner,
+      });
+    } catch (err) {
+      res.status(500).json({ error: "Failed to update partner verification status." });
+    }
+  },
+);
 
 // ─── Support Tickets & Reviews Management ─────────────────────────────────────
 

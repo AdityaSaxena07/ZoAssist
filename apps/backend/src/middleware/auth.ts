@@ -281,13 +281,6 @@ export async function requirePartnerAuth(
         res.status(403).json({ error: "Forbidden. Partner profile not found or not registered." });
         return;
       }
-      if (partner && partner.verificationStatus !== "APPROVED" && req.user.role !== "ADMIN") {
-        res.status(403).json({
-          error: `Forbidden. Partner account is ${partner.verificationStatus.toLowerCase().replace(/_/g, " ")}.`,
-          code: `PARTNER_${partner.verificationStatus}`,
-        });
-        return;
-      }
       req.partner = partner;
       next();
     } catch {
