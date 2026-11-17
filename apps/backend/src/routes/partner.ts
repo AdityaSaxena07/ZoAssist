@@ -868,6 +868,7 @@ router.get("/dashboard", requirePartnerAuth, async (req: AuthRequest, res: Respo
 
     res.json({
       data: {
+        serverNow: now.toISOString(),
         partner: {
           uid: partner.uid,
           fullName: partner.fullName,
@@ -975,6 +976,7 @@ router.get("/jobs", requirePartnerAuth, async (req: AuthRequest, res: Response):
       const b = bookingMap.get(a.bookingId);
       const isCompleted = a.status === "COMPLETED" || b?.status === "COMPLETED";
       const partnerEarnings = b && isCompleted ? calculatePartnerJobEarnings(b) : null;
+      const dataIncomplete = Boolean(!b || !b.scheduledDate || !b.address);
       return {
         assignmentId: a.assignmentId,
         bookingId: a.bookingId,
@@ -990,6 +992,7 @@ router.get("/jobs", requirePartnerAuth, async (req: AuthRequest, res: Response):
         createdAt: a.createdAt,
         completedAt: b?.completedAt || a.updatedAt,
         partnerEarnings: partnerEarnings || undefined,
+        dataIncomplete,
       };
     });
 
@@ -1035,11 +1038,29 @@ router.get("/jobs/:bookingId", requirePartnerAuth, async (req: AuthRequest, res:
 
     const { startOtp, endOtp, startOtpAttempts, endOtpAttempts, ...sanitizedBooking } = booking as any;
 
+    const isArrivedOrLater =
+      ["ARRIVED", "IN_PROGRESS", "COMPLETED"].includes(assignment?.status || "") ||
+      ["PARTNER_ARRIVED", "IN_PROGRESS", "COMPLETED"].includes(booking.status || "");
+
+    const address = sanitizedBooking.address ? { ...sanitizedBooking.address } : undefined;
+    if (address && !isArrivedOrLater) {
+      delete address.flatOrHouse;
+      delete address.serviceInstructions;
+      delete address.gateInstructions;
+    }
+
+    const payload = {
+      ...sanitizedBooking,
+      ...(address ? { address } : {}),
+      serverNow: new Date().toISOString(),
+    };
+
     res.json({
       data: {
-        ...sanitizedBooking,
-        booking: sanitizedBooking,
+        ...payload,
+        booking: payload,
         assignment,
+        serverNow: payload.serverNow,
       },
     });
   } catch (err) {
@@ -1761,6 +1782,8 @@ export interface PartnerJobEarnings {
 export interface PartnerEarningsSummary {
   partnerUid: string;
   totalEarningsPaise: number;
+  baseTotalPaise?: number;
+  extensionsTotalPaise?: number;
   todayEarningsPaise: number;
   weeklyEarningsPaise: number;
   monthlyEarningsPaise: number;
@@ -1837,6 +1860,8 @@ export function computePartnerEarningsSummary(
   const currentMonthStr = now.toISOString().slice(0, 7);
 
   let totalEarningsPaise = 0;
+  let baseTotalPaise = 0;
+  let extensionsTotalPaise = 0;
   let todayEarningsPaise = 0;
   let weeklyEarningsPaise = 0;
   let monthlyEarningsPaise = 0;
@@ -1851,6 +1876,8 @@ export function computePartnerEarningsSummary(
     const job = calculatePartnerJobEarnings(b);
     jobEarningsList.push(job);
     totalEarningsPaise += job.netEarningsPaise;
+    baseTotalPaise += job.baseFarePaise;
+    extensionsTotalPaise += job.extensionsFarePaise;
     incentivesTotalPaise += job.incentivesPaise;
     deductionsTotalPaise += job.deductionsPaise;
 
@@ -1925,6 +1952,8 @@ export function computePartnerEarningsSummary(
   return {
     partnerUid,
     totalEarningsPaise,
+    baseTotalPaise,
+    extensionsTotalPaise,
     todayEarningsPaise,
     weeklyEarningsPaise,
     monthlyEarningsPaise,
