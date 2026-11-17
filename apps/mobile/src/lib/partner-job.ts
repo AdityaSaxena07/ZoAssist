@@ -47,6 +47,22 @@ export function jobEndedReason(bookingStatus?: string | null, assignmentStatus?:
 }
 
 /**
+ * When accepting or declining an offer fails because the offer no longer exists
+ * (expired 410, taken 409, withdrawn 404), returns what to tell the partner;
+ * null for other errors, which the offer modal shows as usual.
+ */
+export function offerGoneMessage(status: number | undefined, action: "accept" | "reject"): string | null {
+  if (status === 410) return "That offer expired before it could be accepted.";
+  if (status === 409) {
+    return action === "accept"
+      ? "That job is no longer available. It may have been taken by another specialist."
+      : "That offer had already closed.";
+  }
+  if (status === 404) return "That offer is no longer available.";
+  return null;
+}
+
+/**
  * Seconds of service so far, from the moment the service started. Recomputed from
  * the clock on each tick, so it stays right after backgrounding or reopening the
  * screen, unlike a counter that starts at zero.

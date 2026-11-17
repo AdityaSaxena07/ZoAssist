@@ -17,6 +17,8 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { partnerApi, ApiError } from "@/lib/api";
 import { usePartnerStore } from "@/store";
 import { useRedirectWhen } from "@/lib/partner-redirect";
+import { offerGoneMessage } from "@/lib/partner-job";
+import { formatRating } from "@/lib/partner-profile";
 import { formatLocality, formatRupees, formatTimeWindow, humanizeSlug } from "@/lib/partner-earnings";
 import { PartnerAcceptanceModal } from "@/ui/PartnerAcceptanceModal";
 import { useOfferCountdown } from "@/lib/offer-countdown";
@@ -58,6 +60,8 @@ export default function PartnerDashboardScreen() {
   // Set when a dashboard sync fails for any reason other than an expired session,
   // so an on-duty partner knows offers may be delayed instead of seeing stale data.
   const [connectionIssue, setConnectionIssue] = useState(false);
+  // Why an offer disappeared (expired, taken, withdrawn); the server decides.
+  const [offerNotice, setOfferNotice] = useState<string | null>(null);
   const offerSecondsLeft = useOfferCountdown(pendingOffer, { active: Boolean(pendingOffer) });
 
   // If no partner session, redirect to partner login (once navigation is ready)
@@ -81,6 +85,7 @@ export default function PartnerDashboardScreen() {
           setTodayStats({ earnedTodayPaise: earnings, completedJobsCount: count });
         }
         setPendingOffer(res.data.pendingOffer);
+        if (res.data.pendingOffer) setOfferNotice(null); // a new offer supersedes the old notice
         if (res.data.pendingOffer && !isOfferModalOpen) {
           setIsOfferModalOpen(true);
         }
@@ -192,8 +197,23 @@ export default function PartnerDashboardScreen() {
 
       router.push("/partner/active-job" as any);
     } catch (err: any) {
-      throw err;
+      const gone = err instanceof ApiError ? offerGoneMessage(err.status, "accept") : null;
+      if (gone) {
+        closeGoneOffer(gone);
+        return;
+      }
+      throw err; // shown in the offer modal
     }
+  };
+
+  // The offer no longer exists on the server: close it, say why, and re-sync so a
+  // job this partner already accepted (or a newer offer) shows up.
+  const closeGoneOffer = (message: string) => {
+    setIsOfferModalOpen(false);
+    setPendingOffer(null);
+    setOfferNotice(message);
+    triggerHaptic("medium");
+    void fetchDashboard();
   };
 
   // Reject dispatch offer
@@ -204,14 +224,18 @@ export default function PartnerDashboardScreen() {
       setPendingOffer(null);
       triggerHaptic("light");
     } catch (err: any) {
-      throw err;
+      const gone = err instanceof ApiError ? offerGoneMessage(err.status, "reject") : null;
+      if (gone) {
+        closeGoneOffer(gone);
+        return;
+      }
+      throw err; // shown in the offer modal
     }
   };
 
-  // Offer expired locally
+  // Offer countdown reached zero: close it and re-sync (the server decides expiry).
   const handleOfferExpired = () => {
-    setIsOfferModalOpen(false);
-    setPendingOffer(null);
+    closeGoneOffer("That offer expired. New offers will appear here while you're on duty.");
   };
 
   // Same paise-accurate format as the earnings screen, so the two never disagree.
@@ -410,6 +434,21 @@ export default function PartnerDashboardScreen() {
             </TouchableOpacity>
           ))}
 
+          {offerNotice ? (
+            <View style={styles.connectionBox} accessibilityRole="alert" testID="partner-offer-notice">
+              <Ionicons name="time-outline" size={16} color="#92400E" />
+              <Text style={styles.connectionText}>{offerNotice}</Text>
+              <TouchableOpacity
+                onPress={() => setOfferNotice(null)}
+                accessibilityRole="button"
+                accessibilityLabel="Dismiss offer notice"
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              >
+                <Ionicons name="close" size={16} color="#92400E" />
+              </TouchableOpacity>
+            </View>
+          ) : null}
+
           {connectionIssue && (
             <View style={styles.connectionBox} accessibilityRole="alert" testID="partner-connection-issue">
               <Ionicons name="cloud-offline-outline" size={16} color="#92400E" />
@@ -537,7 +576,7 @@ export default function PartnerDashboardScreen() {
           <View style={styles.metricCard}>
             <Ionicons name="star" size={20} color="#D97706" />
             <Text style={styles.metricValue}>
-              {dashboardData?.performance?.rating ?? partner?.rating ?? 4.9}
+              {formatRating(dashboardData?.performance?.rating ?? partner?.rating).value}
             </Text>
             <Text style={styles.metricLabel}>Rating</Text>
           </View>

@@ -16,6 +16,13 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { partnerApi } from "@/lib/api";
 import { usePartnerStore } from "@/store";
 import { useRedirectWhen } from "@/lib/partner-redirect";
+import { humanizeStatus } from "@/lib/booking-status";
+import {
+  describeBankAccount,
+  formatMetric,
+  formatRating,
+  normalizePartnerProfile,
+} from "@/lib/partner-profile";
 import { humanizeSlug } from "@/lib/partner-earnings";
 import {
   BRAND,
@@ -49,7 +56,7 @@ export default function PartnerProfileScreen() {
       setError(null);
       const res = await partnerApi.getProfile();
       if (res?.data) {
-        setProfile(res.data);
+        setProfile(normalizePartnerProfile(res.data));
       }
     } catch (err: any) {
       setError(err?.message || "Failed to load partner profile.");
@@ -97,8 +104,11 @@ export default function PartnerProfileScreen() {
     }
   };
 
-  const verificationStatus = profile?.verificationStatus || "SUBMITTED";
+  // Unknown until the server says otherwise; never assume "under review".
+  const verificationStatus = profile?.verificationStatus || "UNKNOWN";
   const bankAccount = profile?.kyc?.bankAccount;
+  // Only what the server returned; partner approval is not bank verification.
+  const bankView = describeBankAccount(bankAccount);
   const isApproved = verificationStatus === "APPROVED";
 
   return (
@@ -209,7 +219,9 @@ export default function PartnerProfileScreen() {
                     ? "Verification Under Review"
                     : verificationStatus === "DRAFT"
                     ? "KYC Profile Incomplete"
-                    : `Account Status: ${verificationStatus}`}
+                    : verificationStatus === "UNKNOWN"
+                    ? "Account status unavailable"
+                    : `Account status: ${humanizeStatus(verificationStatus)}`}
                 </Text>
               </View>
               <Text style={styles.statusCardSub}>
@@ -230,56 +242,41 @@ export default function PartnerProfileScreen() {
               </View>
               <View style={styles.divider} />
 
-              <View style={styles.detailRow}>
-                <Text style={styles.detailLabel}>Account Number</Text>
-                <Text style={styles.detailValue}>
-                  {bankAccount?.maskedAccountNumber || "••••••••1234"}
-                </Text>
-              </View>
-
-              <View style={styles.detailRow}>
-                <Text style={styles.detailLabel}>Bank Name</Text>
-                <Text style={styles.detailValue}>
-                  {bankAccount?.bankName || "HDFC Bank"}
-                </Text>
-              </View>
-
-              <View style={styles.detailRow}>
-                <Text style={styles.detailLabel}>IFSC Code</Text>
-                <Text style={styles.detailValue}>
-                  {bankAccount?.ifscCode || "HDFC0001234"}
-                </Text>
-              </View>
+              {bankView.rows.map((row) => (
+                <View style={styles.detailRow} key={row.label}>
+                  <Text style={styles.detailLabel}>{row.label}</Text>
+                  <Text style={styles.detailValue}>{row.value}</Text>
+                </View>
+              ))}
 
               <View style={styles.detailRow}>
                 <Text style={styles.detailLabel}>Verification Status</Text>
                 <View
                   style={[
                     styles.bankStatusPill,
-                    bankAccount?.verificationStatus === "VERIFIED" || isApproved
-                      ? styles.bankStatusVerified
-                      : styles.bankStatusPending,
+                    bankView.tone === "verified" ? styles.bankStatusVerified : styles.bankStatusPending,
                   ]}
+                  testID="bank-status"
                 >
                   <Text
                     style={[
                       styles.bankStatusText,
-                      bankAccount?.verificationStatus === "VERIFIED" || isApproved
-                        ? styles.bankStatusVerifiedText
-                        : styles.bankStatusPendingText,
+                      bankView.tone === "verified" ? styles.bankStatusVerifiedText : styles.bankStatusPendingText,
                     ]}
                   >
-                    {bankAccount?.verificationStatus === "VERIFIED" || isApproved
-                      ? "VERIFIED"
-                      : bankAccount?.verificationStatus || "PENDING"}
+                    {bankView.statusLabel}
                   </Text>
                 </View>
               </View>
 
               <View style={styles.payoutNotice}>
-                <Ionicons name="information-circle" size={14} color="#047857" />
-                <Text style={styles.payoutNoticeText}>
-                  Weekly specialist payouts are credited to this account every Monday via automated IMPS/NEFT.
+                <Ionicons
+                  name={bankView.tone === "verified" ? "information-circle" : "alert-circle"}
+                  size={14}
+                  color={bankView.tone === "verified" ? "#047857" : "#B45309"}
+                />
+                <Text style={styles.payoutNoticeText} testID="bank-payout-note">
+                  {bankView.payoutNote}
                 </Text>
               </View>
             </View>
@@ -321,21 +318,21 @@ export default function PartnerProfileScreen() {
             <View style={styles.metricsGrid}>
               <View style={styles.metricItem}>
                 <Text style={styles.metricVal}>
-                  {profile?.completedBookings ?? 150}
+                  {formatMetric(profile?.completedBookings)}
                 </Text>
                 <Text style={styles.metricLbl}>Completed Visits</Text>
               </View>
 
               <View style={styles.metricItem}>
                 <Text style={styles.metricVal}>
-                  ★ {profile?.rating ?? 4.9}
+                  ★ {formatRating(profile?.rating, profile?.reviewCount).value}
                 </Text>
-                <Text style={styles.metricLbl}>Rating ({profile?.reviewCount ?? 48})</Text>
+                <Text style={styles.metricLbl}>{formatRating(profile?.rating, profile?.reviewCount).label}</Text>
               </View>
 
               <View style={styles.metricItem}>
                 <Text style={styles.metricVal}>
-                  {profile?.experienceYears ?? 3}+ yrs
+                  {typeof profile?.experienceYears === "number" ? `${profile.experienceYears}+ yrs` : "—"}
                 </Text>
                 <Text style={styles.metricLbl}>Experience</Text>
               </View>
