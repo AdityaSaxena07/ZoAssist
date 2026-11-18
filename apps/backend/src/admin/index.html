@@ -1332,6 +1332,11 @@
         .replace(/'/g, '&#039;');
     }
 
+    function escapeJsAttr(str) {
+      if (str === null || str === undefined) return '';
+      return escapeHtml(String(str).replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
+    }
+
     function safeUrl(url) {
       if (!url) return '#';
       const trimmed = String(url).trim();
@@ -1498,14 +1503,14 @@
             <td><span class="badge ${statusBadgeClass}">${escapeHtml(b.status)}</span></td>
             <td>
               ${!isUnassigned 
-                ? `<div><strong>${escapeHtml(b.assignedPartner.name)}</strong></div><div style="font-size: 11px; color: var(--emerald);">★ ${b.assignedPartner.rating || 4.9} • Verified</div>` 
+                ? `<div><strong>${escapeHtml(b.assignedPartner.name)}</strong></div><div style="font-size: 11px; color: var(--emerald);">★ ${typeof b.assignedPartner.rating === 'number' ? b.assignedPartner.rating.toFixed(1) : 'N/A'} • Verified</div>` 
                 : `<span style="color: var(--amber); font-weight: 600; font-size: 12px;">Unassigned</span>`}
             </td>
             <td>
               <div style="display: flex; gap: 4px; flex-wrap: wrap;">
-                <button class="btn btn-outline btn-sm" onclick="openBookingDossier('${escapeHtml(b.bookingId)}')">Dossier</button>
-                ${isUnassigned ? `<button class="btn btn-primary btn-sm" onclick="executeAutoDispatch('${escapeHtml(b.bookingId)}')">⚡ Auto</button>` : ''}
-                <button class="btn btn-outline btn-sm" onclick="openStatusModal('${escapeHtml(b.bookingId)}', '${escapeHtml(b.status)}')">Status</button>
+                <button class="btn btn-outline btn-sm" onclick="openBookingDossier('${escapeJsAttr(b.bookingId)}')">Dossier</button>
+                ${isUnassigned ? `<button class="btn btn-primary btn-sm" onclick="executeAutoDispatch('${escapeJsAttr(b.bookingId)}')">⚡ Auto</button>` : ''}
+                <button class="btn btn-outline btn-sm" onclick="openStatusModal('${escapeJsAttr(b.bookingId)}', '${escapeJsAttr(b.status)}')">Status</button>
               </div>
             </td>
           `;
@@ -1580,7 +1585,7 @@
               <div>
                 <div style="font-weight: 700; font-size: 14px;">${escapeHtml(b.assignedPartner.name || 'Assigned Specialist')}</div>
                 <div style="font-size: 12px; color: var(--muted); font-family: monospace;">UID: ${escapeHtml(b.assignedPartner.partnerUid)} • Phone: ${escapeHtml(b.assignedPartner.phone || '-')}</div>
-                <div style="font-size: 11px; color: var(--emerald); margin-top: 2px;">★ ${b.assignedPartner.rating || 4.9} Rating • Verified Background Checked</div>
+                <div style="font-size: 11px; color: var(--emerald); margin-top: 2px;">★ ${typeof b.assignedPartner.rating === 'number' ? b.assignedPartner.rating.toFixed(1) : 'N/A'} Rating • Verified Background Checked</div>
               </div>
               <span class="badge badge-live">Active Assignment</span>
             </div>
@@ -1862,8 +1867,8 @@
             <td><strong>₹${pendingPayoutInr}</strong></td>
             <td>
               <div style="display: flex; gap: 4px;">
-                <button class="btn btn-outline btn-sm" onclick="openPartnerKycModal('${escapeHtml(p.uid)}')">KYC Dossier</button>
-                <button class="btn btn-outline btn-sm" onclick="togglePartnerVerify('${escapeHtml(p.uid)}', '${isApproved ? 'SUSPENDED' : 'APPROVED'}')">
+                <button class="btn btn-outline btn-sm" onclick="openPartnerKycModal('${escapeJsAttr(p.uid)}')">KYC Dossier</button>
+                <button class="btn btn-outline btn-sm" onclick="togglePartnerVerify('${escapeJsAttr(p.uid)}', '${isApproved ? 'SUSPENDED' : 'APPROVED'}')">
                   ${isApproved ? 'Suspend' : 'Approve'}
                 </button>
               </div>
@@ -1951,12 +1956,12 @@
             <td style="font-size: 11px; color: var(--muted);">${escapeHtml(limitsDesc)}</td>
             <td style="font-size: 11px; color: var(--muted);">${escapeHtml(expiryDesc)}</td>
             <td>
-              <button class="btn btn-sm ${c.isActive ? 'btn-outline' : 'btn-danger'}" onclick="toggleCouponActive('${escapeHtml(c._id)}')">
+              <button class="btn btn-sm ${c.isActive ? 'btn-outline' : 'btn-danger'}" onclick="toggleCouponActive('${escapeJsAttr(c._id)}')">
                 ${c.isActive ? '<span style="color:var(--emerald);">● Active</span>' : '● Disabled'}
               </button>
             </td>
             <td>
-              <button class="btn btn-primary btn-sm" onclick="openCouponRedemptionsModal('${escapeHtml(c._id)}', '${escapeHtml(c.code)}')">
+              <button class="btn btn-primary btn-sm" onclick="openCouponRedemptionsModal('${escapeJsAttr(c._id)}', '${escapeJsAttr(c.code)}')">
                 Audit (${c.currentRedemptionCount || 0})
               </button>
             </td>
@@ -2116,7 +2121,7 @@
             <td><strong>${r.reassignmentCount}</strong> time${r.reassignmentCount === 1 ? '' : 's'}</td>
             <td><span class="badge ${statusBadge}">${escapeHtml(r.status)}</span></td>
             <td>
-              <button class="btn btn-outline btn-sm" onclick="adminReassignPromoDevice('${escapeHtml(r.scope)}', '${escapeHtml(r.scopeId)}', '${escapeHtml(r.campaignId || '')}')">
+              <button class="btn btn-outline btn-sm" onclick="adminReassignPromoDevice('${escapeJsAttr(r.scope)}', '${escapeJsAttr(r.scopeId)}', '${escapeJsAttr(r.campaignId || '')}')">
                 Reassign
               </button>
             </td>
@@ -2207,7 +2212,7 @@
             </td>
             <td>
               ${s.isActive ? `
-                <button class="btn btn-danger btn-sm" onclick="forceRevokeSession('${escapeHtml(s.sessionId)}')">
+                <button class="btn btn-danger btn-sm" onclick="forceRevokeSession('${escapeJsAttr(s.sessionId)}')">
                   Force Revoke
                 </button>
               ` : '<span style="color:var(--muted); font-size:11px;">Terminated</span>'}
@@ -2354,7 +2359,7 @@
             <td><strong>₹${rateInr}</strong> <span style="font-size: 11px; color: var(--muted);">/ ${escapeHtml(s.unitLabel || "task")}</span></td>
             <td style="max-width: 240px; font-size: 12px; color: var(--muted);">${escapeHtml(s.scope || s.description)}</td>
             <td><span class="badge ${isLive ? 'badge-live' : 'badge-draft'}">${isLive ? '● Live' : '○ Draft'}</span></td>
-            <td><button class="btn btn-outline" onclick="openEditModal('${escapeHtml(s.slug)}')">Configure</button></td>
+            <td><button class="btn btn-outline" onclick="openEditModal('${escapeJsAttr(s.slug)}')">Configure</button></td>
           `;
           tbody.appendChild(tr);
         });
@@ -2542,13 +2547,13 @@
             <td>${localitiesCount > 0 ? localitiesCount + ' configured' : 'Bounding Box'}</td>
             <td>
               <div style="display: flex; gap: 6px;">
-                <button class="btn btn-sm ${a.isActive ? 'btn-outline' : 'btn-primary'}" onclick="toggleAreaActive('${escapeHtml(a.cityId)}', ${!a.isActive})">
+                <button class="btn btn-sm ${a.isActive ? 'btn-outline' : 'btn-primary'}" onclick="toggleAreaActive('${escapeJsAttr(a.cityId)}', ${!a.isActive})">
                   ${a.isActive ? 'Disable' : 'Enable'}
                 </button>
-                <button class="btn btn-outline btn-sm" onclick="toggleAreaPause('${escapeHtml(a.cityId)}', ${!a.isPaused})">
+                <button class="btn btn-outline btn-sm" onclick="toggleAreaPause('${escapeJsAttr(a.cityId)}', ${!a.isPaused})">
                   ${a.isPaused ? 'Resume' : 'Pause'}
                 </button>
-                <button class="btn btn-outline btn-sm" style="color: var(--rose);" onclick="deleteArea('${escapeHtml(a.cityId)}')">
+                <button class="btn btn-outline btn-sm" style="color: var(--rose);" onclick="deleteArea('${escapeJsAttr(a.cityId)}')">
                   ✕
                 </button>
               </div>
@@ -2667,7 +2672,7 @@
             <td><span class="badge badge-model">${escapeHtml(b.badgeText || 'Save Offer')}</span></td>
             <td><span class="badge ${b.isActive ? 'badge-live' : 'badge-draft'}">${b.isActive ? '● Live' : '○ Inactive'}</span></td>
             <td>
-              <button class="btn btn-outline btn-sm" onclick="toggleBundleActive('${escapeHtml(b._id)}', ${!b.isActive})">
+              <button class="btn btn-outline btn-sm" onclick="toggleBundleActive('${escapeJsAttr(b._id)}', ${!b.isActive})">
                 ${b.isActive ? 'Deactivate' : 'Activate'}
               </button>
             </td>
@@ -2767,7 +2772,7 @@
             <td><span class="badge ${statusBadge}">${escapeHtml(t.status)}</span></td>
             <td style="font-size: 11px; color: var(--muted);">${date}</td>
             <td>
-              <button class="btn btn-outline" style="padding: 4px 8px; font-size: 11px;" onclick="openResolveTicketModal('${escapeHtml(t.ticketId)}', '${escapeHtml(t.status)}', '${escapeHtml((t.resolutionNote || '').replace(/'/g, "\\'"))}', '${escapeHtml(t.bookingId || '')}')">Triage</button>
+              <button class="btn btn-outline" style="padding: 4px 8px; font-size: 11px;" onclick="openResolveTicketModal('${escapeJsAttr(t.ticketId)}', '${escapeJsAttr(t.status)}', '${escapeJsAttr(t.resolutionNote || '')}', '${escapeJsAttr(t.bookingId || '')}')">Triage</button>
             </td>
           `;
           tbody.appendChild(tr);
@@ -2918,7 +2923,7 @@
           const dateFormatted = new Date(p.createdAt).toLocaleDateString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
           const refundBtn = p.status === "CAPTURED"
-            ? `<button class="btn btn-danger btn-sm" onclick="executeAdminRefund('${escapeHtml(p.bookingId)}')">Refund</button>`
+            ? `<button class="btn btn-danger btn-sm" onclick="executeAdminRefund('${escapeJsAttr(p.bookingId)}')">Refund</button>`
             : `<span style="color: var(--muted); font-size: 11px;">${p.status === "REFUNDED" ? "Refunded" : "-"}</span>`;
 
           tr.innerHTML = `
@@ -3014,7 +3019,7 @@
 
           const settleAction = isPaid
             ? `<span style="color: var(--emerald); font-size: 12px; font-weight: 600;">✓ Settled</span>`
-            : `<button class="btn btn-primary btn-sm" onclick="openSettlePayoutModal('${escapeHtml(po.payoutId)}', '${escapeHtml((po.partnerName || po.partnerUid || '').replace(/'/g, "\\'"))}', '${escapeHtml((po.bankDetails?.bankName || 'Bank').replace(/'/g, "\\'"))}', '${escapeHtml((po.bankDetails?.ifsc || '-').replace(/'/g, "\\'"))}', '${netInr}')">Settle Bank UTR</button>`;
+            : `<button class="btn btn-primary btn-sm" onclick="openSettlePayoutModal('${escapeJsAttr(po.payoutId)}', '${escapeJsAttr(po.partnerName || po.partnerUid || '')}', '${escapeJsAttr(po.bankDetails?.bankName || 'Bank')}', '${escapeJsAttr(po.bankDetails?.ifsc || '-')}', '${escapeJsAttr(netInr)}')">Settle Bank UTR</button>`;
 
           tr.innerHTML = `
             <td><strong style="font-family: monospace;">#${escapeHtml(po.payoutId)}</strong></td>
@@ -3156,8 +3161,8 @@
                     <td style="padding: 8px 10px;"><a href="${safeUrl(d.documentUrl)}" target="_blank" rel="noopener noreferrer" style="color: var(--brand); font-weight: 600;">View ↗</a></td>
                     <td style="padding: 8px 10px;"><span class="badge ${d.verificationStatus === 'VERIFIED' ? 'badge-live' : (d.verificationStatus === 'REJECTED' ? 'badge-rose' : 'badge-draft')}">${escapeHtml(d.verificationStatus)}</span></td>
                     <td style="padding: 8px 10px;">
-                      <button class="btn btn-sm btn-primary" onclick="verifyPartnerDoc('${escapeHtml(p.uid)}', '${escapeHtml(d.documentType)}', 'VERIFIED')" style="padding: 2px 6px; font-size: 10px;">Verify</button>
-                      <button class="btn btn-sm btn-danger" onclick="verifyPartnerDoc('${escapeHtml(p.uid)}', '${escapeHtml(d.documentType)}', 'REJECTED')" style="padding: 2px 6px; font-size: 10px;">Reject</button>
+                      <button class="btn btn-sm btn-primary" onclick="verifyPartnerDoc('${escapeJsAttr(p.uid)}', '${escapeJsAttr(d.documentType)}', 'VERIFIED')" style="padding: 2px 6px; font-size: 10px;">Verify</button>
+                      <button class="btn btn-sm btn-danger" onclick="verifyPartnerDoc('${escapeJsAttr(p.uid)}', '${escapeJsAttr(d.documentType)}', 'REJECTED')" style="padding: 2px 6px; font-size: 10px;">Reject</button>
                     </td>
                   </tr>
                 `).join("")}
@@ -3196,8 +3201,8 @@
               <div><span style="color: var(--muted);">Bank:</span> ${escapeHtml(bank.bankName || '-')} ${bank.branchName ? `(${escapeHtml(bank.branchName)})` : ''}</div>
             </div>
             <div style="margin-top: 12px; display: flex; gap: 8px;">
-              <button class="btn btn-sm btn-primary" onclick="verifyPartnerBank('${escapeHtml(p.uid)}', 'VERIFIED')">Verify Bank Account</button>
-              <button class="btn btn-sm btn-danger" onclick="verifyPartnerBank('${escapeHtml(p.uid)}', 'REJECTED')">Reject Bank Account</button>
+              <button class="btn btn-sm btn-primary" onclick="verifyPartnerBank('${escapeJsAttr(p.uid)}', 'VERIFIED')">Verify Bank Account</button>
+              <button class="btn btn-sm btn-danger" onclick="verifyPartnerBank('${escapeJsAttr(p.uid)}', 'REJECTED')">Reject Bank Account</button>
             </div>
           </div>
 
@@ -3225,7 +3230,7 @@
               <select id="kyc-transition-select" class="form-select" style="flex: 1;">
                 ${transitionOptions}
               </select>
-              <button class="btn btn-primary" onclick="updatePartnerLifecycleStatus('${escapeHtml(p.uid)}')" ${validNextStates.length === 0 ? 'disabled' : ''}>
+              <button class="btn btn-primary" onclick="updatePartnerLifecycleStatus('${escapeJsAttr(p.uid)}')" ${validNextStates.length === 0 ? 'disabled' : ''}>
                 Update Status
               </button>
             </div>

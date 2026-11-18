@@ -661,6 +661,7 @@ router.get("/dashboard", requirePartnerAuth, async (req: AuthRequest, res: Respo
       return;
     }
 
+    const isOnline = partner.isOnline ?? true;
     const now = new Date();
 
     // 1. Pending 45-second dispatch offer (if any)
@@ -713,7 +714,11 @@ router.get("/dashboard", requirePartnerAuth, async (req: AuthRequest, res: Respo
       const booking = await Booking.findOne({ bookingId: activeAssignment.bookingId })
         .select("-startOtp -endOtp -startOtpAttempts -endOtpAttempts")
         .lean();
-      if (booking) {
+
+      const isTerminalBooking =
+        booking && ["CANCELLED", "REFUNDED", "FAILED", "ASSIGNMENT_FAILED"].includes(booking.status);
+
+      if (booking && !isTerminalBooking) {
         activeJob = {
           assignmentId: activeAssignment.assignmentId,
           bookingId: booking.bookingId,
@@ -724,6 +729,28 @@ router.get("/dashboard", requirePartnerAuth, async (req: AuthRequest, res: Respo
           city: booking.address?.city,
           booking,
         };
+      } else if (isTerminalBooking) {
+        // Self-heal: parent booking is cancelled/refunded, so auto-cancel the lingering assignment
+        await Assignment.updateOne(
+          { _id: activeAssignment._id },
+          {
+            $set: { status: "CANCELLED" },
+            $push: {
+              statusHistory: {
+                status: "CANCELLED",
+                changedBy: "system:dashboard-self-heal",
+                changedAt: new Date(),
+                note: `Auto-cancelled in partner dashboard: parent booking #${booking!.bookingId} is ${booking!.status}`,
+              },
+            },
+          },
+        ).catch(() => {});
+
+        // Release partner state
+        await PartnerProfile.updateOne(
+          { $or: [{ uid: partnerUid }, { partnerUid }], activeAssignment: activeAssignment.assignmentId },
+          { $set: { activeAssignment: null, dutyState: isOnline ? "AVAILABLE" : "OFFLINE" } },
+        ).catch(() => {});
       }
     }
 
@@ -800,7 +827,6 @@ router.get("/dashboard", requirePartnerAuth, async (req: AuthRequest, res: Respo
     }
 
     // Shift telemetry
-    const isOnline = partner.isOnline ?? true;
     const lastOnlineDate = partner.lastOnlineAt ? new Date(partner.lastOnlineAt) : null;
     const shiftMinutes =
       isOnline && lastOnlineDate
@@ -1043,10 +1069,14 @@ router.get("/jobs/:bookingId", requirePartnerAuth, async (req: AuthRequest, res:
       ["PARTNER_ARRIVED", "IN_PROGRESS", "COMPLETED"].includes(booking.status || "");
 
     const address = sanitizedBooking.address ? { ...sanitizedBooking.address } : undefined;
-    if (address && !isArrivedOrLater) {
-      delete address.flatOrHouse;
-      delete address.serviceInstructions;
-      delete address.gateInstructions;
+    if (!isArrivedOrLater) {
+      if (address) {
+        delete address.flatOrHouse;
+        delete address.serviceInstructions;
+        delete address.gateInstructions;
+        delete address.contactPhone;
+      }
+      delete sanitizedBooking.contactPhone;
     }
 
     const payload = {
@@ -1334,6 +1364,7 @@ async function handleVerifyOtp(req: AuthRequest, res: Response): Promise<void> {
         success: true,
         newStatus: "IN_PROGRESS",
         startedAt: booking.startedAt.toISOString(),
+        serverNow: new Date().toISOString(),
       });
       return;
     }
@@ -1391,8 +1422,16 @@ async function handleVerifyOtp(req: AuthRequest, res: Response): Promise<void> {
   }
 }
 
-router.post("/jobs/:bookingId/verify-otp", requirePartnerAuth, handleVerifyOtp);
-router.post("/bookings/:bookingId/verify-otp", requirePartnerAuth, handleVerifyOtp);
+router.post(
+  ["/jobs/:bookingId/verify-otp", "/jobs/:bookingId/verify-start-otp", "/bookings/:bookingId/verify-otp"],
+  requirePartnerAuth,
+  (req: AuthRequest, res: Response) => {
+    if (req.path.includes("verify-start-otp") && !req.body.type) {
+      req.body.type = "START";
+    }
+    return handleVerifyOtp(req, res);
+  },
+);
 
 // POST /v1/partner/jobs/:bookingId/status — update job execution status
 const statusUpdateSchema = z.object({

@@ -46,6 +46,13 @@ const partnerProfileSchema = new Schema(
     reviewedAt: { type: Date },
     reviewNote: { type: String },
     isOnline: { type: Boolean, default: true, index: true },
+    dutyState: {
+      type: String,
+      enum: ["AVAILABLE", "BUSY", "OFFLINE"],
+      default: "AVAILABLE",
+      index: true,
+    },
+    activeAssignment: { type: String, default: null },
     availabilityStatus: {
       type: String,
       enum: ["ONLINE", "OFFLINE", "ON_DUTY", "ON_LEAVE"],

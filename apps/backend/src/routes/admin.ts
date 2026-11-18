@@ -1648,7 +1648,7 @@ router.post("/bookings/:bookingId/status", requireAdminAuth, async (req: AdminRe
   };
 
   if (assignmentStatusMap[status]) {
-    await Assignment.findOneAndUpdate(
+    await Assignment.updateMany(
       { bookingId },
       {
         status: assignmentStatusMap[status],
@@ -1662,6 +1662,17 @@ router.post("/bookings/:bookingId/status", requireAdminAuth, async (req: AdminRe
         },
       }
     );
+
+    if (status === "CANCELLED") {
+      const asgs = await Assignment.find({ bookingId }).lean();
+      const pUids = [...new Set(asgs.map((a) => a.partnerUid).filter(Boolean))];
+      if (pUids.length > 0) {
+        await PartnerProfile.updateMany(
+          { $or: [{ uid: { $in: pUids } }, { partnerUid: { $in: pUids } }] },
+          { $set: { activeAssignment: null, dutyState: "AVAILABLE" } }
+        ).catch(() => {});
+      }
+    }
   }
 
   await AuditLog.create({
@@ -2805,6 +2816,37 @@ router.post(
       booking.status = "REFUNDED";
       booking.paymentStatus = "REFUNDED";
       await booking.save();
+
+      // Cancel active assignments and release partner
+      const activeAsgs = await Assignment.find({
+        bookingId,
+        status: { $in: ["OFFERED", "ASSIGNED", "ACCEPTED", "EN_ROUTE", "ARRIVED", "IN_PROGRESS"] },
+      }).lean();
+
+      if (activeAsgs.length > 0) {
+        await Assignment.updateMany(
+          { bookingId, status: { $in: ["OFFERED", "ASSIGNED", "ACCEPTED", "EN_ROUTE", "ARRIVED", "IN_PROGRESS"] } },
+          {
+            $set: { status: "CANCELLED" },
+            $push: {
+              statusHistory: {
+                status: "CANCELLED",
+                changedBy: req.adminUser?.uid ?? "admin-system",
+                changedAt: now,
+                note: `Booking refunded by admin: ${reason || note || "Admin refund"}`,
+              },
+            },
+          },
+        ).catch(() => {});
+
+        const pUids = [...new Set(activeAsgs.map((a) => a.partnerUid).filter(Boolean))];
+        if (pUids.length > 0) {
+          await PartnerProfile.updateMany(
+            { $or: [{ uid: { $in: pUids } }, { partnerUid: { $in: pUids } }] },
+            { $set: { activeAssignment: null, dutyState: "AVAILABLE" } },
+          ).catch(() => {});
+        }
+      }
 
       await AuditLog.create({
         adminUid: req.adminUser?.uid ?? "unknown",

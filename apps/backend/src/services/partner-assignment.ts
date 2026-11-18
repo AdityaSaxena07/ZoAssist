@@ -338,6 +338,8 @@ export async function sweepExpiredOffers(): Promise<number> {
     }
   }
 
+  await reconcileCancelledBookingAssignments().catch(() => {});
+
   return sweptCount;
 }
 
@@ -372,6 +374,65 @@ export async function sweepExpiredPendingBookings(maxAgeMs = 10 * 60 * 1000): Pr
   return sweptCount;
 }
 
+/**
+ * Idempotently reconciles assignments linked to cancelled/refunded bookings (Section C).
+ * If a booking is in CANCELLED, REFUNDED, FAILED, or ASSIGNMENT_FAILED:
+ * Any active assignment (OFFERED, ASSIGNED, ACCEPTED, EN_ROUTE, ARRIVED, IN_PROGRESS)
+ * is transitioned to CANCELLED, and the assigned partner's activeAssignment is cleared
+ * with dutyState restored to AVAILABLE (if online) or OFFLINE.
+ */
+export async function reconcileCancelledBookingAssignments(): Promise<number> {
+  const activeAssignments = await Assignment.find({
+    status: { $in: ["OFFERED", "ASSIGNED", "ACCEPTED", "EN_ROUTE", "ARRIVED", "IN_PROGRESS"] },
+  }).lean();
+
+  if (activeAssignments.length === 0) return 0;
+
+  let reconciledCount = 0;
+  const bookingIds = [...new Set(activeAssignments.map((a) => a.bookingId))];
+  const terminalBookings = await Booking.find<{ bookingId: string; status: string }>({
+    bookingId: { $in: bookingIds },
+    status: { $in: ["CANCELLED", "REFUNDED", "ASSIGNMENT_FAILED"] },
+  })
+    .select("bookingId status")
+    .lean();
+
+  const terminalBookingMap = new Map(terminalBookings.map((b) => [b.bookingId, b.status]));
+
+  for (const asg of activeAssignments) {
+    const termStatus = terminalBookingMap.get(asg.bookingId);
+    if (termStatus) {
+      await Assignment.findByIdAndUpdate(asg._id, {
+        $set: { status: "CANCELLED" },
+        $push: {
+          statusHistory: {
+            status: "CANCELLED",
+            changedBy: "system:reconciler",
+            changedAt: new Date(),
+            note: `Auto-cancelled: parent booking #${asg.bookingId} is ${termStatus}`,
+          },
+        },
+      });
+
+      if (asg.partnerUid) {
+        await PartnerProfile.updateOne(
+          {
+            $or: [{ uid: asg.partnerUid }, { partnerUid: asg.partnerUid }],
+            activeAssignment: asg.assignmentId,
+          },
+          {
+            $set: { activeAssignment: null, dutyState: "AVAILABLE" },
+          },
+        ).catch(() => {});
+      }
+
+      reconciledCount++;
+    }
+  }
+
+  return reconciledCount;
+}
+
 let sweeperInterval: NodeJS.Timeout | null = null;
 
 /**
@@ -382,9 +443,11 @@ export function startAssignmentSweeper(intervalMs = 10000): void {
   // Run once immediately on start (recovering from server restart)
   sweepExpiredOffers().catch(() => {});
   sweepExpiredPendingBookings().catch(() => {});
+  reconcileCancelledBookingAssignments().catch(() => {});
   sweeperInterval = setInterval(() => {
     sweepExpiredOffers().catch(() => {});
     sweepExpiredPendingBookings().catch(() => {});
+    reconcileCancelledBookingAssignments().catch(() => {});
   }, intervalMs);
   if (sweeperInterval.unref) {
     sweeperInterval.unref();

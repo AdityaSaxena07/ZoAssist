@@ -5,7 +5,30 @@ import * as SplashScreen from "expo-splash-screen";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { Ionicons } from "@expo/vector-icons";
-import { Platform, View } from "react-native";
+import { Alert, Platform, View } from "react-native";
+
+// Web Polyfill: react-native-web exports a no-op static alert() {}.
+// Polyfill Alert.alert for Web so confirmation and action dialogs function cleanly in browsers.
+if (Platform.OS === "web") {
+  Alert.alert = (title, message, buttons) => {
+    const text = [title, message].filter(Boolean).join("\n\n");
+    const win = typeof globalThis !== "undefined" ? (globalThis as any).window : undefined;
+    if (!win) return;
+    if (!buttons || buttons.length <= 1) {
+      win.alert(text);
+      buttons?.[0]?.onPress?.();
+      return;
+    }
+    const cancelBtn = buttons.find((b) => b.style === "cancel");
+    const primaryBtn = buttons.find((b) => b.style !== "cancel") || buttons[0];
+    const confirmed = win.confirm(text);
+    if (confirmed) {
+      primaryBtn?.onPress?.();
+    } else {
+      cancelBtn?.onPress?.();
+    }
+  };
+}
 import { onIdTokenChanged } from "firebase/auth";
 import { auth } from "@/lib/firebase";
 import { useAuthStore } from "@/store";

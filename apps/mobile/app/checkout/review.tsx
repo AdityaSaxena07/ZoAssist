@@ -282,8 +282,31 @@ export default function CheckoutReviewScreen() {
     }
 
     // 2. Validate token availability and expiry
-    const currentAuth = useAuthStore.getState();
-    if (currentAuth.tokenExpiresAt && currentAuth.tokenExpiresAt <= Date.now()) {
+    let currentAuth = useAuthStore.getState();
+    let token = currentAuth.firebaseToken || getEffectiveAuthToken();
+    const isTokenExpired = Boolean(currentAuth.tokenExpiresAt && currentAuth.tokenExpiresAt <= Date.now());
+
+    if (!currentAuth.uid || !token || isTokenExpired) {
+      if (isTestMode) {
+        // Auto-heal demo session in test/dev mode
+        setIsQuickLoggingIn(true);
+        try {
+          const res = await authApi.verifyOtp("+919999999999", "123456", undefined, "USR-DEMO-CUSTOMER");
+          if (res.data?.user && res.data?.token) {
+            useAuthStore.getState().setAuthSession(res.data);
+            currentAuth = useAuthStore.getState();
+            token = res.data.token;
+            setSessionError(null);
+          }
+        } catch {
+          // fall through to manual prompt
+        } finally {
+          setIsQuickLoggingIn(false);
+        }
+      }
+    }
+
+    if (!currentAuth.uid || !token || (currentAuth.tokenExpiresAt && currentAuth.tokenExpiresAt <= Date.now())) {
       useAuthStore.getState().clearUser();
       setSessionError("Your session has expired. Please sign in to confirm your booking.");
       setIsSubmitting(false);
@@ -305,36 +328,18 @@ export default function CheckoutReviewScreen() {
           { text: "Cancel", style: "cancel" as const },
         ],
       );
-      return;
-    }
-
-    const token = currentAuth.firebaseToken || getEffectiveAuthToken();
-    if (!currentAuth.uid || !token) {
-      setIsSubmitting(false);
-      setSessionError("Please sign in to confirm and pay for your booking.");
-      Alert.alert(
-        "Sign In Required",
-        "Please sign in to confirm and pay for your booking.",
-        [
-          { text: "Sign In", onPress: () => router.push("/(auth)/sign-in") },
-          ...(isTestMode
-            ? [
-                {
-                  text: "Quick Demo Sign-In",
-                  onPress: () => {
-                    void handleQuickDemoSignIn();
-                  },
-                },
-              ]
-            : []),
-          { text: "Cancel", style: "cancel" as const },
-        ],
-      );
       return; // FAIL CLOSED
     }
 
     if (!quote) {
       setIsSubmitting(false);
+      return;
+    }
+
+    if (new Date(quote.expiresAt) <= new Date()) {
+      setIsSubmitting(false);
+      setRetryCount((c) => c + 1);
+      Alert.alert("Quote Refreshing", "Pricing quote expired. Refreshing prices now...");
       return;
     }
 
@@ -616,6 +621,28 @@ export default function CheckoutReviewScreen() {
 
       if (isAuthError) {
         useAuthStore.getState().clearUser();
+
+        // In test mode, attempt automatic recovery with fresh demo session and retry
+        if (isTestMode) {
+          try {
+            setIsQuickLoggingIn(true);
+            const res = await authApi.verifyOtp("+919999999999", "123456", undefined, "USR-DEMO-CUSTOMER");
+            if (res.data?.user && res.data?.token) {
+              useAuthStore.getState().setAuthSession(res.data);
+              setSessionError(null);
+              setIsQuickLoggingIn(false);
+              setIsSubmitting(false);
+              // Retry confirm & pay with fresh session
+              void handleConfirmAndPay();
+              return;
+            }
+          } catch {
+            // fall through to manual prompt
+          } finally {
+            setIsQuickLoggingIn(false);
+          }
+        }
+
         setSessionError("Your session has expired. Please sign in to confirm your booking.");
         Alert.alert(
           "Sign In Required",

@@ -807,9 +807,17 @@ router.post("/:bookingId/cancel", requireAuth, async (req: AuthRequest, res: Res
   await booking.save();
 
   // Cancel any active assignment so the specialist is freed
-  if (booking.assignedPartner?.partnerUid) {
+  const cancelledAssignments = await Assignment.find({
+    bookingId: booking.bookingId,
+    status: { $in: ["OFFERED", "ASSIGNED", "ACCEPTED", "EN_ROUTE", "ARRIVED", "IN_PROGRESS"] },
+  }).lean();
+
+  if (cancelledAssignments.length > 0) {
     await Assignment.updateMany(
-      { bookingId: booking.bookingId },
+      {
+        bookingId: booking.bookingId,
+        status: { $in: ["OFFERED", "ASSIGNED", "ACCEPTED", "EN_ROUTE", "ARRIVED", "IN_PROGRESS"] },
+      },
       {
         $set: { status: "CANCELLED" },
         $push: {
@@ -820,8 +828,17 @@ router.post("/:bookingId/cancel", requireAuth, async (req: AuthRequest, res: Res
             note: "Booking cancelled by customer before service start",
           },
         },
-      }
+      },
     ).catch(() => {});
+
+    // Free the specialists
+    const partnerUids = [...new Set(cancelledAssignments.map((a) => a.partnerUid).filter(Boolean))];
+    if (partnerUids.length > 0) {
+      await PartnerProfile.updateMany(
+        { $or: [{ uid: { $in: partnerUids } }, { partnerUid: { $in: partnerUids } }] },
+        { $set: { activeAssignment: null, dutyState: "AVAILABLE" } },
+      ).catch(() => {});
+    }
   }
 
   // Release the slot capacity
