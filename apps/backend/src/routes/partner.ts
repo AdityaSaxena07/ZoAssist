@@ -1215,8 +1215,23 @@ router.post("/jobs/:bookingId/accept", requirePartnerAuth, async (req: AuthReque
     // commits before this check is seen here; one that commits after it closes this ACCEPTED
     // assignment itself.
     const confirmed = await Booking.findOneAndUpdate(
-      { bookingId, status: { $in: ["CONFIRMED", "PARTNER_ASSIGNED"] }, "assignedPartner.partnerUid": partnerUid },
-      { $set: { status: "PARTNER_ASSIGNED" } },
+      {
+        bookingId,
+        status: { $in: ["CONFIRMED", "PARTNER_ASSIGNED"] },
+      },
+      {
+        $set: {
+          status: "PARTNER_ASSIGNED",
+          assignedPartner: {
+            partnerUid,
+            name: partner.fullName,
+            phone: partner.phone,
+            rating: partner.rating ?? null,
+            avatarUrl: (partner as any).avatarUrl ?? null,
+            verificationStatus: partner.verificationStatus ?? "VERIFIED",
+          },
+        },
+      },
       { returnDocument: "after" },
     ).lean();
     if (!confirmed) {
@@ -1246,7 +1261,14 @@ router.post("/jobs/:bookingId/accept", requirePartnerAuth, async (req: AuthReque
         acceptedAt: now.toISOString(),
       },
     });
-  } catch (err) {
+  } catch (err: any) {
+    if (err?.code === 11000) {
+      res.status(409).json({
+        error: "This booking has already been accepted by another specialist.",
+        code: "ALREADY_ACCEPTED",
+      });
+      return;
+    }
     res.status(500).json({ error: "Failed to accept job." });
   }
 });

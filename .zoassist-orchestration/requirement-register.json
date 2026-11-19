@@ -3845,7 +3845,7 @@
       "domain": "Commercial and Financial Rules",
       "priority": "P0",
       "surface": "Backend / Shared",
-      "status": "IMPLEMENTED",
+      "status": "VERIFIED",
       "verificationLevels": {
         "implemented": true,
         "unitTested": true,
@@ -3864,7 +3864,8 @@
       "testPlan": "Unit & Integration test suites",
       "evidenceRequirement": "Unit assertions verifying Math.round and integer paise",
       "evidenceReferences": [
-        "apps/backend/src/tests/unit.test.ts"
+        "apps/backend/src/tests/unit.test.ts",
+        "apps/backend/src/tests/commercial-rules-compliance.test.ts"
       ],
       "reviewer": "code-reviewer",
       "productDecisionRequired": null,
@@ -3877,7 +3878,7 @@
       "domain": "Commercial and Financial Rules",
       "priority": "P1",
       "surface": "Backend / Customer Web/Mobile",
-      "status": "IMPLEMENTED",
+      "status": "VERIFIED",
       "verificationLevels": {
         "implemented": true,
         "unitTested": true,
@@ -3896,7 +3897,8 @@
       "testPlan": "Checkout review UI test",
       "evidenceRequirement": "Passed checkout review test",
       "evidenceReferences": [
-        "apps/backend/src/tests/master-lifecycle-e2e.test.ts"
+        "apps/backend/src/tests/master-lifecycle-e2e.test.ts",
+        "apps/backend/src/tests/commercial-rules-compliance.test.ts"
       ],
       "reviewer": "code-reviewer",
       "productDecisionRequired": "Qualified tax professional review before live production launch",
@@ -3909,7 +3911,7 @@
       "domain": "Commercial and Financial Rules",
       "priority": "P0",
       "surface": "Backend / Admin Payouts",
-      "status": "IMPLEMENTED",
+      "status": "VERIFIED",
       "verificationLevels": {
         "implemented": true,
         "unitTested": true,
@@ -3928,7 +3930,8 @@
       "testPlan": "Partner earnings and payout generation tests",
       "evidenceRequirement": "Passed payout generation assertions",
       "evidenceReferences": [
-        "apps/backend/src/tests/admin-marketplace-operations.test.ts"
+        "apps/backend/src/tests/admin-marketplace-operations.test.ts",
+        "apps/backend/src/tests/commercial-rules-compliance.test.ts"
       ],
       "reviewer": "code-reviewer",
       "productDecisionRequired": null,
@@ -3941,7 +3944,7 @@
       "domain": "Commercial and Financial Rules",
       "priority": "P0",
       "surface": "Backend / Mobile Partner",
-      "status": "IMPLEMENTED",
+      "status": "VERIFIED",
       "verificationLevels": {
         "implemented": true,
         "unitTested": true,
@@ -3960,7 +3963,8 @@
       "testPlan": "Partner earnings regression test suite",
       "evidenceRequirement": "Passed earnings breakdown tests",
       "evidenceReferences": [
-        "apps/backend/src/tests/master-lifecycle-e2e.test.ts"
+        "apps/backend/src/tests/master-lifecycle-e2e.test.ts",
+        "apps/backend/src/tests/commercial-rules-compliance.test.ts"
       ],
       "reviewer": "code-reviewer",
       "productDecisionRequired": null,
@@ -3973,7 +3977,7 @@
       "domain": "Commercial and Financial Rules",
       "priority": "P0",
       "surface": "Backend / Customer App",
-      "status": "IMPLEMENTED",
+      "status": "VERIFIED",
       "verificationLevels": {
         "implemented": true,
         "unitTested": true,
@@ -3993,7 +3997,8 @@
       "testPlan": "Pass lifecycle verification script",
       "evidenceRequirement": "verify-pass-redemption-lifecycle.mjs (22/22 PASS)",
       "evidenceReferences": [
-        "scratch/verify-pass-redemption-lifecycle.mjs"
+        "scratch/verify-pass-redemption-lifecycle.mjs",
+        "apps/backend/src/tests/commercial-rules-compliance.test.ts"
       ],
       "reviewer": "code-reviewer",
       "productDecisionRequired": null,
@@ -4006,7 +4011,7 @@
       "domain": "Commercial and Financial Rules",
       "priority": "P0",
       "surface": "Backend / Admin Finance",
-      "status": "IMPLEMENTED",
+      "status": "VERIFIED",
       "verificationLevels": {
         "implemented": true,
         "unitTested": true,
@@ -4025,7 +4030,8 @@
       "testPlan": "Refund webhook integration tests",
       "evidenceRequirement": "security-r5-r6-refund-webhook.test.ts",
       "evidenceReferences": [
-        "apps/backend/src/tests/security-r5-r6-refund-webhook.test.ts"
+        "apps/backend/src/tests/security-r5-r6-refund-webhook.test.ts",
+        "apps/backend/src/tests/commercial-rules-compliance.test.ts"
       ],
       "reviewer": "code-reviewer",
       "productDecisionRequired": null,
@@ -4038,7 +4044,7 @@
       "domain": "Commercial and Financial Rules",
       "priority": "P0",
       "surface": "Backend / Admin Finance",
-      "status": "IMPLEMENTED",
+      "status": "VERIFIED",
       "verificationLevels": {
         "implemented": true,
         "unitTested": true,
@@ -4058,7 +4064,8 @@
       "testPlan": "Admin marketplace operations test suite",
       "evidenceRequirement": "admin-marketplace-operations.test.ts",
       "evidenceReferences": [
-        "apps/backend/src/tests/admin-marketplace-operations.test.ts"
+        "apps/backend/src/tests/admin-marketplace-operations.test.ts",
+        "apps/backend/src/tests/commercial-rules-compliance.test.ts"
       ],
       "reviewer": "code-reviewer",
       "productDecisionRequired": null,
