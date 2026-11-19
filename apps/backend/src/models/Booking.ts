@@ -143,6 +143,8 @@ const bookingSchema = new Schema(
 bookingSchema.index({ location: "2dsphere" });
 bookingSchema.index({ customerUid: 1, createdAt: -1 });
 bookingSchema.index({ status: 1, createdAt: -1 });
+bookingSchema.index({ "assignedPartner.partnerUid": 1, status: 1 });
+bookingSchema.index({ serviceAreaId: 1, scheduledDate: 1, status: 1 });
 bookingSchema.index(
   { customerUid: 1, idempotencyKey: 1 },
   { unique: true, partialFilterExpression: { idempotencyKey: { $type: "string" } } },

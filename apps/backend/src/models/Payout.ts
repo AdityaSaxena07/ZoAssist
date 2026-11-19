@@ -53,5 +53,6 @@ const partnerPayoutSchema = new Schema<IPartnerPayout>(
 );
 
 partnerPayoutSchema.index({ partnerUid: 1, createdAt: -1 });
+partnerPayoutSchema.index({ status: 1, createdAt: -1 });
 
 export const PartnerPayout = model<IPartnerPayout>("PartnerPayout", partnerPayoutSchema);

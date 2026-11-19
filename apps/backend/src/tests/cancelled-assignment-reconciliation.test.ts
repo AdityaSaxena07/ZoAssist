@@ -1,5 +1,5 @@
 import "dotenv/config";
-import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
 import request from "supertest";
 import mongoose from "mongoose";
 import { createApp } from "../app.js";
@@ -71,7 +71,11 @@ describe("Cancelled Assignment Reconciliation & Worker API Contracts (TSK-068)",
   }
 
   beforeAll(async () => {
-    await connectMongo();
+    const mongoUri = process.env["MONGODB_URI"] || "mongodb://127.0.0.1:27017/zoassist_test";
+    const dbName = process.env["MONGODB_DB_NAME"] || "zoassist_e2e";
+    if (mongoose.connection.readyState === 0) {
+      await mongoose.connect(mongoUri, { dbName });
+    }
 
     // 1. Create test partner session
     const partnerSessionId = `SES-ptr-${Date.now()}`;
@@ -143,6 +147,12 @@ describe("Cancelled Assignment Reconciliation & Worker API Contracts (TSK-068)",
     await Assignment.deleteMany({ bookingId: /^ZA-REC-/ });
     await PartnerProfile.deleteOne({ uid: TEST_PARTNER_UID });
     await DeviceSession.deleteMany({ userId: { $in: [TEST_PARTNER_UID, TEST_CUSTOMER_UID] } });
+  });
+
+  beforeEach(async () => {
+    process.env["ADMIN_API_KEY"] = ADMIN_KEY;
+    await Booking.deleteMany({ bookingId: /^ZA-REC-/ });
+    await Assignment.deleteMany({ bookingId: /^ZA-REC-/ });
   });
 
   it("1. Self-heals cancelled booking with accepted assignment on GET /v1/partner/dashboard (ZA-MWHKHVQH scenario)", async () => {

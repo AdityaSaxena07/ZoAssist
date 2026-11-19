@@ -64,6 +64,8 @@ const partnerProfileSchema = new Schema(
   { timestamps: true },
 );
 
+partnerProfileSchema.index({ location: "2dsphere" });
+
 export const PartnerProfile = model("PartnerProfile", partnerProfileSchema);
 
 // Location session (real-time partner tracking with consent)
