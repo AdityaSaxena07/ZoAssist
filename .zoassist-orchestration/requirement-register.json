@@ -1692,7 +1692,7 @@
       "domain": "Maps & Location Architecture",
       "priority": "P0",
       "surface": "Cross-Platform",
-      "status": "IMPLEMENTED",
+      "status": "VERIFIED",
       "verificationLevels": {
         "implemented": true,
         "unitTested": true,
@@ -1709,7 +1709,7 @@
       "testPlan": "Vitest & Supertest API integration suite",
       "evidenceRequirement": "Automated assertion pass log",
       "evidenceReferences": [
-        "test-results/"
+        "apps/backend/src/tests/marketplace-synchronization.test.ts"
       ],
       "reviewer": "code-reviewer",
       "productDecisionRequired": null,
@@ -1782,7 +1782,7 @@
       "domain": "Maps & Location Architecture",
       "priority": "P0",
       "surface": "Cross-Platform",
-      "status": "IMPLEMENTED",
+      "status": "VERIFIED",
       "verificationLevels": {
         "implemented": true,
         "unitTested": true,
@@ -1799,7 +1799,8 @@
       "testPlan": "Vitest & Supertest API integration suite",
       "evidenceRequirement": "Automated assertion pass log",
       "evidenceReferences": [
-        "test-results/"
+        "apps/backend/src/tests/marketplace-synchronization.test.ts",
+        "apps/backend/src/tests/db-indexes-and-concurrency.test.ts"
       ],
       "reviewer": "code-reviewer",
       "productDecisionRequired": null,
