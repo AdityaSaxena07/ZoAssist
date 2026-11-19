@@ -602,10 +602,13 @@ describe("TSK-065: Admin Operations Control Center — Overview, Bookings, Dispa
     const targetPayout = resGen.body.data.payouts.find((p: any) => p.partnerUid === partnerUid);
     expect(targetPayout).toBeDefined();
     expect(targetPayout.status).toBe("PENDING");
-    // 80% of 50000 = 40000 gross. 1% TDS = 400. Net = 39600 paise
+    // Worker earnings formula (calculatePartnerJobEarnings): 80% of subtotal 50000 = 40000 base,
+    // ₹50 incentive (subtotal >= ₹300) = 5000, 1% TDS on base = 400. Net = 44600 paise — the same
+    // amount the worker app shows for this job.
     expect(targetPayout.grossEarningsPaise).toBe(40000);
     expect(targetPayout.deductionsPaise).toBe(400);
-    expect(targetPayout.netPayoutPaise).toBe(39600);
+    expect(targetPayout.incentivesPaise).toBe(5000);
+    expect(targetPayout.netPayoutPaise).toBe(44600);
     expect(targetPayout.bankAccountMasked).toBe("••••••••9012");
 
     // 2. Query Payouts Ledger

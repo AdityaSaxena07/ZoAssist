@@ -1,5 +1,5 @@
 import { Router, type Request, type Response, type NextFunction } from "express";
-import { timingSafeEqual } from "node:crypto";
+import { timingSafeEqual, createHash } from "node:crypto";
 import { isProduction, isExplicitDevOrTest, isTestModeEnabled } from "../lib/env-validator.js";
 import { isRazorpayConfigured, createRazorpayRefund } from "../lib/razorpay.js";
 import { connectMongo } from "../lib/mongodb.js";
@@ -24,11 +24,24 @@ import { Assignment } from "../models/Assignment.js";
 import { PartnerProfile, SupportTicket, Review } from "../models/Other.js";
 import { PartnerKyc } from "../models/PartnerKyc.js";
 import { PartnerPayout } from "../models/Payout.js";
+import { UserProfile } from "../models/UserProfile.js";
 import { autoAssignPartner } from "../services/partner-assignment.js";
 import { DemandPool, PoolCommitment } from "../models/DemandPool.js";
 import { verifyBearerToken } from "../lib/firebase-admin.js";
 import { invalidateSessionCache } from "../middleware/auth.js";
 import { z } from "zod";
+import { enforceAdminRoutePolicy } from "./admin-route-policy.js";
+import {
+  ADMIN_ASSIGNABLE_STATUSES,
+  ADMIN_RELEASABLE_STATUSES,
+  ACTIVE_ASSIGNMENT_STATUSES,
+  allowedAdminTransitions,
+  isAllowedAdminTransition,
+  adminTransitionRequiresNote,
+} from "./admin-booking-transitions.js";
+import { calculatePartnerJobEarnings } from "./partner.js";
+import { maskAccountNumber } from "../models/PartnerKyc.js";
+import mongoose from "mongoose";
 
 const router = Router();
 
@@ -329,6 +342,36 @@ export function requireAdminPermission(permission: AdminPermission) {
 }
 
 router.use(requireAdminAuth as any);
+// Fail-closed permission floor for every admin route (see admin-route-policy.ts).
+router.use(enforceAdminRoutePolicy);
+
+/** Real partner ratings, derived from submitted reviews (reviews are keyed by booking). */
+async function partnerReviewStats(partnerUids: string[]): Promise<Map<string, { average: number; count: number }>> {
+  const out = new Map<string, { average: number; count: number }>();
+  if (partnerUids.length === 0) return out;
+  const rows = await Review.aggregate([
+    { $lookup: { from: "bookings", localField: "bookingId", foreignField: "bookingId", as: "b" } },
+    { $unwind: "$b" },
+    { $match: { "b.assignedPartner.partnerUid": { $in: partnerUids } } },
+    { $group: { _id: "$b.assignedPartner.partnerUid", average: { $avg: "$rating" }, count: { $sum: 1 } } },
+  ]);
+  for (const r of rows) out.set(String(r._id), { average: Math.round(r.average * 10) / 10, count: r.count });
+  return out;
+}
+
+/** Start of the current calendar day in India (IST, UTC+05:30) — the marketplace's business day. */
+function startOfIstDay(now = new Date()): Date {
+  const IST_OFFSET_MS = 330 * 60 * 1000;
+  const ist = new Date(now.getTime() + IST_OFFSET_MS);
+  ist.setUTCHours(0, 0, 0, 0);
+  return new Date(ist.getTime() - IST_OFFSET_MS);
+}
+
+function maskDocumentNumber(value: unknown): string | null {
+  if (typeof value !== "string" || !value) return null;
+  const tail = value.replace(/\s+/g, "").slice(-4);
+  return `XXXX${tail}`;
+}
 
 // GET /v1/admin/me/permissions & /v1/admin/rbac/permissions — Introspect active admin identity & RBAC permissions (ZA-ADM-002)
 function handleAdminPermissions(req: Request, res: Response): void {
@@ -349,11 +392,33 @@ function handleAdminPermissions(req: Request, res: Response): void {
 router.get("/me/permissions", handleAdminPermissions);
 router.get("/rbac/permissions", handleAdminPermissions);
 
+async function overviewExtras() {
+  const nonTest = { isTestBooking: { $ne: true } };
+  const [totalPartners, pendingKyc, pendingPaymentBookings, confirmedBookings, waivedBookings, gbvRows, staleOffers] = await Promise.all([
+    PartnerProfile.countDocuments({}),
+    PartnerProfile.countDocuments({ verificationStatus: { $in: ["SUBMITTED", "UNDER_REVIEW", "ADDITIONAL_INFO_REQUIRED"] } }),
+    Booking.countDocuments({ status: "PENDING_PAYMENT" }),
+    Booking.countDocuments({ status: "CONFIRMED" }),
+    Booking.countDocuments({ paymentStatus: "WAIVED" }),
+    Booking.aggregate([{ $match: { ...nonTest, status: { $nin: ["PENDING_PAYMENT"] } } }, { $group: { _id: null, paise: { $sum: "$totalPaise" } } }]),
+    // Offers whose 45 s window has passed but were never resolved by the sweeper.
+    Assignment.countDocuments({ status: "OFFERED", assignmentExpiresAt: { $lte: new Date() } }),
+  ]);
+  return {
+    totalPartnersCount: totalPartners,
+    pendingKycCount: pendingKyc,
+    pendingPaymentBookingsCount: pendingPaymentBookings,
+    confirmedBookingsCount: confirmedBookings,
+    waivedBookingsCount: waivedBookings,
+    grossBookingValuePaise: gbvRows[0]?.paise ?? 0,
+    staleOfferCount: staleOffers,
+  };
+}
+
 // GET /v1/admin/overview — Operations Dashboard Summary & Telemetry (ZA-ADM-001)
 router.get("/overview", requireAdminPermission("overview:read"), async (_req: Request, res: Response): Promise<void> => {
   await connectMongo();
-  const todayStart = new Date();
-  todayStart.setHours(0, 0, 0, 0);
+  const todayStart = startOfIstDay();
 
   const [
     servicesCount,
@@ -532,6 +597,9 @@ router.get("/overview", requireAdminPermission("overview:read"), async (_req: Re
       testBookingValuePaise,
       testBookingsCount,
       openTicketsCount,
+      ...(await overviewExtras()),
+      todayStartsAt: todayStart.toISOString(),
+      todayTimezone: "Asia/Kolkata",
       operationalAlerts,
       serviceAreaBreakdown: areaBreakdownAgg.map((a) => ({
         serviceAreaId: a._id || "unknown",
@@ -1250,7 +1318,9 @@ router.get("/bookings", requireAdminAuth, async (req: Request, res: Response): P
   const search = (req.query["search"] as string | undefined)?.trim();
   const page = Math.max(1, parseInt(String(req.query["page"] || 1), 10) || 1);
   const limit = Math.min(100, Math.max(1, parseInt(String(req.query["limit"] || 25), 10) || 25));
-  const sortBy = (req.query["sortBy"] as string) || "createdAt";
+  const SORTABLE = new Set(["createdAt", "updatedAt", "scheduledDate", "totalPaise", "status", "paymentStatus", "bookingId"]);
+  const requestedSort = String(req.query["sortBy"] || "createdAt");
+  const sortBy = SORTABLE.has(requestedSort) ? requestedSort : "createdAt";
   const sortOrder = req.query["sortOrder"] === "asc" ? 1 : -1;
 
   const filter: Record<string, unknown> = {};
@@ -1285,13 +1355,15 @@ router.get("/bookings", requireAdminAuth, async (req: Request, res: Response): P
   ]);
 
   res.json({
-    data: bookings,
+    data: bookings.map(({ startOtp, endOtp, startOtpAttempts, endOtpAttempts, ...b }: any) => b),
     pagination: {
       page,
       limit,
       total,
       totalPages: Math.ceil(total / limit),
     },
+    sort: { sortBy, sortOrder: sortOrder === 1 ? "asc" : "desc" },
+    serverTime: new Date().toISOString(),
   });
 });
 
@@ -1317,13 +1389,24 @@ router.get("/bookings/:bookingId", requireAdminAuth, async (req: Request, res: R
       .lean(),
   ]);
 
+  const { startOtp, endOtp, startOtpAttempts, endOtpAttempts, ...safeBooking } = booking as any;
+  void startOtp; void endOtp; void startOtpAttempts; void endOtpAttempts;
+  const status = String(booking.status);
   res.json({
     data: {
-      booking,
+      booking: safeBooking,
       assignment,
       payment,
       supportTickets,
       auditLogs,
+      allowedActions: {
+        statusTransitions: allowedAdminTransitions(status),
+        canAssign: ADMIN_ASSIGNABLE_STATUSES.includes(status as any),
+        canAutoAssign: status === "CONFIRMED",
+        canRelease: ADMIN_RELEASABLE_STATUSES.includes(status as any),
+        canRefund: Boolean(payment && payment.status === "CAPTURED" && !["PROCESSING", "COMPLETED"].includes(String(payment.refundStatus))),
+      },
+      serverTime: new Date().toISOString(),
     },
   });
 });
@@ -1332,21 +1415,29 @@ router.get("/bookings/:bookingId", requireAdminAuth, async (req: Request, res: R
 router.post("/bookings/:bookingId/assign", requireAdminPermission("dispatch:write"), async (req: AdminRequest, res: Response): Promise<void> => {
   await connectMongo();
   const bookingId = getParam(req, "bookingId");
-  const { partnerUid, name, phone, rating } = req.body;
+  // Only the partner identity is accepted from the client; display fields come from the partner record.
+  const partnerUid = typeof req.body?.partnerUid === "string" ? req.body.partnerUid.trim() : "";
 
   if (!partnerUid) {
     res.status(400).json({ error: "partnerUid is required." });
     return;
   }
 
-  const booking = await Booking.findOne({ bookingId });
+  const booking = await Booking.findOne({ bookingId }).lean();
   if (!booking) {
     res.status(404).json({ error: "Booking not found." });
     return;
   }
+  if (!ADMIN_ASSIGNABLE_STATUSES.includes(booking.status as any)) {
+    res.status(409).json({
+      error: `Cannot dispatch a booking in ${booking.status} status. Release the current specialist first, or check the booking is confirmed.`,
+      code: "INVALID_BOOKING_STATUS",
+      currentStatus: booking.status,
+    });
+    return;
+  }
 
-  // Verify partner is approved
-  const partner = await PartnerProfile.findOne({ uid: partnerUid });
+  const partner = await PartnerProfile.findOne({ uid: partnerUid }).lean();
   if (!partner) {
     res.status(404).json({ error: "Specialist profile not found." });
     return;
@@ -1358,20 +1449,44 @@ router.post("/bookings/:bookingId/assign", requireAdminPermission("dispatch:writ
     });
     return;
   }
-
-  // Update booking assigned partner
-  booking.assignedPartner = {
+  const busyWith = await Assignment.findOne({
     partnerUid,
-    name: name ?? partner.fullName ?? "Verified Specialist",
-    phone: phone ?? partner.phone ?? "+91 98765 43210",
-    rating: Number(rating ?? partner.rating ?? 4.9),
-    avatarUrl: (partner as any).avatarUrl || "https://images.unsplash.com/photo-1544005313-94ddf0286df2?w=160&auto=format&fit=crop&q=80",
+    bookingId: { $ne: bookingId },
+    status: { $in: ["ASSIGNED", "ACCEPTED", "EN_ROUTE", "ARRIVED", "IN_PROGRESS"] },
+  }).lean();
+  if (busyWith) {
+    res.status(409).json({
+      error: `This specialist is already on booking #${busyWith.bookingId}.`,
+      code: "PARTNER_BUSY",
+    });
+    return;
+  }
+
+  const stats = (await partnerReviewStats([partnerUid])).get(partnerUid);
+  const assignedPartner = {
+    partnerUid,
+    name: partner.fullName || partnerUid,
+    phone: partner.phone || "",
+    rating: stats ? stats.average : null,
+    avatarUrl: (partner as any).avatarUrl || null,
     verificationStatus: "VERIFIED",
   };
-  booking.status = "PARTNER_ASSIGNED";
-  await booking.save();
 
-  // Create or update assignment
+  // Compare-and-set on the booking status so a concurrent worker acceptance or second dispatcher
+  // cannot produce two assignments for one booking.
+  const updatedBooking = await Booking.findOneAndUpdate(
+    { bookingId, status: booking.status },
+    { $set: { assignedPartner, status: "PARTNER_ASSIGNED" } },
+    { returnDocument: "after" },
+  ).lean();
+  if (!updatedBooking) {
+    res.status(409).json({
+      error: "The booking changed while dispatching. Reload and try again.",
+      code: "BOOKING_STATE_CONFLICT",
+    });
+    return;
+  }
+
   const assignmentId = `ASG-${bookingId}-${Date.now().toString(36).toUpperCase()}`;
   const assignment = await Assignment.findOneAndUpdate(
     { bookingId },
@@ -1398,11 +1513,12 @@ router.post("/bookings/:bookingId/assign", requireAdminPermission("dispatch:writ
     action: "BOOKING_DISPATCHED",
     entityType: "BOOKING",
     entityId: bookingId,
-    after: { booking, assignment },
+    before: { status: booking.status, assignedPartner: booking.assignedPartner ?? null },
+    after: { status: "PARTNER_ASSIGNED", assignedPartner, assignmentId: assignment?.assignmentId },
     ip: req.ip ? String(req.ip) : null,
   });
 
-  res.json({ data: { booking, assignment } });
+  res.json({ data: { booking: updatedBooking, assignment } });
 });
 
 // POST /v1/admin/bookings/:bookingId/auto-assign — trigger concentric auto-dispatch
@@ -1481,26 +1597,56 @@ router.post(
         return;
       }
 
-      if (booking.status === "COMPLETED" || booking.status === "CANCELLED" || booking.status === "REFUNDED") {
+      // A specialist can be released only before work starts. PENDING_PAYMENT must never become
+      // CONFIRMED here (payment bypass) and IN_PROGRESS work must be cancelled, not silently reset.
+      if (!ADMIN_RELEASABLE_STATUSES.includes(booking.status as any)) {
         res.status(409).json({
-          error: `Cannot unassign booking in terminal ${booking.status} status.`,
-          code: "BOOKING_IN_TERMINAL_STATE",
+          error: `Cannot release a specialist from a booking in ${booking.status} status.`,
+          code: booking.status === "COMPLETED" || booking.status === "CANCELLED" || booking.status === "REFUNDED"
+            ? "BOOKING_IN_TERMINAL_STATE"
+            : "INVALID_BOOKING_STATUS",
+          currentStatus: booking.status,
         });
         return;
       }
 
       const previousPartnerUid = booking.assignedPartner?.partnerUid;
 
-      // Cancel any active assignments for this booking
-      await Assignment.updateMany(
-        { bookingId, status: { $in: ["OFFERED", "ASSIGNED", "ACCEPTED", "EN_ROUTE", "ARRIVED", "IN_PROGRESS"] } },
-        { status: "CANCELLED", rejectionReason: reason || "Admin unassigned specialist" },
-      );
+      const released = await Booking.findOneAndUpdate(
+        { bookingId, status: booking.status },
+        { $set: { status: "CONFIRMED" }, $unset: { assignedPartner: 1 } },
+        { returnDocument: "after" },
+      ).lean();
+      if (!released) {
+        res.status(409).json({
+          error: "The booking changed while releasing the specialist. Reload and try again.",
+          code: "BOOKING_STATE_CONFLICT",
+        });
+        return;
+      }
 
-      // Reset booking back to CONFIRMED
-      booking.status = "CONFIRMED";
-      (booking as any).assignedPartner = undefined;
-      await booking.save();
+      const activeAsgs = await Assignment.find({ bookingId, status: { $in: ACTIVE_ASSIGNMENT_STATUSES } }).lean();
+      await Assignment.updateMany(
+        { bookingId, status: { $in: ACTIVE_ASSIGNMENT_STATUSES } },
+        {
+          $set: { status: "CANCELLED", rejectionReason: reason || "Admin unassigned specialist" },
+          $push: {
+            statusHistory: {
+              status: "CANCELLED",
+              changedBy: req.adminUser?.uid ?? "admin-system",
+              changedAt: new Date(),
+              note: reason || "Released by admin",
+            },
+          },
+        },
+      );
+      const pUids = [...new Set([previousPartnerUid, ...activeAsgs.map((a) => a.partnerUid)].filter(Boolean))] as string[];
+      if (pUids.length > 0) {
+        await PartnerProfile.updateMany(
+          { $or: [{ uid: { $in: pUids } }, { partnerUid: { $in: pUids } }] },
+          { $set: { activeAssignment: null, dutyState: "AVAILABLE" } },
+        );
+      }
 
       await AuditLog.create({
         adminUid: req.adminUser?.uid ?? "unknown",
@@ -1563,6 +1709,7 @@ router.get(
       const offerPartnerUids = pendingOffers.map((o) => o.partnerUid);
       const offerPartners = await PartnerProfile.find({ uid: { $in: offerPartnerUids } }).lean();
       const offerPartnerMap = new Map(offerPartners.map((p) => [p.uid, p]));
+      const offerRatings = await partnerReviewStats(offerPartnerUids);
 
       const enrichedOffers = pendingOffers.map((o) => {
         const p = offerPartnerMap.get(o.partnerUid);
@@ -1571,7 +1718,9 @@ router.get(
           ...o,
           partnerName: p?.fullName || "Specialist",
           partnerPhone: p?.phone || "",
-          partnerRating: p?.rating || 4.9,
+          // Real review-based rating or null; the profile default (4.9) is not a measurement.
+          partnerRating: offerRatings.get(o.partnerUid)?.average ?? null,
+          partnerRatingCount: offerRatings.get(o.partnerUid)?.count ?? 0,
           secondsRemaining: Math.ceil(msRemaining / 1000),
         };
       });
@@ -1606,71 +1755,84 @@ router.get(
   },
 );
 
-// POST /v1/admin/bookings/:bookingId/status — admin override status
-router.post("/bookings/:bookingId/status", requireAdminAuth, async (req: AdminRequest, res: Response): Promise<void> => {
+// POST /v1/admin/bookings/:bookingId/status — constrained admin lifecycle intervention
+// Allowed moves come from ADMIN_BOOKING_TRANSITIONS; start/completion remain OTP-verified worker
+// actions and payment confirmation remains with the payment flow.
+router.post("/bookings/:bookingId/status", requireAdminPermission("dispatch:write"), async (req: AdminRequest, res: Response): Promise<void> => {
   await connectMongo();
   const bookingId = getParam(req, "bookingId");
-  const { status, note } = req.body;
+  const status = typeof req.body?.status === "string" ? req.body.status : "";
+  const note = typeof req.body?.note === "string" ? req.body.note.trim().slice(0, 500) : "";
 
-  const validStatuses = [
-    "PENDING_PAYMENT",
-    "CONFIRMED",
-    "PARTNER_ASSIGNED",
-    "PARTNER_EN_ROUTE",
-    "PARTNER_ARRIVED",
-    "IN_PROGRESS",
-    "COMPLETED",
-    "CANCELLED",
-  ];
-
-  if (!status || !validStatuses.includes(status)) {
-    res.status(400).json({ error: `Invalid status. Must be one of: ${validStatuses.join(", ")}` });
-    return;
-  }
-
-  const booking = await Booking.findOne({ bookingId });
+  const booking = await Booking.findOne({ bookingId }).lean();
   if (!booking) {
     res.status(404).json({ error: "Booking not found." });
     return;
   }
 
-  const prevStatus = booking.status;
-  booking.status = status;
-  await booking.save();
+  const prevStatus = String(booking.status);
+  if (!isAllowedAdminTransition(prevStatus, status)) {
+    res.status(409).json({
+      error: `Admin cannot move a booking from ${prevStatus} to ${status || "(none)"}.`,
+      code: "ADMIN_TRANSITION_NOT_ALLOWED",
+      currentStatus: prevStatus,
+      allowedTransitions: allowedAdminTransitions(prevStatus),
+    });
+    return;
+  }
+  if (adminTransitionRequiresNote(prevStatus, status) && !note) {
+    res.status(400).json({
+      error: `A reason is required to cancel a booking that is ${prevStatus}.`,
+      code: "ADMIN_NOTE_REQUIRED",
+    });
+    return;
+  }
+
+  // Compare-and-set: only applies if nobody (worker, customer, sweeper) changed the status meanwhile.
+  const updated = await Booking.findOneAndUpdate(
+    { bookingId, status: prevStatus as any },
+    { $set: { status: status as any } },
+    { returnDocument: "after" },
+  ).lean();
+  if (!updated) {
+    res.status(409).json({
+      error: "The booking changed while you were editing it. Reload and try again.",
+      code: "BOOKING_STATE_CONFLICT",
+    });
+    return;
+  }
 
   const assignmentStatusMap: Record<string, string> = {
-    PARTNER_ASSIGNED: "ASSIGNED",
     PARTNER_EN_ROUTE: "EN_ROUTE",
     PARTNER_ARRIVED: "ARRIVED",
-    IN_PROGRESS: "IN_PROGRESS",
-    COMPLETED: "COMPLETED",
+    CONFIRMED: "CANCELLED",
     CANCELLED: "CANCELLED",
   };
-
-  if (assignmentStatusMap[status]) {
+  const nextAssignmentStatus = assignmentStatusMap[status];
+  if (nextAssignmentStatus) {
+    const activeAsgs = await Assignment.find({ bookingId, status: { $in: ACTIVE_ASSIGNMENT_STATUSES } }).lean();
+    // Only live assignments move; historical REJECTED/EXPIRED records keep their outcome.
     await Assignment.updateMany(
-      { bookingId },
+      { bookingId, status: { $in: ACTIVE_ASSIGNMENT_STATUSES } },
       {
-        status: assignmentStatusMap[status],
+        $set: { status: nextAssignmentStatus },
         $push: {
           statusHistory: {
-            status: assignmentStatusMap[status],
+            status: nextAssignmentStatus,
             changedBy: req.adminUser?.uid ?? "admin-system",
             changedAt: new Date(),
-            note: note ?? `Status transitioned from ${prevStatus} to ${status} via admin portal`,
+            note: note || `Status transitioned from ${prevStatus} to ${status} via admin portal`,
           },
         },
-      }
+      },
     );
-
-    if (status === "CANCELLED") {
-      const asgs = await Assignment.find({ bookingId }).lean();
-      const pUids = [...new Set(asgs.map((a) => a.partnerUid).filter(Boolean))];
+    if (nextAssignmentStatus === "CANCELLED") {
+      const pUids = [...new Set(activeAsgs.map((a) => a.partnerUid).filter(Boolean))];
       if (pUids.length > 0) {
         await PartnerProfile.updateMany(
           { $or: [{ uid: { $in: pUids } }, { partnerUid: { $in: pUids } }] },
-          { $set: { activeAssignment: null, dutyState: "AVAILABLE" } }
-        ).catch(() => {});
+          { $set: { activeAssignment: null, dutyState: "AVAILABLE" } },
+        );
       }
     }
   }
@@ -1682,11 +1844,11 @@ router.post("/bookings/:bookingId/status", requireAdminAuth, async (req: AdminRe
     entityType: "BOOKING",
     entityId: bookingId,
     before: { status: prevStatus },
-    after: { status, note },
+    after: { status, note: note || null },
     ip: req.ip ? String(req.ip) : null,
   });
 
-  res.json({ data: { bookingId, status } });
+  res.json({ data: { bookingId, status, previousStatus: prevStatus, allowedTransitions: allowedAdminTransitions(status) } });
 });
 
 // ─── Partners Roster Admin ────────────────────────────────────────────────────
@@ -1738,6 +1900,7 @@ router.get("/partners", requireAdminAuth, async (req: Request, res: Response): P
     pendingPayoutMap.set(p._id, p.totalPendingPaise);
   }
 
+  const reviewStats = await partnerReviewStats(partnerUids);
   const enrichedPartners = partners.map((p) => {
     const activeAsg = activeAssignmentMap.get(p.uid);
     let computedDutyState: "OFFLINE" | "AVAILABLE" | "BUSY" = "OFFLINE";
@@ -1774,6 +1937,9 @@ router.get("/partners", requireAdminAuth, async (req: Request, res: Response): P
         reason: ineligibilityReason,
       },
       pendingPayoutPaise: pendingPayoutMap.get(p.uid) ?? 0,
+      // The profile `rating` field defaults to 4.9 without any reviews; expose the measured value.
+      rating: reviewStats.get(p.uid)?.average ?? null,
+      reviewCount: reviewStats.get(p.uid)?.count ?? 0,
     };
   });
 
@@ -1804,18 +1970,25 @@ router.post("/partners", requireAdminPermission("partners:write"), async (req: A
   }
 
   const partnerUid = uid || `partner-${Date.now().toString(36)}`;
+  // Onboarding never grants APPROVED directly: new partners enter KYC review and are approved
+  // through the verification state machine. Existing partners keep their current status.
+  void verificationStatus;
+  const cleanZones = Array.isArray(zones) ? zones.map((z: unknown) => String(z).trim()).filter(Boolean).slice(0, 50) : [];
   const partner = await PartnerProfile.findOneAndUpdate(
     { uid: partnerUid },
     {
-      uid: partnerUid,
-      fullName: String(fullName).trim(),
-      phone: String(phone).trim(),
-      primaryService,
-      zones: Array.isArray(zones) ? zones : ["greater-noida"],
-      verificationStatus: verificationStatus ?? "APPROVED",
-      reviewerUid: req.adminUser?.uid ?? "admin-system",
-      reviewedAt: new Date(),
-      reviewNote: "Verified and onboarded via Admin Engine",
+      $set: {
+        uid: partnerUid,
+        fullName: String(fullName).trim(),
+        phone: String(phone).trim(),
+        primaryService: String(primaryService),
+        zones: cleanZones,
+      },
+      $setOnInsert: {
+        verificationStatus: "UNDER_REVIEW",
+        isOnline: false,
+        reviewNote: "Onboarded via admin console; awaiting KYC review",
+      },
     },
     { upsert: true, returnDocument: "after" }
   ).lean();
@@ -1833,38 +2006,78 @@ router.post("/partners", requireAdminPermission("partners:write"), async (req: A
   res.status(201).json({ data: partner });
 });
 
-// PUT /v1/admin/partners/:uid/verify — toggle partner verification
-router.put("/partners/:uid/verify", requireAdminAuth, async (req: AdminRequest, res: Response): Promise<void> => {
+// PUT /v1/admin/partners/:uid/verify — quick approve/suspend, bound to the KYC state machine
+// (ALLOWED_PARTNER_TRANSITIONS is declared below; it is read at request time.)
+router.put("/partners/:uid/verify", requireAdminPermission("partners:write"), async (req: AdminRequest, res: Response): Promise<void> => {
   await connectMongo();
   const uid = getParam(req, "uid");
-  const { verificationStatus } = req.body;
+  const target = typeof req.body?.verificationStatus === "string" ? req.body.verificationStatus.trim().toUpperCase() : "";
 
-  const updateFields: Record<string, unknown> = {
-    verificationStatus: verificationStatus ?? "APPROVED",
-    reviewedAt: new Date(),
-    reviewerUid: req.adminUser?.uid ?? "admin-system",
-  };
-
-  if (verificationStatus === "SUSPENDED" || verificationStatus === "REJECTED") {
-    updateFields["isOnline"] = false;
-    updateFields["availabilityStatus"] = "OFFLINE";
-  }
-
-  const partner = await PartnerProfile.findOneAndUpdate(
-    { uid },
-    updateFields,
-    { returnDocument: "after" }
-  ).lean();
-
-  if (!partner) {
+  const existing = await PartnerProfile.findOne({ uid }).lean();
+  if (!existing) {
     res.status(404).json({ error: "Partner not found." });
     return;
   }
+  const from = String(existing.verificationStatus || "DRAFT");
+  const allowed = ALLOWED_PARTNER_TRANSITIONS[from] || [];
+  if (!allowed.includes(target)) {
+    res.status(409).json({
+      error: `Cannot change a partner from ${from} to ${target || "(none)"}. Use the KYC dossier for review decisions.`,
+      code: "INVALID_STATE_TRANSITION",
+      currentStatus: from,
+      allowedTransitions: allowed,
+    });
+    return;
+  }
+
+  const updateFields: Record<string, unknown> = {
+    verificationStatus: target,
+    reviewedAt: new Date(),
+    reviewerUid: req.adminUser?.uid ?? "admin-system",
+  };
+  if (target === "SUSPENDED" || target === "REJECTED") {
+    updateFields["isOnline"] = false;
+    updateFields["availabilityStatus"] = "OFFLINE";
+  }
+  const partner = await PartnerProfile.findOneAndUpdate(
+    { uid, verificationStatus: existing.verificationStatus },
+    { $set: updateFields },
+    { returnDocument: "after" }
+  ).lean();
+  if (!partner) {
+    res.status(409).json({ error: "Partner status changed concurrently. Reload and try again.", code: "PARTNER_STATE_CONFLICT" });
+    return;
+  }
+
+  await AuditLog.create({
+    adminUid: req.adminUser?.uid ?? "unknown",
+    adminEmail: req.adminUser?.email ?? null,
+    action: "PARTNER_STATUS_CHANGED",
+    entityType: "PARTNER",
+    entityId: uid,
+    before: { verificationStatus: from },
+    after: { verificationStatus: target },
+    ip: req.ip ? String(req.ip) : null,
+  });
 
   res.json({ data: partner });
 });
 
 // ─── Partner KYC Review & Lifecycle State Machine (Part 5.4 / 7.5 / TSK-063) ──
+
+/** Strip full bank account and identity document numbers; the admin console sees masked values only. */
+export function redactKycForAdmin(kyc: any): any {
+  if (!kyc) return kyc;
+  const bank = kyc.bankAccount ? { ...kyc.bankAccount } : undefined;
+  if (bank) {
+    if (bank.accountNumber && !bank.maskedAccountNumber) bank.maskedAccountNumber = maskAccountNumber(bank.accountNumber);
+    delete bank.accountNumber;
+  }
+  const documents = Array.isArray(kyc.documents)
+    ? kyc.documents.map((d: any) => ({ ...d, documentNumber: maskDocumentNumber(d?.documentNumber) }))
+    : kyc.documents;
+  return { ...kyc, bankAccount: bank, documents };
+}
 
 const ALLOWED_PARTNER_TRANSITIONS: Record<string, string[]> = {
   DRAFT: ["UNDER_REVIEW", "SUBMITTED"],
@@ -1908,11 +2121,12 @@ router.get(
         } as any;
       }
 
+      const redacted = redactKycForAdmin(kyc);
       res.json({
         data: {
-          ...kyc,
+          ...redacted,
           partner,
-          kyc,
+          kyc: redacted,
         },
       });
     } catch (err) {
@@ -2712,34 +2926,88 @@ router.get(
   async (_req: AdminRequest, res: Response): Promise<void> => {
     try {
       await connectMongo();
+      const sumBy = (rows: any[]) => ({ paise: rows[0]?.paise ?? 0, count: rows[0]?.count ?? 0 });
+      const nonTest = { isTestBooking: { $ne: true } };
+      const [
+        gbvRows,
+        waivedRows,
+        pendingRows,
+        passRows,
+        capturedRows,
+        refundRequestedRows,
+        refundCompletedRows,
+        completedBookings,
+        payoutRows,
+      ] = await Promise.all([
+        // Gross booking value: every non-test booking that was not abandoned before payment.
+        Booking.aggregate([{ $match: { ...nonTest, status: { $nin: ["PENDING_PAYMENT"] } } }, { $group: { _id: null, paise: { $sum: "$totalPaise" }, count: { $sum: 1 } } }]),
+        Booking.aggregate([{ $match: { ...nonTest, paymentStatus: "WAIVED" } }, { $group: { _id: null, paise: { $sum: { $ifNull: ["$waivedAmountPaise", "$totalPaise"] } }, count: { $sum: 1 } } }]),
+        Booking.aggregate([{ $match: { ...nonTest, paymentStatus: "PENDING", status: { $nin: ["CANCELLED", "REFUNDED"] } } }, { $group: { _id: null, paise: { $sum: "$totalPaise" }, count: { $sum: 1 } } }]),
+        Booking.aggregate([{ $match: { ...nonTest, paymentStatus: "PASS_COVERED" } }, { $group: { _id: null, paise: { $sum: "$passAmountRedeemedPaise" }, count: { $sum: 1 } } }]),
+        // Customer payments captured by the gateway (including ones later refunded).
+        Payment.aggregate([{ $match: { status: { $in: ["CAPTURED", "REFUNDED"] } } }, { $group: { _id: null, paise: { $sum: "$amountPaise" }, count: { $sum: 1 } } }]),
+        // Refund requested / in flight — NOT money returned yet.
+        Payment.aggregate([{ $match: { status: { $ne: "REFUNDED" }, refundStatus: { $in: ["REQUESTED", "PROCESSING"] } } }, { $group: { _id: null, paise: { $sum: { $cond: [{ $gt: ["$refundAmountPaise", 0] }, "$refundAmountPaise", "$amountPaise"] } }, count: { $sum: 1 } } }]),
+        // Refund completed — payment.status becomes REFUNDED only once the money is returned
+        // (refund.processed webhook, processed gateway response, or a simulated test-mode refund).
+        Payment.aggregate([{ $match: { status: "REFUNDED" } }, { $group: { _id: null, paise: { $sum: { $cond: [{ $gt: ["$refundAmountPaise", 0] }, "$refundAmountPaise", "$amountPaise"] } }, count: { $sum: 1 } } }]),
+        Booking.find({ status: "COMPLETED", "assignedPartner.partnerUid": { $exists: true, $ne: null } }).lean(),
+        PartnerPayout.aggregate([{ $group: { _id: "$status", paise: { $sum: "$netPayoutPaise" }, count: { $sum: 1 } } }]),
+      ]);
 
-      const allEligiblePayments = await Payment.find({
-        status: { $in: ["CAPTURED", "REFUNDED"] },
-      }).lean();
-
-      let grossCapturedPaise = 0;
-      let capturedCount = 0;
-      let refundedPaise = 0;
-      let refundedCount = 0;
-
-      for (const p of allEligiblePayments) {
-        grossCapturedPaise += p.amountPaise || 0;
-        capturedCount += 1;
-        if (p.status === "REFUNDED") {
-          refundedCount += 1;
-          refundedPaise += p.refundAmountPaise || p.amountPaise || 0;
-        }
+      let workerEarningsPaise = 0;
+      let completedServiceValuePaise = 0;
+      for (const b of completedBookings) {
+        workerEarningsPaise += calculatePartnerJobEarnings(b).netEarningsPaise;
+        completedServiceValuePaise += Number(b.totalPaise || 0);
       }
+      const payoutsByStatus: Record<string, { paise: number; count: number }> = {};
+      for (const r of payoutRows) payoutsByStatus[String(r._id)] = { paise: r.paise, count: r.count };
 
-      const netRevenuePaise = Math.max(0, grossCapturedPaise - refundedPaise);
+      const captured = sumBy(capturedRows);
+      const refundCompleted = sumBy(refundCompletedRows);
+      const outstandingPayoutPaise = (payoutsByStatus["PENDING"]?.paise ?? 0) + (payoutsByStatus["PROCESSING"]?.paise ?? 0);
 
       res.json({
         data: {
-          grossCapturedPaise,
-          capturedCount,
-          refundedPaise,
-          refundedCount,
-          netRevenuePaise,
+          // Legacy fields kept for existing clients.
+          grossCapturedPaise: captured.paise,
+          capturedCount: captured.count,
+          refundedPaise: refundCompleted.paise,
+          refundedCount: refundCompleted.count,
+          netRevenuePaise: Math.max(0, captured.paise - refundCompleted.paise),
+          // Category breakdown (all integer paise).
+          categories: {
+            grossBookingValue: sumBy(gbvRows),
+            paymentsCaptured: captured,
+            waived: sumBy(waivedRows),
+            passCovered: sumBy(passRows),
+            pendingPayment: sumBy(pendingRows),
+            refundsRequested: sumBy(refundRequestedRows),
+            refundsCompleted: refundCompleted,
+            netCollected: { paise: Math.max(0, captured.paise - refundCompleted.paise), count: captured.count },
+            completedServiceValue: { paise: completedServiceValuePaise, count: completedBookings.length },
+            workerEarnings: { paise: workerEarningsPaise, count: completedBookings.length },
+            platformCommission: { paise: Math.max(0, completedServiceValuePaise - workerEarningsPaise), count: completedBookings.length },
+            payoutsSettled: payoutsByStatus["PAID"] ?? { paise: 0, count: 0 },
+            outstandingPayouts: {
+              paise: outstandingPayoutPaise,
+              count: (payoutsByStatus["PENDING"]?.count ?? 0) + (payoutsByStatus["PROCESSING"]?.count ?? 0),
+            },
+          },
+          definitions: {
+            grossBookingValue: "Sum of totalPaise for non-test bookings past PENDING_PAYMENT (any later status).",
+            paymentsCaptured: "Gateway payments with status CAPTURED or REFUNDED (money that was received).",
+            waived: "Bookings with paymentStatus WAIVED. Never counted as paid.",
+            passCovered: "Pass value redeemed (passAmountRedeemedPaise) on PASS_COVERED bookings.",
+            pendingPayment: "Non-cancelled bookings whose paymentStatus is still PENDING.",
+            refundsRequested: "Payments whose refund is REQUESTED or PROCESSING. Not yet returned.",
+            refundsCompleted: "Payments whose status is REFUNDED (set only once the refund is processed).",
+            workerEarnings: "Sum of calculatePartnerJobEarnings().netEarningsPaise over COMPLETED bookings (what worker apps show).",
+            platformCommission: "Completed booking value minus worker earnings.",
+            outstandingPayouts: "Payout records in PENDING or PROCESSING. A payout is settled only when a UTR is recorded.",
+          },
+          generatedAt: new Date().toISOString(),
         },
       });
     } catch (err) {
@@ -2748,7 +3016,11 @@ router.get(
   },
 );
 
-// POST /v1/admin/payments/:bookingId/refund — issue refund for a captured booking payment
+// POST /v1/admin/payments/:bookingId/refund — refund a captured booking payment
+// Idempotent and race-safe: the payment is atomically claimed (refundStatus → PROCESSING) before the
+// gateway is called, so concurrent clicks cannot refund twice. A live gateway refund that is not yet
+// `processed` stays PROCESSING until the refund.processed webhook completes it; only a processed or
+// (test-mode) simulated refund is recorded as COMPLETED.
 router.post(
   "/payments/:bookingId/refund",
   requireAdminPermission("finance:refund"),
@@ -2757,75 +3029,83 @@ router.post(
       await connectMongo();
       const bookingId = getParam(req, "bookingId");
       const { reason, note } = req.body || {};
+      const refundReason = String(reason || note || "Admin requested refund").slice(0, 300);
 
-      const booking = await Booking.findOne({ bookingId });
+      const booking = await Booking.findOne({ bookingId }).lean();
       if (!booking) {
         res.status(404).json({ error: "Booking not found." });
         return;
       }
 
-      const payment = await Payment.findOne({
-        bookingId,
-        status: "CAPTURED",
-      });
-
-      if (!payment) {
+      const claimed = await Payment.findOneAndUpdate(
+        { bookingId, status: "CAPTURED", refundStatus: { $nin: ["PROCESSING", "COMPLETED"] } },
+        { $set: { refundStatus: "PROCESSING", refundReason } },
+        { returnDocument: "after" },
+      );
+      if (!claimed) {
+        const existing = await Payment.findOne({ bookingId }).lean();
+        const inFlight = Boolean(existing && existing.status === "CAPTURED" && existing.refundStatus === "PROCESSING");
+        const alreadyRefunded = Boolean(existing && existing.status === "REFUNDED");
         res.status(409).json({
-          error: "No captured payment found to refund.",
-          code: "NO_CAPTURED_PAYMENT",
+          error: inFlight
+            ? "A refund for this booking is already in progress."
+            : alreadyRefunded
+              ? "This booking has already been refunded."
+              : "No captured payment found to refund.",
+          code: inFlight ? "REFUND_ALREADY_IN_PROGRESS" : "NO_CAPTURED_PAYMENT",
+          refundStatus: existing?.refundStatus ?? null,
         });
         return;
       }
 
-      let refundId = `rfnd_adm_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
       const testMode = isTestModeEnabled();
+      const liveGateway = isRazorpayConfigured() && !testMode;
+      let refundId = `rfnd_sim_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+      let gatewayStatus: string = "simulated";
 
-      if (isRazorpayConfigured() && !testMode) {
+      if (liveGateway) {
+        const pId = claimed.providerPaymentId || claimed.gatewayPaymentId;
+        if (!pId) {
+          await Payment.updateOne({ _id: claimed._id }, { $set: { refundStatus: "FAILED" } });
+          res.status(409).json({ error: "Payment has no gateway payment id; refund cannot be executed.", code: "NO_GATEWAY_PAYMENT_ID" });
+          return;
+        }
         try {
-          const pId = payment.providerPaymentId || payment.gatewayPaymentId;
-          if (pId) {
-            const rfnd = await createRazorpayRefund({
-              paymentId: pId,
-              amountPaise: payment.amountPaise,
-              notes: {
-                bookingId,
-                reason: reason || note || "Admin requested refund",
-              },
-            });
-            refundId = rfnd.id;
-          }
-        } catch (err) {
-          console.error("[ADMIN-FINANCE] Razorpay refund API failed:", err);
-          res.status(502).json({
-            error: "Payment gateway refund execution failed.",
-            details: (err as Error)?.message,
+          const rfnd = await createRazorpayRefund({
+            paymentId: pId,
+            amountPaise: claimed.amountPaise,
+            notes: { bookingId, reason: refundReason },
           });
+          refundId = rfnd.id;
+          gatewayStatus = String(rfnd.status || "pending");
+        } catch (err) {
+          console.error("[ADMIN-FINANCE] Razorpay refund API failed:", (err as Error)?.message);
+          await Payment.updateOne({ _id: claimed._id }, { $set: { refundStatus: "FAILED" } });
+          res.status(502).json({ error: "The payment gateway did not accept the refund. No refund was recorded; you can retry.", code: "GATEWAY_REFUND_FAILED" });
           return;
         }
       }
 
+      const completed = !liveGateway || gatewayStatus === "processed";
       const now = new Date();
-      payment.status = "REFUNDED";
-      payment.refundStatus = "COMPLETED";
-      payment.refundId = refundId;
-      payment.refundAmountPaise = payment.amountPaise;
-      payment.refundReason = reason || note || "Admin requested refund";
-      payment.refundedAt = now;
-      await payment.save();
+      await Payment.updateOne(
+        { _id: claimed._id },
+        {
+          $set: completed
+            ? { status: "REFUNDED", refundStatus: "COMPLETED", refundId, refundAmountPaise: claimed.amountPaise, refundedAt: now }
+            : { refundStatus: "PROCESSING", refundId, refundAmountPaise: claimed.amountPaise },
+        },
+      );
+      await Booking.updateOne(
+        { bookingId },
+        { $set: completed ? { status: "REFUNDED", paymentStatus: "REFUNDED" } : { status: "REFUND_PENDING" } },
+      );
 
-      booking.status = "REFUNDED";
-      booking.paymentStatus = "REFUNDED";
-      await booking.save();
-
-      // Cancel active assignments and release partner
-      const activeAsgs = await Assignment.find({
-        bookingId,
-        status: { $in: ["OFFERED", "ASSIGNED", "ACCEPTED", "EN_ROUTE", "ARRIVED", "IN_PROGRESS"] },
-      }).lean();
-
+      // The refunded booking no longer has live work: close assignments and free the partner.
+      const activeAsgs = await Assignment.find({ bookingId, status: { $in: ACTIVE_ASSIGNMENT_STATUSES } }).lean();
       if (activeAsgs.length > 0) {
         await Assignment.updateMany(
-          { bookingId, status: { $in: ["OFFERED", "ASSIGNED", "ACCEPTED", "EN_ROUTE", "ARRIVED", "IN_PROGRESS"] } },
+          { bookingId, status: { $in: ACTIVE_ASSIGNMENT_STATUSES } },
           {
             $set: { status: "CANCELLED" },
             $push: {
@@ -2833,18 +3113,17 @@ router.post(
                 status: "CANCELLED",
                 changedBy: req.adminUser?.uid ?? "admin-system",
                 changedAt: now,
-                note: `Booking refunded by admin: ${reason || note || "Admin refund"}`,
+                note: `Booking refunded by admin: ${refundReason}`,
               },
             },
           },
-        ).catch(() => {});
-
+        );
         const pUids = [...new Set(activeAsgs.map((a) => a.partnerUid).filter(Boolean))];
         if (pUids.length > 0) {
           await PartnerProfile.updateMany(
             { $or: [{ uid: { $in: pUids } }, { partnerUid: { $in: pUids } }] },
             { $set: { activeAssignment: null, dutyState: "AVAILABLE" } },
-          ).catch(() => {});
+          );
         }
       }
 
@@ -2853,21 +3132,27 @@ router.post(
         adminEmail: req.adminUser?.email ?? null,
         action: "PAYMENT_REFUNDED",
         entityType: "PAYMENT",
-        entityId: payment.providerPaymentId || payment.gatewayPaymentId || payment.bookingId,
+        entityId: claimed.providerPaymentId || claimed.gatewayPaymentId || claimed.bookingId,
+        before: { paymentStatus: "CAPTURED", bookingStatus: booking.status },
         details: {
           bookingId,
-          amountPaise: payment.amountPaise,
-          reason: reason || note || "Admin refund",
+          amountPaise: claimed.amountPaise,
+          reason: refundReason,
           refundId,
+          refundStatus: completed ? "COMPLETED" : "PROCESSING",
+          gatewayStatus,
+          simulated: !liveGateway,
         },
         ip: req.ip ? String(req.ip) : null,
       });
 
-      res.json({
+      res.status(completed ? 200 : 202).json({
         data: {
           refundId,
-          amountPaise: payment.amountPaise,
-          status: "REFUNDED",
+          amountPaise: claimed.amountPaise,
+          status: completed ? "REFUNDED" : "REFUND_PROCESSING",
+          refundStatus: completed ? "COMPLETED" : "PROCESSING",
+          simulated: !liveGateway,
         },
       });
     } catch (err) {
@@ -2875,8 +3160,6 @@ router.post(
     }
   },
 );
-
-// ─── Specialist Payouts Management (Part 5.8 / TSK-065) ────────────────────────
 
 // GET /v1/admin/payouts — list payouts with filters & pagination
 router.get(
@@ -2926,37 +3209,38 @@ router.get(
   },
 );
 
-// POST /v1/admin/payouts/generate — batch generate pending payouts for completed bookings
+// POST /v1/admin/payouts/generate — batch pending payouts for completed, not-yet-paid-out bookings
+// Amounts come from calculatePartnerJobEarnings — the same server formula the worker app shows on
+// /v1/partner/earnings — so a worker is paid exactly what their app reported. Generation is
+// single-flight per process and payout ids are derived from the partner + booking set, so a repeated
+// or concurrent run cannot create a second payout for the same bookings.
+let payoutGenerationInFlight = false;
 router.post(
   "/payouts/generate",
   requireAdminPermission("finance:payout"),
   async (req: AdminRequest, res: Response): Promise<void> => {
+    if (payoutGenerationInFlight) {
+      res.status(409).json({ error: "Payout generation is already running. Wait for it to finish.", code: "PAYOUT_GENERATION_IN_PROGRESS" });
+      return;
+    }
+    payoutGenerationInFlight = true;
     try {
       await connectMongo();
-
-      // 1. Gather all bookingIds already included in payouts
       const existingPayouts = await PartnerPayout.find({}, { bookingIds: 1 }).lean();
-      const settledBookingIdSet = new Set<string>();
-      for (const ep of existingPayouts) {
-        for (const bid of ep.bookingIds || []) {
-          settledBookingIdSet.add(bid);
-        }
-      }
+      const alreadyPaidOut = new Set<string>();
+      for (const ep of existingPayouts) for (const bid of ep.bookingIds || []) alreadyPaidOut.add(bid);
 
-      // 2. Find completed bookings with assigned partner that are not in settledBookingIdSet
       const completedBookings = await Booking.find({
         status: "COMPLETED",
         "assignedPartner.partnerUid": { $exists: true, $ne: null },
       }).lean();
+      const eligible = completedBookings.filter((b) => !alreadyPaidOut.has(b.bookingId));
 
-      const unpayoutBookings = completedBookings.filter(
-        (b) => !settledBookingIdSet.has(b.bookingId),
-      );
-
-      if (unpayoutBookings.length === 0) {
+      if (eligible.length === 0) {
         res.json({
           data: {
             generatedCount: 0,
+            totalNetPaise: 0,
             payouts: [],
             message: "All completed bookings have already been processed into payouts.",
           },
@@ -2964,61 +3248,61 @@ router.post(
         return;
       }
 
-      // 3. Group by partnerUid
-      const partnerGroups = new Map<string, typeof unpayoutBookings>();
-      for (const b of unpayoutBookings) {
+      const byPartner = new Map<string, typeof eligible>();
+      for (const b of eligible) {
         const pUid = b.assignedPartner?.partnerUid;
         if (!pUid) continue;
-        if (!partnerGroups.has(pUid)) {
-          partnerGroups.set(pUid, []);
-        }
-        partnerGroups.get(pUid)!.push(b);
+        if (!byPartner.has(pUid)) byPartner.set(pUid, []);
+        byPartner.get(pUid)!.push(b);
       }
 
-      const generatedPayouts: any[] = [];
+      const generated: any[] = [];
       const now = new Date();
-
-      for (const [partnerUid, bookingsList] of partnerGroups.entries()) {
-        let totalServicePaise = 0;
-        let earliestDate = now;
-        let latestDate = new Date(0);
-
-        for (const b of bookingsList) {
-          totalServicePaise += b.totalPaise || 0;
+      for (const [partnerUid, list] of byPartner.entries()) {
+        let base = 0;
+        let incentives = 0;
+        let deductions = 0;
+        let net = 0;
+        let earliest = now;
+        let latest = new Date(0);
+        for (const b of list) {
+          const e = calculatePartnerJobEarnings(b);
+          base += e.baseFarePaise + e.extensionsFarePaise;
+          incentives += e.incentivesPaise;
+          deductions += e.deductionsPaise;
+          net += e.netEarningsPaise;
           const dt = b.completedAt || b.createdAt || now;
-          if (dt < earliestDate) earliestDate = dt;
-          if (dt > latestDate) latestDate = dt;
+          if (dt < earliest) earliest = dt;
+          if (dt > latest) latest = dt;
         }
-
-        // 80% specialist earnings
-        const grossEarningsPaise = Math.round(totalServicePaise * 0.8);
-        // 1% TDS
-        const deductionsPaise = Math.round(grossEarningsPaise * 0.01);
-        const netPayoutPaise = grossEarningsPaise - deductionsPaise;
-
-        // Fetch bank details
+        const bookingIds = list.map((b) => b.bookingId).sort();
+        const digest = createHash("sha256").update(`${partnerUid}|${bookingIds.join(",")}`).digest("hex").slice(0, 12).toUpperCase();
+        const payoutId = `PO-${digest}`;
         const kyc = await PartnerKyc.findOne({ partnerUid }).lean();
-        const payoutId = `PO-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
-
-        const payout = await PartnerPayout.create({
-          payoutId,
-          partnerUid,
-          periodStart: earliestDate,
-          periodEnd: latestDate,
-          grossEarningsPaise,
-          incentivesPaise: 0,
-          deductionsPaise,
-          netPayoutPaise,
-          completedJobsCount: bookingsList.length,
-          bookingIds: bookingsList.map((b) => b.bookingId),
-          status: "PENDING",
-          bankAccountMasked: kyc?.bankAccount?.maskedAccountNumber || null,
-          ifscCode: kyc?.bankAccount?.ifscCode || null,
-        });
-
-        generatedPayouts.push(payout);
+        try {
+          const payout = await PartnerPayout.create({
+            payoutId,
+            partnerUid,
+            periodStart: earliest,
+            periodEnd: latest,
+            grossEarningsPaise: base,
+            incentivesPaise: incentives,
+            deductionsPaise: deductions,
+            netPayoutPaise: net,
+            completedJobsCount: list.length,
+            bookingIds,
+            status: "PENDING",
+            bankAccountMasked: kyc?.bankAccount?.maskedAccountNumber || null,
+            ifscCode: kyc?.bankAccount?.ifscCode || null,
+          });
+          generated.push(payout);
+        } catch (err: any) {
+          if (err?.code === 11000) continue; // identical payout already exists — idempotent no-op
+          throw err;
+        }
       }
 
+      const totalNetPaise = generated.reduce((n, p) => n + (p.netPayoutPaise || 0), 0);
       await AuditLog.create({
         adminUid: req.adminUser?.uid ?? "unknown",
         adminEmail: req.adminUser?.email ?? null,
@@ -3026,20 +3310,19 @@ router.post(
         entityType: "PAYOUT",
         entityId: `BATCH-${Date.now()}`,
         details: {
-          generatedCount: generatedPayouts.length,
-          totalBookingsIncluded: unpayoutBookings.length,
+          generatedCount: generated.length,
+          totalBookingsIncluded: eligible.length,
+          totalNetPaise,
+          payoutIds: generated.map((p) => p.payoutId),
         },
         ip: req.ip ? String(req.ip) : null,
       });
 
-      res.status(201).json({
-        data: {
-          generatedCount: generatedPayouts.length,
-          payouts: generatedPayouts,
-        },
-      });
+      res.status(201).json({ data: { generatedCount: generated.length, totalNetPaise, payouts: generated } });
     } catch (err) {
       res.status(500).json({ error: "Failed to generate payouts." });
+    } finally {
+      payoutGenerationInFlight = false;
     }
   },
 );
@@ -3052,9 +3335,10 @@ router.post(
     try {
       await connectMongo();
       const payoutId = getParam(req, "payoutId");
-      const { utr } = req.body || {};
+      const body = req.body || {};
+      const utr = typeof body.utr === "string" ? body.utr : typeof body.settlementRef === "string" ? body.settlementRef : "";
 
-      if (!utr || typeof utr !== "string" || !utr.trim()) {
+      if (!utr || !utr.trim() || utr.trim().length > 64) {
         res.status(400).json({ error: "UTR transaction reference is required." });
         return;
       }
@@ -3073,11 +3357,25 @@ router.post(
         return;
       }
 
-      payout.status = "PAID";
-      payout.utr = utr.trim().toUpperCase();
-      payout.paidAt = new Date();
-      payout.processedBy = req.adminUser?.uid || "admin-system";
-      await payout.save();
+      // Compare-and-set so two concurrent settlements cannot both succeed or overwrite the UTR.
+      const settled = await PartnerPayout.findOneAndUpdate(
+        { payoutId, status: { $ne: "PAID" } },
+        {
+          $set: {
+            status: "PAID",
+            utr: utr.trim().toUpperCase(),
+            paidAt: new Date(),
+            processedBy: req.adminUser?.uid || "admin-system",
+          },
+        },
+        { returnDocument: "after" },
+      );
+      if (!settled) {
+        res.status(409).json({ error: "Payout has already been marked as PAID.", code: "PAYOUT_ALREADY_SETTLED" });
+        return;
+      }
+      payout.utr = settled.utr ?? null;
+      payout.paidAt = settled.paidAt ?? null;
 
       await AuditLog.create({
         adminUid: req.adminUser?.uid ?? "unknown",
@@ -3108,5 +3406,106 @@ router.post(
     }
   },
 );
+
+// GET /v1/admin/system/status — environment identity & dependency health (no secrets)
+router.get("/system/status", requireAdminPermission("overview:read"), async (req: AdminRequest, res: Response): Promise<void> => {
+  await connectMongo();
+  const conn = mongoose.connection;
+  let pingMs: number | null = null;
+  try {
+    const t = Date.now();
+    await conn.db?.admin().ping();
+    pingMs = Date.now() - t;
+  } catch {
+    pingMs = null;
+  }
+  const host = String((conn as any).host || "");
+  const hostClass = /^(127\.0\.0\.1|localhost|::1)$/.test(host)
+    ? "local"
+    : /mongodb\.net$/.test(host)
+      ? "atlas"
+      : host
+        ? "remote"
+        : "unknown";
+  const keyId = String(process.env["RAZORPAY_KEY_ID"] || "");
+  const razorpayMode = !isRazorpayConfigured() ? "not_configured" : keyId.startsWith("rzp_live_") ? "live" : keyId.startsWith("rzp_test_") ? "test" : "unknown";
+  res.json({
+    data: {
+      environment: process.env["NODE_ENV"] ?? "development",
+      testMode: isTestModeEnabled(),
+      database: {
+        name: conn.name || null,
+        hostClass,
+        connected: conn.readyState === 1,
+        readyState: conn.readyState,
+        pingMs,
+      },
+      payments: {
+        provider: "razorpay",
+        mode: razorpayMode,
+        refundsExecuteAgainstGateway: isRazorpayConfigured() && !isTestModeEnabled(),
+      },
+      realtime: { transport: "polling", note: "No WebSocket/SSE channel exists; clients poll server endpoints." },
+      admin: { uid: req.adminUser?.uid ?? null, role: req.adminUser?.role ?? null },
+      serverTime: new Date().toISOString(),
+      uptimeSeconds: Math.floor(process.uptime()),
+    },
+  });
+});
+
+// GET /v1/admin/customers — read-only customer directory with booking activity
+router.get("/customers", requireAdminPermission("support:read"), async (req: AdminRequest, res: Response): Promise<void> => {
+  await connectMongo();
+  const page = Math.max(1, parseInt(String(req.query["page"] || 1), 10) || 1);
+  const limit = Math.min(100, Math.max(1, parseInt(String(req.query["limit"] || 25), 10) || 25));
+  const search = String(req.query["search"] || "").trim().slice(0, 80);
+  const filter: Record<string, unknown> = {};
+  if (search) {
+    const rx = { $regex: search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), $options: "i" };
+    filter["$or"] = [{ uid: rx }, { displayName: rx }, { phone: rx }];
+  }
+  const [total, customers] = await Promise.all([
+    UserProfile.countDocuments(filter),
+    UserProfile.find(filter, { uid: 1, displayName: 1, phone: 1, createdAt: 1, "addresses.city": 1, "addresses.locality": 1 })
+      .sort({ createdAt: -1 })
+      .skip((page - 1) * limit)
+      .limit(limit)
+      .lean(),
+  ]);
+  const uids = customers.map((c: any) => c.uid);
+  const activity = await Booking.aggregate([
+    { $match: { customerUid: { $in: uids } } },
+    {
+      $group: {
+        _id: "$customerUid",
+        bookings: { $sum: 1 },
+        completed: { $sum: { $cond: [{ $eq: ["$status", "COMPLETED"] }, 1, 0] } },
+        cancelled: { $sum: { $cond: [{ $eq: ["$status", "CANCELLED"] }, 1, 0] } },
+        paidPaise: { $sum: { $cond: [{ $eq: ["$paymentStatus", "PAID"] }, "$amountPaidPaise", 0] } },
+        lastBookingAt: { $max: "$createdAt" },
+      },
+    },
+  ]);
+  const byUid = new Map(activity.map((a: any) => [a._id, a]));
+  res.json({
+    data: customers.map((c: any) => {
+      const a: any = byUid.get(c.uid);
+      const addr = Array.isArray(c.addresses) && c.addresses[0] ? c.addresses[0] : null;
+      return {
+        uid: c.uid,
+        displayName: c.displayName,
+        phone: c.phone || null,
+        primaryLocality: addr ? [addr.locality, addr.city].filter(Boolean).join(", ") : null,
+        createdAt: c.createdAt,
+        bookings: a?.bookings ?? 0,
+        completed: a?.completed ?? 0,
+        cancelled: a?.cancelled ?? 0,
+        paidPaise: a?.paidPaise ?? 0,
+        lastBookingAt: a?.lastBookingAt ?? null,
+      };
+    }),
+    pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
+  });
+});
 
 export default router;

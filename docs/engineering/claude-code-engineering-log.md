@@ -735,3 +735,64 @@ Its files are not in the ownership register, and `sign-in.tsx` and `checkout/rev
 | `5ded6683acedc2df` | `src/app.ts` |
 | `0d5d36e4aa0d435b` | `src/tests/admin-csp-event-delegation.test.ts` |
 | `f91dcef63b251bf1` | `src/tests/admin-stored-xss.test.ts` |
+
+---
+
+# Admin Recovery — Phase C: admin API contracts, authorization and race safety (19 Nov)
+
+**Order note:** Phase C was done before the Phase B redesign. The audit found that the console's finance, payout and dispatch screens were built on broken contracts. Redesigning them first would have meant styling wrong numbers.
+
+**Phase A commit:** `b12cd1c`.
+
+## Defects found and fixed (server side; each one has a test)
+
+| # | Defect | Fix |
+|---|---|---|
+| 1 | About 30 admin routes had no permission check: catalogue prices, service-area create and delete, session revoke, booking status, partner verify, banners, bundles, coupon toggle, support. Any authenticated role, including READONLY_ANALYST, could call them. | `admin-route-policy.ts` maps every method and path to a permission. It is **fail-closed**: an unmapped route is allowed only for `admin:all`. A coverage test walks `router.stack`. |
+| 2 | The status override accepted any status. PENDING_PAYMENT→CONFIRMED bypassed payment, →IN_PROGRESS/COMPLETED bypassed the worker OTP (and made the booking payout-eligible), and terminal states could be resurrected. | `admin-booking-transitions.ts` transition table. A reason is required to cancel ARRIVED or IN_PROGRESS work. The update is a compare-and-set on the previous status, so concurrent cancels give one 200 and one 409. Only live assignments change; REJECTED and EXPIRED history is kept. |
+| 3 | Manual dispatch trusted the client's `name`, `phone` and `rating`, and invented a 4.9 rating, `+91 98765 43210` and a stock Unsplash avatar. It also allowed dispatching COMPLETED, CANCELLED and PENDING_PAYMENT bookings, and double-booking a busy partner. | The partner snapshot comes from the partner record. The rating is the review average or `null`, and the avatar is the partner's or `null`. Dispatch is allowed only from CONFIRMED or ASSIGNMENT_FAILED, with `PARTNER_BUSY` 409 and a compare-and-set. Two parallel dispatchers give exactly one winner. |
+| 4 | Release (`unassign`) moved PENDING_PAYMENT to CONFIRMED (payment bypass), reset IN_PROGRESS work, and left the partner `BUSY`. | Allowed only from PARTNER_ASSIGNED, EN_ROUTE or ARRIVED, with a compare-and-set. It frees the partner and records assignment history. |
+| 5 | `PUT /partners/:uid/verify` had no permission check and no audit, and ignored the KYC state machine, so a REJECTED partner could become APPROVED. `POST /partners` created partners as APPROVED and overwrote the status of existing partners. | Verify is bound to `ALLOWED_PARTNER_TRANSITIONS`, uses a compare-and-set and writes `PARTNER_STATUS_CHANGED`. Onboarding inserts `UNDER_REVIEW` and never changes an existing status. |
+| 6 | `GET /partners/:uid/kyc` sent the **plaintext bank account number** and full Aadhaar/PAN numbers to the browser. | `redactKycForAdmin`: masked account only, and document numbers as `XXXX` plus the last 4. The at-rest encryption proposal is in `bank-account-encryption-proposal.md`. It is not implemented. |
+| 7 | Concurrent refund clicks could both refund. A live-gateway refund that was only *accepted* was recorded as COMPLETED. Gateway error details leaked to the client. | Atomic claim (`refundStatus → PROCESSING`) before calling the gateway. A gateway status other than `processed` stays PROCESSING (HTTP 202) and the booking is set to REFUND_PENDING, matching the `refund.created` → `refund.processed` webhook contract. Test-mode refunds are labelled `simulated: true` with a `rfnd_sim_` id. The gateway error is generic, and the claim is released as FAILED. |
+| 8 | Payout settlement read-then-saved, so concurrent settles both succeeded and overwrote the UTR. The console sent `settlementRef` but the server required `utr`, so **every console settlement failed with 400**. | Compare-and-set on `status != PAID`. `settlementRef` is accepted as an alias. |
+| 9 | Payout amounts were 80% of `totalPaise` minus 1% TDS. The worker app shows `calculatePartnerJobEarnings`: 80% of the subtotal, 80% of approved extensions, a ₹50 incentive when the subtotal is at least ₹300, and 1% TDS. A ₹500 job showed ₹446 to the worker but paid ₹396. Concurrent generation could create duplicate payouts. | Payouts use `calculatePartnerJobEarnings`. Runs are single-flight per process, with a deterministic `PO-<sha256(partner, bookingIds)>` id, so a duplicate insert is a no-op. **Decision for PO confirmation:** the worker-facing formula is authoritative. `admin-marketplace-operations` Test 8 expected net changed from 39600 to 44600 (+ `incentivesPaise` 5000). |
+| 10 | Finance mixed categories, and the console read fields that did not exist (`grossAmountPaise`, `tdsPaise`, `netAmountPaise`, `bankDetails`). | `finance/summary` adds `categories` with `definitions`. Captured, waived, pass-covered, pending, refunds requested versus completed, worker earnings, platform commission, settled payouts and outstanding payouts are kept separate. WAIVED is never counted as paid, and a requested refund is never counted as completed. The legacy fields are unchanged. |
+| 11 | The dispatch overview invented `partnerRating: 4.9`. `PartnerProfile.rating` and `Booking.assignedPartner.rating` both default to 4.9 in the schema. | Ratings come from `Review` joined through bookings (`partnerReviewStats`). With no reviews, the rating is `null` and `reviewCount` is 0. |
+| 12 | `bookings` list `sortBy` sorted on any client-supplied field. Booking list and dossier responses carried `startOtp` and `endOtp`. | Sort fields are allowlisted. OTP fields are stripped from admin responses. |
+| 13 | "Today" used the server's local midnight. | IST business day (`startOfIstDay`). The overview returns `todayStartsAt` and `todayTimezone`. |
+
+## Added
+- **`GET /v1/admin/system/status`:**
+  - Environment and test mode.
+  - Database name, host class (local, atlas or remote), ready state and ping.
+  - Razorpay mode, taken from the key prefix only: not_configured, test or live.
+  - States that realtime is polling.
+  - Returns no URIs and no keys.
+- **`GET /v1/admin/customers`:** paginated and searchable, with per-customer booking counts.
+- **Overview additions:**
+  - `totalPartnersCount`, `pendingKycCount`
+  - `pendingPaymentBookingsCount`, `confirmedBookingsCount`, `waivedBookingsCount`
+  - `grossBookingValuePaise`, `staleOfferCount`
+- **Booking dossier:** `allowedActions` (status transitions, assign, auto-assign, release, refund) so the console offers only what the server accepts.
+
+## Tests
+- **New:** `admin-integration-hardening.test.ts`, 42 tests, including parallel-request races for cancel, dispatch, refund, payout generate and settle.
+- **Red/green:** 41 of 42 fail on `b12cd1c` and 42 of 42 pass after. The one that passes on `b12cd1c` is "read-only roles can still read", which is expected.
+- **Full backend suite:** 405 passed, 1 failed. The failure is the pre-existing `partner.ts` working-tree issue from Phase A. `tsc --noEmit` exit 0.
+
+## Remaining backend handoffs (models are not in the transfer)
+- `PartnerProfile.rating` and `Booking.assignedPartner.rating` schema defaults of 4.9. The admin API no longer surfaces them, but customer and worker apps may.
+- `PartnerProfile.location` defaults to fixed coordinates [77.503, 28.474]. It cannot be told apart from real GPS. Live views must use `Booking.partnerLocation` (timestamped).
+- A unique multikey index on `PartnerPayout.bookingIds` would make payout idempotency hold across processes. Today it holds within a single process.
+- `Assignment` is upserted per booking, so re-dispatch overwrites the previous partner's assignment document. History survives only in `statusHistory`.
+
+## SHA-256 (first 16 hex)
+
+| Hash | File |
+|---|---|
+| `b5b662f49639acb7` | `src/routes/admin.ts` |
+| `75e033490d071d03` | `src/routes/admin-route-policy.ts` |
+| `6106da53ac7aa08a` | `src/routes/admin-booking-transitions.ts` |
+| `894bcc2f0277c2fd` | `src/tests/admin-integration-hardening.test.ts` |
+| `d5a29cdf01fbcdd3` | `src/tests/admin-marketplace-operations.test.ts` |
