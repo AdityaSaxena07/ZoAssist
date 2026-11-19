@@ -951,3 +951,41 @@ Worker app ───┘        │             └─ Worker app (dashboard poll
 | `85298b3b370632de` | `src/admin/admin.js` |
 | `6f6dd14ee13c5991` | `src/tests/admin-marketplace-sync.test.ts` |
 | `f49c1ff73e056837` | `src/tests/admin-csp-event-delegation.test.ts` |
+
+---
+
+# Admin Recovery — Phase E: isolated integrated acceptance (19 Nov)
+
+**Build under test:** `9926fc3`, from a clean worktree. That uses the committed `partner.ts`, not the uncommitted working-tree edit.
+**Database:** `zoassist_e2e` only, freshly re-cloned from `zoassist`. `zoassist` was only read.
+
+## Automated suites on `zoassist_e2e` (vitest config override in the scratch worktree only)
+- **Run 1:** 410 of 418 passed. All 8 failures were in `security-r4-quote-binding`.
+- **Same file run alone:** 9 of 9 passed.
+- **Immediate full rerun:** **418 of 418 passed.**
+- **Assessment:**
+  - The failures depended on state and did not reproduce.
+  - **Probable cause, not proven:** my QA backend on :4200 was running the assignment and checkout sweepers against the same database during run 1.
+  - **Rule:** never run suites against a database a live server is using.
+
+## Browser acceptance (clean backend on :4300, fresh `zoassist_e2e`)
+- **Sweep:**
+  - 17 of 17 views with 0 error states and no `[object Object]`, `undefined` or `NaN`.
+  - 14 of 15 overlays opened and closed. The audit drawer had no data yet on a fresh database; flow H covers it.
+  - 0 page overflow at 1440, 834 and 390 px.
+  - **0 CSP violations, 0 exceptions, 0 console errors, 0 failed requests.**
+- **Mutation flows:** **13 of 13 pass**, each checked against the API. The only 401 is the deliberate bad-key check.
+
+## Incident (local only)
+- **What happened:** while I re-cloned `zoassist_e2e`, the `docker exec … mongodump | mongorestore` session was killed (exit 137) and the `zoassist-mongo` container stopped.
+- **Recovery:** I restarted the same container (`docker start`). Its data volume was intact:
+  - `zoassist`: 34 collections, 10 bookings, 6 partners, 10 services, 0 audit logs, the same as at the start.
+  - `zoassist_e2e`: a complete clone.
+- **Impact:** any dev backend on :4000 lost its database connection while the container was down.
+
+## Not verified
+- Physical devices.
+- Live Razorpay: no keys are configured, and refunds are simulated in test mode.
+- Firebase admin sign-in in the console: it signs in with the admin key only.
+- Production or Atlas: never contacted.
+- Lint and format: no ESLint or Prettier installation exists.
