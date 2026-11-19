@@ -788,29 +788,34 @@ router.put(
     const updatedOptions: any[] = [];
     const updatedAddOns: any[] = [];
 
+    const validPaise = (v: unknown) => typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= 10_000_000;
+    const all = [...(Array.isArray(options) ? options : []), ...(Array.isArray(addOns) ? addOns : [])];
+    const invalid = all.find((x) => !x || typeof x.id !== "string" || !mongoose.isValidObjectId(x.id) || !validPaise(x.unitPaise));
+    if (invalid) {
+      res.status(400).json({ error: "Each price must be an id and an integer unitPaise between 0 and 10,000,000.", code: "INVALID_PRICE" });
+      return;
+    }
+
     if (Array.isArray(options)) {
       for (const opt of options) {
-        if (opt.id && typeof opt.unitPaise === "number") {
-          const up = await TaskOption.findByIdAndUpdate(
-            opt.id,
-            { $set: { unitPaise: opt.unitPaise } },
-            { returnDocument: "after" },
-          ).lean();
-          if (up) updatedOptions.push(up);
-        }
+        // Scoped to this service so an option id from another service cannot be repriced here.
+        const up = await TaskOption.findOneAndUpdate(
+          { _id: opt.id, serviceId: String(slug) },
+          { $set: { unitPaise: opt.unitPaise } },
+          { returnDocument: "after" },
+        ).lean();
+        if (up) updatedOptions.push(up);
       }
     }
 
     if (Array.isArray(addOns)) {
       for (const add of addOns) {
-        if (add.id && typeof add.unitPaise === "number") {
-          const up = await AddOn.findByIdAndUpdate(
-            add.id,
-            { $set: { unitPaise: add.unitPaise } },
-            { returnDocument: "after" },
-          ).lean();
-          if (up) updatedAddOns.push(up);
-        }
+        const up = await AddOn.findOneAndUpdate(
+          { _id: add.id, serviceId: String(slug) },
+          { $set: { unitPaise: add.unitPaise } },
+          { returnDocument: "after" },
+        ).lean();
+        if (up) updatedAddOns.push(up);
       }
     }
 
@@ -1162,53 +1167,27 @@ router.put(
 // GET /v1/admin/audit-logs
 router.get("/audit-logs", requireAdminPermission("audit:read"), async (req: Request, res: Response): Promise<void> => {
   await connectMongo();
-  const limit = Math.min(100, Math.max(1, Number(req.query["limit"] || 50)));
-  const logs = await AuditLog.find({}).sort({ createdAt: -1 }).limit(limit).lean();
-  res.json({ data: logs });
+  const limit = Math.min(100, Math.max(1, parseInt(String(req.query["limit"] || 50), 10) || 50));
+  const page = Math.max(1, parseInt(String(req.query["page"] || 1), 10) || 1);
+  const filter: Record<string, unknown> = {};
+  const action = typeof req.query["action"] === "string" ? req.query["action"].trim() : "";
+  const entityType = typeof req.query["entityType"] === "string" ? req.query["entityType"].trim() : "";
+  const entityId = typeof req.query["entityId"] === "string" ? req.query["entityId"].trim().slice(0, 120) : "";
+  if (/^[A-Z_]{1,60}$/.test(action)) filter["action"] = action;
+  if (/^[A-Z_]{1,40}$/.test(entityType)) filter["entityType"] = entityType;
+  if (entityId) filter["entityId"] = entityId;
+  const [total, logs] = await Promise.all([
+    AuditLog.countDocuments(filter),
+    AuditLog.find(filter).sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(),
+  ]);
+  res.json({ data: logs, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } });
 });
 
 // ─── Coupons Admin ────────────────────────────────────────────────────────────
 
-router.get("/coupons", requireAdminPermission("promotions:read"), async (_req: Request, res: Response): Promise<void> => {
-  await connectMongo();
-  const coupons = await Coupon.find().sort({ createdAt: -1 }).lean();
-  res.json({ data: coupons });
-});
-
-router.post("/coupons", requireAdminPermission("promotions:write"), async (req: AdminRequest, res: Response): Promise<void> => {
-  await connectMongo();
-  const { code, description, discountType, discountValue, maxDiscountPaise, minOrderPaise, isActive, expiresAt } = req.body;
-  if (!code || !description || !discountType || !discountValue) {
-    res.status(400).json({ error: "Missing required coupon fields." });
-    return;
-  }
-  const coupon = await Coupon.findOneAndUpdate(
-    { code: String(code).toUpperCase().trim() },
-    {
-      code: String(code).toUpperCase().trim(),
-      description,
-      discountType,
-      discountValue: Number(discountValue),
-      maxDiscountPaise: maxDiscountPaise ? Number(maxDiscountPaise) : null,
-      minOrderPaise: minOrderPaise ? Number(minOrderPaise) : 0,
-      isActive: isActive !== false,
-      expiresAt: expiresAt ? new Date(expiresAt) : new Date(Date.now() + 60 * 86400 * 1000),
-    },
-    { upsert: true, returnDocument: "after" },
-  ).lean();
-
-  await AuditLog.create({
-    adminUid: req.adminUser?.uid ?? "unknown",
-    adminEmail: req.adminUser?.email ?? null,
-    action: "COUPON_UPSERTED",
-    entityType: "COUPON",
-    entityId: coupon.code,
-    after: coupon,
-    ip: req.ip ? String(req.ip) : null,
-  });
-
-  res.status(201).json({ data: coupon });
-});
+// Coupon list/create live in the "Coupons & Anti-Abuse" section below (zod-validated, anti-abuse
+// fields). An earlier simpler pair registered here shadowed them and silently dropped first-order,
+// per-user/per-device and designated-device rules; it was removed. Permissions: admin-route-policy.ts.
 
 // ─── Service Plans (Subscriptions) Admin ──────────────────────────────────────
 
@@ -1275,6 +1254,10 @@ router.post("/banners", requireAdminAuth, async (req: AdminRequest, res: Respons
   const { title, subtitle, tagText, badgeColor, imageUrl, ctaText, actionType, targetId, isActive } = req.body;
   if (!title || !imageUrl) {
     res.status(400).json({ error: "Title and Image URL are required." });
+    return;
+  }
+  if (typeof imageUrl !== "string" || !/^https:\/\/[^\s"'<>]+$/i.test(imageUrl.trim())) {
+    res.status(400).json({ error: "Image URL must be an https:// URL.", code: "INVALID_IMAGE_URL" });
     return;
   }
 
@@ -1392,9 +1375,14 @@ router.get("/bookings/:bookingId", requireAdminAuth, async (req: Request, res: R
   const { startOtp, endOtp, startOtpAttempts, endOtpAttempts, ...safeBooking } = booking as any;
   void startOtp; void endOtp; void startOtpAttempts; void endOtpAttempts;
   const status = String(booking.status);
+  const assignedUid = (booking as any).assignedPartner?.partnerUid as string | undefined;
+  const ratingStats = assignedUid ? (await partnerReviewStats([assignedUid])).get(assignedUid) : undefined;
   res.json({
     data: {
       booking: safeBooking,
+      // Measured from reviews; the booking's stored assignedPartner.rating may be a schema default.
+      partnerRating: ratingStats?.average ?? null,
+      partnerReviewCount: ratingStats?.count ?? 0,
       assignment,
       payment,
       supportTickets,
@@ -2122,11 +2110,13 @@ router.get(
       }
 
       const redacted = redactKycForAdmin(kyc);
+      const [stats] = [(await partnerReviewStats([uid])).get(uid)];
       res.json({
         data: {
           ...redacted,
-          partner,
+          partner: { ...partner, rating: stats?.average ?? null, reviewCount: stats?.count ?? 0 },
           kyc: redacted,
+          allowedTransitions: ALLOWED_PARTNER_TRANSITIONS[String(partner.verificationStatus || "DRAFT")] || [],
         },
       });
     } catch (err) {
@@ -2901,6 +2891,12 @@ router.get(
       if (typeof customerUid === "string" && customerUid.trim()) {
         filter["customerUid"] = customerUid.trim();
       }
+      const refundStatus = req.query["refundStatus"];
+      if (typeof refundStatus === "string" && /^(NONE|REQUESTED|PROCESSING|COMPLETED|FAILED)$/.test(refundStatus)) {
+        filter["refundStatus"] = refundStatus;
+      } else if (refundStatus === "ANY") {
+        filter["refundStatus"] = { $nin: ["NONE", null] };
+      }
 
       const [payments, total] = await Promise.all([
         Payment.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit).lean(),
@@ -2988,7 +2984,8 @@ router.get(
             netCollected: { paise: Math.max(0, captured.paise - refundCompleted.paise), count: captured.count },
             completedServiceValue: { paise: completedServiceValuePaise, count: completedBookings.length },
             workerEarnings: { paise: workerEarningsPaise, count: completedBookings.length },
-            platformCommission: { paise: Math.max(0, completedServiceValuePaise - workerEarningsPaise), count: completedBookings.length },
+            // Signed on purpose: a negative value means worker earnings exceed booking value (a loss).
+            platformCommission: { paise: completedServiceValuePaise - workerEarningsPaise, count: completedBookings.length },
             payoutsSettled: payoutsByStatus["PAID"] ?? { paise: 0, count: 0 },
             outstandingPayouts: {
               paise: outstandingPayoutPaise,
@@ -3004,7 +3001,7 @@ router.get(
             refundsRequested: "Payments whose refund is REQUESTED or PROCESSING. Not yet returned.",
             refundsCompleted: "Payments whose status is REFUNDED (set only once the refund is processed).",
             workerEarnings: "Sum of calculatePartnerJobEarnings().netEarningsPaise over COMPLETED bookings (what worker apps show).",
-            platformCommission: "Completed booking value minus worker earnings.",
+            platformCommission: "Completed booking value (totalPaise) minus worker earnings. Negative means the platform paid workers more than the bookings were worth.",
             outstandingPayouts: "Payout records in PENDING or PROCESSING. A payout is settled only when a UTR is recorded.",
           },
           generatedAt: new Date().toISOString(),

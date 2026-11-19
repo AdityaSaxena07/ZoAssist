@@ -32,9 +32,9 @@ export function createApp() {
   const app = express();
 
   // ─── Security headers ──────────────────────────────────────────────────────
-  // Scripts: same-origin files only. No 'unsafe-inline', no eval, and inline event-handler
-  // attributes stay blocked (script-src-attr 'none'). The admin console (src/admin) is built
-  // for this policy: its runtime is the external /admin/admin.js using event delegation.
+  // Scripts and styles: same-origin files only. No 'unsafe-inline', no eval, and inline
+  // event-handler attributes stay blocked (script-src-attr 'none'). The admin console (src/admin)
+  // is built for this policy: external admin.js (event delegation) and admin.css.
   app.use(
     helmet({
       contentSecurityPolicy: {
@@ -46,7 +46,9 @@ export function createApp() {
           baseUri: ["'self'"],
           formAction: ["'self'"],
           frameAncestors: ["'none'"],
-          styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
+          // Styles: the admin console uses an external stylesheet and no inline style attributes;
+          // runtime geometry is applied through the CSSOM, which CSP does not restrict.
+          styleSrc: ["'self'", "https://fonts.googleapis.com"],
           fontSrc: ["'self'", "https://fonts.gstatic.com", "data:"],
           imgSrc: [
             "'self'",

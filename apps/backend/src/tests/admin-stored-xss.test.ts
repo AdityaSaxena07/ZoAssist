@@ -57,29 +57,20 @@ describe("Admin Stored-XSS Security Remediation & Sink Defense", () => {
     it("verifies dangerous sinks in the admin runtime use proper escaping wrappers", () => {
       const html = fs.readFileSync(scriptPath, "utf-8");
 
-      // Verify partner duty label escaping
-      expect(html).toContain("escapeHtml(p.activeAssignment.bookingId)");
+      // Every template interpolation is escaped centrally by the `h` tag unless it is a raw()
+      // fragment built by the runtime itself; the only innerHTML sink renders through toHtml().
+      expect(html).toContain("if (isRaw(v)) return v[RAW];\n  return escapeHtml(v);");
+      expect(html.match(/\.innerHTML\s*=/g) ?? []).toHaveLength(1);
+      expect(html).toContain("el.innerHTML = toHtml(fragment);");
 
-      // Verify coupon code & description escaping
-      expect(html).toContain("escapeHtml(c.code)");
-      expect(html).toContain("escapeHtml(c.description)");
-
-      // Verify redemption audit fields escaping
-      expect(html).toContain("escapeHtml(r.bookingId)");
-      expect(html).toContain("escapeHtml(r.userId)");
-      expect(html).toContain("escapeHtml(r.phone)");
-
-      // Verify device sessions escaping
-      expect(html).toContain("escapeHtml(s.phone || 'Phone N/A')");
-      expect(html).toContain("escapeHtml(s.deviceModel || 'Unknown Device')");
-      expect(html).toContain("escapeHtml(s.userAgent)");
-
-      // Verify customer review issue tags escaping
-      expect(html).toContain("escapeHtml(c)");
+      // Stored fields previously listed here (partner duty label, coupon code/description,
+      // redemption fields, device sessions, review issue tags) are rendered through h`` and are
+      // exercised with hostile payloads in admin-csp-event-delegation.test.ts.
 
       // Verify safe URL usage for external links
       expect(html).toContain("safeUrl(d.documentUrl)");
       expect(html).toContain("safeUrl(bg.reportUrl)");
+      expect(html).toContain("safeUrl(b.imageUrl)");
     });
   });
 

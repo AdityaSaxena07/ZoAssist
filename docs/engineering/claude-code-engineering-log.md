@@ -796,3 +796,95 @@ Its files are not in the ownership register, and `sign-in.tsx` and `checkout/rev
 | `6106da53ac7aa08a` | `src/routes/admin-booking-transitions.ts` |
 | `894bcc2f0277c2fd` | `src/tests/admin-integration-hardening.test.ts` |
 | `d5a29cdf01fbcdd3` | `src/tests/admin-marketplace-operations.test.ts` |
+
+---
+
+# Admin Recovery — Phase B: operations console redesign (19 Nov)
+
+**Commits so far:** Phase A `b12cd1c`, Phase C `c30fd7f`.
+
+## What changed
+- **Shell:** a new console: sidebar, top bar, views, drawers and dialogs. Files: `admin/index.html`, `admin/admin.css`, `admin/admin.js`.
+- **Navigation:** 17 sections in six groups, built from permission-filtered routes (`#/route`, so deep links work):
+  - **Operate:** Overview, Bookings & Dispatch, Live Operations.
+  - **People:** Customers, Workers & Partners, Support & Reviews.
+  - **Catalogue:** Service Catalogue (with Bundles), Pricing & Availability, Plans & Subscriptions, Service Areas.
+  - **Money:** Payments & Finance (with Payouts), Refunds & Reconciliation.
+  - **Growth:** Coupons & Promotions (with device eligibility), Banners & Content.
+  - **Trust & system:** Device Sessions & Security, Audit Logs, System Health.
+- **Retained:** every existing function. Availability editing is marked as having no admin API rather than faked.
+- **Rendering:** one escaping tagged template (`h`) and one `innerHTML` sink. `raw()` fragments are built only by the runtime, and URLs pass through `safeUrl`.
+- **CSP is stricter again:** `style-src 'unsafe-inline'` is removed. There are no inline style attributes; bar widths are set through the CSSOM.
+- **Data honesty:** a missing value shows as "—". There is no ₹149, ₹249, 15% or Greater Noida fallback.
+  - Ratings come from reviews only. `GET /bookings/:id` now returns `partnerRating` and `partnerReviewCount`, because the stored `assignedPartner.rating` is often the 4.9 schema default.
+  - Integer paise are formatted exactly, and `rupeesToPaise` converts without floating-point rounding.
+- **Actions follow the server:**
+  - The booking drawer shows only `allowedActions` from the server. The status dialog offers only server transitions.
+  - KYC lifecycle transitions come from the server's `allowedTransitions`.
+- **Errors:** typed API errors (auth, forbidden, validation, notFound, conflict, rateLimit, network, timeout, server, gateway, unavailable). 5xx details are never shown. A 401 returns to the sign-in gate.
+  - A dialog stays open and shows the server's message on failure. Submission is single-flight.
+- **Freshness:** only the active view polls (Overview 60 s, Bookings 30 s, Live 15 s, Finance 60 s, System 30 s).
+  - Polling pauses while the tab is hidden and backs off after failures. Background polls never overlap.
+  - Superseded responses are dropped by sequence number.
+  - Status chips: API reachable, database ping from `/v1/ready`, "Polling" (no realtime channel exists), and Synced, Stale or Sync failed.
+- **Access:**
+  - A sign-in gate holds the key in `sessionStorage` only, and sign-out is available.
+  - Navigation is filtered by permission. Mutations the role lacks are disabled with "Requires permission: X". The server still enforces.
+- **Responsive and themes:** 1440, 834 and 390 px widths, with no page overflow. Tables scroll inside their card. Light and dark themes.
+
+## Backend additions in this phase (`routes/admin.ts`)
+- **Coupons:** removed the shadowing `GET`/`POST /coupons` pair. The zod-validated handler now runs, so the anti-abuse fields persist: first-order only, per-user/device/phone limits and designated device. Before, they were **silently dropped**.
+- **Audit logs:** pagination plus `action`, `entityType` and `entityId` filters.
+- **Payments:** a `refundStatus` filter (`ANY`, `PROCESSING`, …) for the refunds view.
+- **Batch pricing:** prices must be integer paise between 0 and 10,000,000, and option and add-on ids are scoped to the service in the URL.
+- **Banners:** `imageUrl` must be `https://`.
+- **KYC dossier:** returns `allowedTransitions` and the real rating.
+- **Platform commission is now signed.** It was clamped with `Math.max(0, …)`, which hid a loss. In `zoassist_e2e`, worker earnings (₹731.02) exceed completed booking value (₹639.82), because earnings use the pre-discount subtotal plus a ₹50 incentive. The console shows this as a red warning. **Business decision for the PO:** the earnings policy for discounted and waived jobs.
+
+## Tests
+- **`admin-csp-event-delegation.test.ts`:** rewritten, 22 tests. It renders all 17 views and the booking drawer in jsdom from hostile payloads. It checks:
+  - no injected element, no `<img>`, and no `[object Object]`, `undefined` or `NaN`
+  - every rendered `data-*action` resolves to a registry key
+  - `javascript:` URLs become `#`
+  - ratings are null-honest, and paise are exact
+  - server-only transitions, a conflict keeps the dialog open, and a triple click sends one POST
+  - the sign-in gate, the 401 path, RBAC hiding and disabling
+  - the health chips' ok, bad and offline states
+- **Mutation check:** reintroducing the array-rendering bug makes 2 tests fail.
+- **`admin-stored-xss.test.ts`:** the literal sink check is replaced by a centralised-escaping check and `safeUrl` usage checks. 11 of 11 pass.
+- **`admin-integration-hardening.test.ts`:** two signed-commission tests added. 43 of 43 pass.
+- **Full suite:** 412 passed, 1 failed. The failure is the pre-existing `partner.ts` working-tree issue. `tsc` exit 0.
+
+## Browser (headless Chrome, `zoassist_e2e`; evidence in `docs/engineering/evidence/admin-console-2026-11-19/`)
+- **Sweep:**
+  - 17 of 17 views load with no error states and no junk text.
+  - 15 of 15 drawers and dialogs open and close.
+  - No page overflow at tablet or phone width. The phone navigation drawer opens and closes.
+  - **0 CSP violations, 0 exceptions, 0 console errors, 0 failed requests.**
+- **Flows:** 13 of 13 pass, each checked against the API:
+  - cancel a booking (only CANCELLED was offered)
+  - a triple-clicked refund records one simulated refund
+  - onboarding goes to UNDER_REVIEW, then approval through the state machine
+  - the coupon's anti-abuse rules persist (`maxDiscountPaise` 15050, `minOrderPaise` 29900)
+  - an invalid coupon is blocked before any request
+  - a price saves as exactly 13001 paise
+  - generating 3 payouts, then settling one with a UTR
+  - pausing and resuming an area
+  - the audit trail and drawer
+  - sign-out, and a bad key is rejected
+- **Bug found by screenshot and fixed:** KPI grids rendered as "[object Object]". The automated checks missed it, so the sweep now checks for this text and a jsdom regression test covers it.
+- **Bug found and fixed:** the hamburger menu showed on desktop (a CSS specificity issue).
+- **Not done:** physical-device testing.
+
+## SHA-256 (first 16 hex)
+
+| Hash | File |
+|---|---|
+| `c78b6e42a351ca94` | `src/admin/index.html` |
+| `4255c71be8ef0649` | `src/admin/admin.js` |
+| `fa4c6e9175761345` | `src/admin/admin.css` |
+| `f1ebec26dfde82eb` | `src/app.ts` |
+| `4d7bcdc8f551f95f` | `src/routes/admin.ts` |
+| `78301632a68baf47` | `src/tests/admin-csp-event-delegation.test.ts` |
+| `95807aa645132502` | `src/tests/admin-stored-xss.test.ts` |
+| `c2a975c478f64e09` | `src/tests/admin-integration-hardening.test.ts` |

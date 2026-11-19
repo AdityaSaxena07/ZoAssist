@@ -403,6 +403,19 @@ describe("Admin integration hardening", () => {
       expect(after.refundsRequested.paise - before.refundsRequested.paise).toBe(20000);
       expect(after.refundsCompleted.paise).toBe(before.refundsCompleted.paise); // requested ≠ completed
       expect(after.paymentsCaptured.paise - before.paymentsCaptured.paise).toBe(20000);
+      // Commission is reported signed, never clamped, so a loss stays visible.
+      expect(after.platformCommission.paise).toBe(after.completedServiceValue.paise - after.workerEarnings.paise);
+    });
+
+    it("shows a loss when worker earnings exceed a discounted booking's value", async () => {
+      await partner("ptr-hard-loss");
+      const before = (await request(app).get("/v1/admin/finance/summary").set(as("FINANCE"))).body.data.categories;
+      // ₹400 subtotal, ₹300 discount: worker earns 80% of ₹400 + ₹50 incentive − TDS, booking is worth ₹100.
+      await Booking.create(bookingFixture({ status: "COMPLETED", subtotalPaise: 40000, discountPaise: 30000, totalPaise: 10000, assignedPartner: { partnerUid: "ptr-hard-loss", name: "P" } }));
+      const after = (await request(app).get("/v1/admin/finance/summary").set(as("FINANCE"))).body.data.categories;
+      const delta = after.platformCommission.paise - before.platformCommission.paise;
+      expect(delta).toBe(10000 - (32000 + 5000 - 320));
+      expect(delta).toBeLessThan(0);
     });
   });
 
