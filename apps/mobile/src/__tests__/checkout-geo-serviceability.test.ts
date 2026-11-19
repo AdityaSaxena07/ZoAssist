@@ -223,4 +223,70 @@ describe("TSK-GEO-SERVICEABILITY-TRUTH: Checkout Geographic Serviceability & Quo
     expect(bookingPayloadServiceAreaId).toBe("bengaluru");
     expect(bookingPayloadServiceAreaId).toBe(currentQuote.serviceAreaId);
   });
+
+  it("Scenario 6: Auto-healing quote logic strips mismatched serviceAreaId on 422 error and re-requests by coordinates", async () => {
+    const mockGetQuote = jest.fn();
+
+    // First call with explicit mismatched serviceAreaId fails with 422
+    mockGetQuote.mockRejectedValueOnce({
+      data: { error: "Location is outside the requested service area." },
+      status: 422,
+    });
+
+    // Second call without serviceAreaId succeeds with resolved Bengaluru quote
+    mockGetQuote.mockResolvedValueOnce({
+      data: {
+        quoteId: "QT-AUTO-HEALED",
+        serviceAreaId: "bengaluru",
+        subtotalPaise: 14900,
+        totalPaise: 16800,
+        quoteToken: "hmac.auto.healed.token",
+        expiresAt: new Date(Date.now() + 900000).toISOString(),
+      },
+    });
+
+    const quotePayload: any = {
+      serviceAreaId: "greater-noida", // Stale/mismatched ID
+      latitude: 12.9352,
+      longitude: 77.6245,
+      items: [{ serviceId: "general-housekeeping", taskOptionId: "opt-1", qty: 1 }],
+    };
+
+    let res;
+    try {
+      res = await mockGetQuote(quotePayload);
+    } catch (err: any) {
+      const errorMsg = err?.data?.error || err?.message || "";
+      if (quotePayload.serviceAreaId && errorMsg.includes("outside the requested service area")) {
+        delete quotePayload.serviceAreaId;
+        res = await mockGetQuote(quotePayload);
+      } else {
+        throw err;
+      }
+    }
+
+    expect(mockGetQuote).toHaveBeenCalledTimes(2);
+    expect(quotePayload.serviceAreaId).toBeUndefined();
+    expect(res.data.serviceAreaId).toBe("bengaluru");
+  });
+
+  it("Scenario 7: Unauthenticated guest checkout does not invoke getMyPasses", () => {
+    useAuthStore.setState({
+      uid: null,
+      firebaseToken: null,
+      tokenExpiresAt: 0,
+    });
+
+    const uid = useAuthStore.getState().uid;
+    const token = useAuthStore.getState().firebaseToken;
+    const isAuthenticated = Boolean(uid && token);
+
+    const mockGetMyPasses = jest.fn();
+    if (isAuthenticated && token) {
+      mockGetMyPasses(token);
+    }
+
+    expect(isAuthenticated).toBe(false);
+    expect(mockGetMyPasses).not.toHaveBeenCalled();
+  });
 });

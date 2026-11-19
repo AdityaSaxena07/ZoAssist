@@ -104,9 +104,13 @@ export default function CheckoutReviewScreen() {
     }
   }, [isAuthenticated, sessionError]);
 
-  // Fetch customer's active multi-visit passes
+  // Fetch customer's active multi-visit passes (authenticated customers only)
   useEffect(() => {
-    if (!effectiveAuthToken) return;
+    if (!isAuthenticated || !effectiveAuthToken) {
+      setAvailablePasses([]);
+      setSelectedPassId(null);
+      return;
+    }
     let mounted = true;
     subscriptionsApi
       .getMyPasses(effectiveAuthToken)
@@ -119,11 +123,13 @@ export default function CheckoutReviewScreen() {
         });
         setAvailablePasses(eligible);
       })
-      .catch(() => {});
+      .catch(() => {
+        if (mounted) setAvailablePasses([]);
+      });
     return () => {
       mounted = false;
     };
-  }, [effectiveAuthToken, items]);
+  }, [isAuthenticated, effectiveAuthToken, items]);
 
   // Verify serviceability and resolve active service area when address coordinates change
   useEffect(() => {
@@ -193,24 +199,41 @@ export default function CheckoutReviewScreen() {
       setLoadingQuote(true);
       setQuoteError(null);
       try {
-        const res = await quoteApi.getQuote(
-          {
-            ...(serviceAreaId ? { serviceAreaId } : {}),
-            latitude: Number(effectiveAddress!.latitude),
-            longitude: Number(effectiveAddress!.longitude),
-            items: items.map((it) => ({
-              serviceId: it.serviceId,
-              taskOptionId: it.taskOptionId,
-              qty: Number(it.qty),
-              addOnIds: it.addOnIds || [],
-            })),
-            ...(appliedCoupon ? { couponCode: appliedCoupon } : {}),
-            ...(poolId ? { poolId, isPrioritySlot } : {}),
-            ...(selectedPassId ? { appliedUserPassId: selectedPassId } : {}),
-          },
-          effectiveAuthToken || undefined,
-        );
-        if (mounted) {
+        const quotePayload: any = {
+          ...(serviceAreaId ? { serviceAreaId } : {}),
+          latitude: Number(effectiveAddress!.latitude),
+          longitude: Number(effectiveAddress!.longitude),
+          items: items.map((it) => ({
+            serviceId: it.serviceId,
+            taskOptionId: it.taskOptionId,
+            qty: Number(it.qty),
+            addOnIds: it.addOnIds || [],
+          })),
+          ...(appliedCoupon ? { couponCode: appliedCoupon } : {}),
+          ...(poolId ? { poolId, isPrioritySlot } : {}),
+          ...(selectedPassId ? { appliedUserPassId: selectedPassId } : {}),
+        };
+
+        let res;
+        try {
+          res = await quoteApi.getQuote(quotePayload, effectiveAuthToken || undefined);
+        } catch (initialErr: any) {
+          // If server rejects with 422 because the client-supplied serviceAreaId mismatches address coordinates,
+          // automatically retry without serviceAreaId to allow backend Rule B coordinate-based resolution.
+          const errorMsg =
+            initialErr?.data?.error ||
+            initialErr?.response?.data?.error ||
+            initialErr?.message ||
+            "";
+          if (quotePayload.serviceAreaId && errorMsg.includes("outside the requested service area")) {
+            delete quotePayload.serviceAreaId;
+            res = await quoteApi.getQuote(quotePayload, effectiveAuthToken || undefined);
+          } else {
+            throw initialErr;
+          }
+        }
+
+        if (mounted && res?.data) {
           setQuote(res.data);
           if (res.data?.serviceAreaId) {
             useCartStore.getState().setServiceAreaId(res.data.serviceAreaId);
