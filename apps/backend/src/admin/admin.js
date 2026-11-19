@@ -1016,7 +1016,10 @@ VIEWS.live = {
     if (!current(seq)) return;
     const fetchedAt = Date.now();
     const d = res.data || {};
-    const active = d.activeJobs || [];
+    // The dispatch engine marks a booking PARTNER_ASSIGNED when the offer is sent; until the worker
+    // accepts, it belongs in "Offers out" only.
+    const offered = new Set((d.pendingOffers || []).map((o) => o.bookingId));
+    const active = (d.activeJobs || []).filter((b) => !(b.status === "PARTNER_ASSIGNED" && offered.has(b.bookingId)));
     const by = (st) => active.filter((b) => b.status === st);
     const o = ov && ov.ok ? ov.data.data || {} : null;
     setHtml(document.getElementById("lv-kpis"), [

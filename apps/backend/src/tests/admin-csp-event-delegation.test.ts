@@ -252,6 +252,19 @@ describe("Admin console — every view renders server data safely", () => {
     expect(ctx.doc.querySelector<HTMLInputElement>('input[name="opt:o1"]')!.value).toBe("149.50");
   });
 
+  it("lists an unaccepted offer only under Offers out on the live board", async () => {
+    const offered = { ...bookingFixture, bookingId: "BK-OFFERED" };
+    ctx = boot((url) => url.startsWith("/v1/admin/dispatch/overview")
+      ? { status: 200, body: { data: { unassignedBookings: [], pendingOffers: [{ bookingId: "BK-OFFERED", partnerName: "P", secondsRemaining: 20 }], activeJobs: [offered, bookingFixture], recentRejections: [] } } }
+      : undefined, { hash: "#/live" });
+    await flush();
+    const lanes = [...ctx.doc.querySelectorAll(".lane")].map((l) => ({ title: l.querySelector("h3")!.textContent!, text: l.textContent! }));
+    const lane = (t: string) => lanes.find((l) => l.title.startsWith(t))!.text;
+    expect(lane("Offers out")).toContain("BK-OFFERED");
+    expect(lane("Assigned")).not.toContain("BK-OFFERED");
+    expect(lane("Assigned")).toContain("BK-1");
+  });
+
   it("refuses actions that are not allowlisted", async () => {
     ctx = boot();
     await flush();

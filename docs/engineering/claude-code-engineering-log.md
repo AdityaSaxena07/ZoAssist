@@ -888,3 +888,66 @@ Its files are not in the ownership register, and `sign-in.tsx` and `checkout/rev
 | `78301632a68baf47` | `src/tests/admin-csp-event-delegation.test.ts` |
 | `95807aa645132502` | `src/tests/admin-stored-xss.test.ts` |
 | `c2a975c478f64e09` | `src/tests/admin-integration-hardening.test.ts` |
+
+---
+
+# Admin Recovery — Phase D: cross-application synchronization (19 Nov)
+
+**Phase B commit:** `53f9854`.
+
+## Real-time architecture (as built)
+
+```
+Customer app ─┐                      ┌─ Admin console (polls the active view: 15–60 s, paused when hidden)
+              ├─ REST /v1 ─ Express ─┤
+Worker app ───┘        │             └─ Worker app (dashboard polling, focus-aware; Task 8)
+                    MongoDB (authoritative)
+```
+
+- **No realtime push:** the backend has no WebSocket or SSE channel. Every client reads server state over REST. The console says "Polling" rather than claiming realtime.
+- **Offers:** the 45 s offer window is enforced in the database (`assignmentExpiresAt`) and by the sweeper. Clients only count down from server-provided values.
+
+## Lifecycle as implemented (verified)
+1. **Payment:** PENDING_PAYMENT → CONFIRMED.
+2. **Offer:** dispatch creates an OFFERED assignment and **already sets the booking to PARTNER_ASSIGNED with the candidate as `assignedPartner`**.
+3. **Accept:** a compare-and-set on the assignment, from OFFERED with `expiresAt > now` to ACCEPTED.
+4. **Travel and arrival:** EN_ROUTE, then ARRIVED. Arrival unmasks the flat number and instructions for the worker.
+5. **Start:** the START OTP moves the booking to IN_PROGRESS.
+6. **Complete:** the END OTP moves it to COMPLETED.
+7. **Reject or expire:** the assignment becomes REJECTED or EXPIRED, the booking returns to CONFIRMED with `assignedPartner = null`, and dispatch runs again excluding earlier candidates.
+8. **Cancel:** admin cancel is a compare-and-set on the booking that also closes live assignments and frees the partner. **Cancelling never refunds by itself;** a refund is a separate action.
+
+## New: `admin-marketplace-sync.test.ts` (4 tests, one canonical booking ID per flow)
+1. **Offer to payout:** offer → competing worker refused → accept once (second accept 409) → EN_ROUTE + GPS → no flat number before arrival → ARRIVED → wrong OTP does nothing → direct COMPLETED is refused → START and END OTPs → COMPLETED.
+   - At each step the admin dossier, the admin dispatch board, the worker dashboard and the customer booking agree.
+   - Worker app `/earnings` equals `calculatePartnerJobEarnings`, which equals the generated payout's `netPayoutPaise`.
+2. **Admin cancel of an en-route job:**
+   - The customer sees CANCELLED, the worker's active job is gone, the live board drops it, and the assignment is CANCELLED.
+   - The worker's next status update returns 404.
+   - The payment stays CAPTURED until an explicit refund; after the refund, every view shows REFUNDED.
+3. **Expired offer:** acceptance returns 410, and the overview `staleOfferCount` reports it.
+4. **`it.fails` (known defect):** a late acceptance revives a cancelled booking. See the handoffs below.
+
+**Results:** 4 of 4 on the committed `partner.ts` (worktree at `53f9854`). In the main tree, test 1 fails at the pre-arrival masking check. That is the same `partner.ts` working-tree regression recorded in Phase A, not new code.
+
+## Console fix
+- **Live board:** a PARTNER_ASSIGNED booking with an open offer appeared under both "Offers out" and "Assigned". It is now listed only under Offers out. jsdom regression test added; the console suite has 23 tests.
+
+## Handoffs (routes/partner.ts, models — outside this transfer)
+1. **Late-acceptance revival (correctness):**
+   - **Defect:** `POST /v1/partner/jobs/:id/accept` sets `booking.status = PARTNER_ASSIGNED` without a status guard. A cancellation landing between offer and accept is overwritten. Pinned by the `it.fails` test.
+   - **Fix:** use the filter `{ bookingId, status: { $in: ["CONFIRMED","PARTNER_ASSIGNED"] } }`. On no match, revert the assignment to CANCELLED and return 409.
+2. **OTP fail-open:**
+   - **Defect:** `POST /jobs/:id/status` lets IN_PROGRESS and COMPLETED through when `startOtp` or `endOtp` is null. All 10 non-pending dev bookings have OTPs, so this affects only seeded or legacy data.
+   - **Fix:** fail closed, so a missing OTP requires an admin-recorded exception.
+3. **Uncommitted `partner.ts` working-tree edit** (from Phase A): it leaks `flatOrHouse` and `contactPhone` before arrival. Now caught by two tests.
+4. **Demo seeder:** `seed-clean-demo.ts` writes a CONFIRMED booking that has an `assignedPartner` (`BK-DEMO-CONFIRMED-01`), a state the runtime never produces.
+5. **Earnings policy (PO decision):** worker earnings use the pre-discount subtotal plus a ₹50 incentive. Discounted or waived jobs can pay out more than they earned. The console now shows the negative commission.
+
+## SHA-256 (first 16 hex)
+
+| Hash | File |
+|---|---|
+| `85298b3b370632de` | `src/admin/admin.js` |
+| `6f6dd14ee13c5991` | `src/tests/admin-marketplace-sync.test.ts` |
+| `f49c1ff73e056837` | `src/tests/admin-csp-event-delegation.test.ts` |
