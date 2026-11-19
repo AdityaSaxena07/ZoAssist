@@ -4078,7 +4078,7 @@
       "domain": "Booking and Dispatch Rules",
       "priority": "P0",
       "surface": "Backend / Sweeper Daemon",
-      "status": "IMPLEMENTED",
+      "status": "VERIFIED",
       "verificationLevels": {
         "implemented": true,
         "unitTested": true,
@@ -4110,7 +4110,7 @@
       "domain": "Booking and Dispatch Rules",
       "priority": "P0",
       "surface": "Backend / Dispatch Engine",
-      "status": "IMPLEMENTED",
+      "status": "VERIFIED",
       "verificationLevels": {
         "implemented": true,
         "unitTested": true,
@@ -4142,7 +4142,7 @@
       "domain": "Booking and Dispatch Rules",
       "priority": "P0",
       "surface": "Partner Mobile",
-      "status": "IMPLEMENTED",
+      "status": "VERIFIED",
       "verificationLevels": {
         "implemented": true,
         "unitTested": true,
@@ -4174,7 +4174,7 @@
       "domain": "Booking and Dispatch Rules",
       "priority": "P0",
       "surface": "Backend / Dispatch Engine",
-      "status": "IMPLEMENTED",
+      "status": "VERIFIED",
       "verificationLevels": {
         "implemented": true,
         "unitTested": true,
@@ -4206,11 +4206,11 @@
       "domain": "Safety and Incident Management",
       "priority": "P0",
       "surface": "Customer & Partner Mobile",
-      "status": "IMPLEMENTED",
+      "status": "VERIFIED",
       "verificationLevels": {
         "implemented": true,
         "unitTested": true,
-        "apiTested": false,
+        "apiTested": true,
         "integrationTested": true,
         "browserTested": true,
         "deviceTested": false,
@@ -4270,7 +4270,7 @@
       "domain": "Privacy and Compliance",
       "priority": "P0",
       "surface": "Backend / Partner Mobile",
-      "status": "IMPLEMENTED",
+      "status": "VERIFIED",
       "verificationLevels": {
         "implemented": true,
         "unitTested": true,
@@ -4302,7 +4302,7 @@
       "domain": "Privacy and Compliance",
       "priority": "P0",
       "surface": "Backend / MongoDB",
-      "status": "IMPLEMENTED",
+      "status": "VERIFIED",
       "verificationLevels": {
         "implemented": true,
         "unitTested": true,
@@ -4321,6 +4321,7 @@
       "testPlan": "Database invariant verifier",
       "evidenceRequirement": "verify-db-invariants.ts",
       "evidenceReferences": [
+        "apps/backend/src/tests/db-indexes-and-concurrency.test.ts",
         "apps/backend/src/scripts/verify-db-invariants.ts"
       ],
       "reviewer": "code-reviewer",
@@ -4334,7 +4335,7 @@
       "domain": "Security Controls & Integrity",
       "priority": "P0",
       "surface": "Backend",
-      "status": "IMPLEMENTED",
+      "status": "VERIFIED",
       "verificationLevels": {
         "implemented": true,
         "unitTested": true,
@@ -4366,7 +4367,7 @@
       "domain": "Security Controls & Integrity",
       "priority": "P0",
       "surface": "Backend",
-      "status": "IMPLEMENTED",
+      "status": "VERIFIED",
       "verificationLevels": {
         "implemented": true,
         "unitTested": true,
@@ -4398,7 +4399,7 @@
       "domain": "Security Controls & Integrity",
       "priority": "P0",
       "surface": "Admin Portal",
-      "status": "IMPLEMENTED",
+      "status": "VERIFIED",
       "verificationLevels": {
         "implemented": true,
         "unitTested": true,
