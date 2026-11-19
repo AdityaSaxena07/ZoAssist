@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -72,33 +72,17 @@ export default function CheckoutReviewScreen() {
   const [selectedPassId, setSelectedPassId] = useState<string | null>(null);
   const [createdBookingId, setCreatedBookingId] = useState<string | null>(null);
   const [sessionError, setSessionError] = useState<string | null>(null);
-  const [isQuickLoggingIn, setIsQuickLoggingIn] = useState(false);
-
-  const isTestMode = Boolean(__DEV__ || (quote as any)?.testMode || process.env["NODE_ENV"] !== "production");
 
   const effectiveAuthToken = firebaseToken || getEffectiveAuthToken();
+  const isAuthenticated = Boolean(uid && effectiveAuthToken);
+  const lastQuoteRequestKeyRef = useRef<string>("");
 
-  async function handleQuickDemoSignIn() {
-    setIsQuickLoggingIn(true);
-    setSessionError(null);
-    try {
-      const res = await authApi.verifyOtp("+919999999999", "123456", undefined, "USR-DEMO-CUSTOMER");
-      const session = res.data;
-      if (session?.user) {
-        useAuthStore.getState().setAuthSession(session);
-        setSessionError(null);
-        setTimeout(() => {
-          void handleConfirmAndPay();
-        }, 150);
-      } else {
-        setSessionError("Failed to authenticate demo account. Please sign in manually.");
-      }
-    } catch (err) {
-      setSessionError("Quick demo sign-in failed. Please sign in manually.");
-    } finally {
-      setIsQuickLoggingIn(false);
+  // Successful re-authentication clears stale sessionError
+  useEffect(() => {
+    if (isAuthenticated && sessionError) {
+      setSessionError(null);
     }
-  }
+  }, [isAuthenticated, sessionError]);
 
   // Fetch customer's active multi-visit passes
   useEffect(() => {
@@ -121,29 +105,50 @@ export default function CheckoutReviewScreen() {
     };
   }, [effectiveAuthToken, items]);
 
-  // Fetch or refresh the signed quote token on mount or when coupon / pass changes
+  // Fetch or refresh the signed quote token on mount, when coupon / pass changes, or when customer authenticates
   useEffect(() => {
     if (!effectiveAddress || !slot || items.length === 0) return;
+
+    const currentKey = [
+      serviceAreaId,
+      effectiveAddress.latitude,
+      effectiveAddress.longitude,
+      items.map((it) => `${it.serviceId}:${it.taskOptionId}:${it.qty}:${(it.addOnIds || []).join(",")}`).join("|"),
+      appliedCoupon || "",
+      poolId || "",
+      Boolean(isPrioritySlot),
+      selectedPassId || "",
+      effectiveAuthToken || "anon",
+      retryCount,
+    ].join("::");
+
+    if (lastQuoteRequestKeyRef.current === currentKey) {
+      return;
+    }
+    lastQuoteRequestKeyRef.current = currentKey;
 
     let mounted = true;
     async function loadQuote() {
       setLoadingQuote(true);
       setQuoteError(null);
       try {
-        const res = await quoteApi.getQuote({
-          serviceAreaId,
-          latitude: Number(effectiveAddress!.latitude),
-          longitude: Number(effectiveAddress!.longitude),
-          items: items.map((it) => ({
-            serviceId: it.serviceId,
-            taskOptionId: it.taskOptionId,
-            qty: Number(it.qty),
-            addOnIds: it.addOnIds || [],
-          })),
-          ...(appliedCoupon ? { couponCode: appliedCoupon } : {}),
-          ...(poolId ? { poolId, isPrioritySlot } : {}),
-          ...(selectedPassId ? { appliedUserPassId: selectedPassId } : {}),
-        });
+        const res = await quoteApi.getQuote(
+          {
+            serviceAreaId,
+            latitude: Number(effectiveAddress!.latitude),
+            longitude: Number(effectiveAddress!.longitude),
+            items: items.map((it) => ({
+              serviceId: it.serviceId,
+              taskOptionId: it.taskOptionId,
+              qty: Number(it.qty),
+              addOnIds: it.addOnIds || [],
+            })),
+            ...(appliedCoupon ? { couponCode: appliedCoupon } : {}),
+            ...(poolId ? { poolId, isPrioritySlot } : {}),
+            ...(selectedPassId ? { appliedUserPassId: selectedPassId } : {}),
+          },
+          effectiveAuthToken || undefined,
+        );
         if (mounted) {
           setQuote(res.data);
           if (appliedCoupon && (!res.data.discountPaise || res.data.discountPaise === 0)) {
@@ -153,6 +158,8 @@ export default function CheckoutReviewScreen() {
         }
       } catch (err: any) {
         if (mounted) {
+          // A failed quote refresh clears stale quote so payment cannot proceed with stale data
+          setQuote(null);
           const serverMsg = err?.data?.error || err?.response?.data?.error || err?.message;
           setQuoteError(serverMsg || errorMessage(err, "Failed to calculate quote. Please try again."));
         }
@@ -167,22 +174,67 @@ export default function CheckoutReviewScreen() {
     return () => {
       mounted = false;
     };
-  }, [serviceAreaId, effectiveAddress, slot, items, appliedCoupon, selectedPassId, setQuote, retryCount]);
+  }, [
+    serviceAreaId,
+    effectiveAddress,
+    slot,
+    items,
+    appliedCoupon,
+    selectedPassId,
+    setQuote,
+    retryCount,
+    effectiveAuthToken,
+    poolId,
+    isPrioritySlot,
+  ]);
 
   function handleApplyCoupon(code: string) {
     const trimmed = code.trim().toUpperCase();
     if (!trimmed) return;
+    lastQuoteRequestKeyRef.current = "";
     setCouponError(null);
     setCreatedBookingId(null);
     setAppliedCoupon(trimmed);
   }
 
   function handleRemoveCoupon() {
+    lastQuoteRequestKeyRef.current = "";
     setAppliedCoupon(null);
     setCouponError(null);
     setCreatedBookingId(null);
     setCouponInput("");
   }
+
+  function navigateToConfirmation(confirmedBookingId: string) {
+    isNavigatingAwayRef.current = true;
+    clearCart();
+    resetCheckout();
+    router.replace({
+      pathname: "/checkout/confirmation",
+      params: { bookingId: confirmedBookingId },
+    });
+  }
+
+  const navigateToSignIn = useCallback(() => {
+    const win = typeof globalThis !== "undefined" ? (globalThis as any).window : undefined;
+    try {
+      router.push({
+        pathname: "/sign-in" as any,
+        params: { returnTo: "/checkout/review" },
+      });
+    } catch {
+      try {
+        router.push({
+          pathname: "/(auth)/sign-in" as any,
+          params: { returnTo: "/checkout/review" },
+        });
+      } catch {
+        if (Platform.OS === "web" && win) {
+          win.location.href = "/sign-in?returnTo=/checkout/review";
+        }
+      }
+    }
+  }, [router]);
 
   if (isNavigatingAwayRef.current) {
     return (
@@ -238,17 +290,10 @@ export default function CheckoutReviewScreen() {
     );
   }
 
-  function navigateToConfirmation(confirmedBookingId: string) {
-    isNavigatingAwayRef.current = true;
-    clearCart();
-    resetCheckout();
-    router.replace({
-      pathname: "/checkout/confirmation",
-      params: { bookingId: confirmedBookingId },
-    });
-  }
-
   async function handleConfirmAndPay() {
+    // 0. Double-tap guard
+    if (isSubmitting) return;
+
     // 1. Auth-Hydration Readiness Gate: Check if store is still rehydrating
     const initialLoading = useAuthStore.getState().isLoading;
     if (initialLoading) {
@@ -269,65 +314,21 @@ export default function CheckoutReviewScreen() {
 
       if (!isHydrated) {
         setIsSubmitting(false);
-        Alert.alert(
-          "Session Verification Timeout",
-          "Your account session could not be verified in time. Please check your network or sign in again.",
-          [
-            { text: "Sign In", onPress: () => router.push("/(auth)/sign-in") },
-            { text: "Cancel", style: "cancel" },
-          ]
-        );
+        navigateToSignIn();
         return; // FAIL CLOSED: Never dispatch unauthenticated booking requests
       }
     }
 
-    // 2. Validate token availability and expiry
-    let currentAuth = useAuthStore.getState();
-    let token = currentAuth.firebaseToken || getEffectiveAuthToken();
+    // 2. Validate token availability and expiry (fail-closed, no silent auto-auth)
+    const currentAuth = useAuthStore.getState();
+    const token = currentAuth.firebaseToken || getEffectiveAuthToken();
     const isTokenExpired = Boolean(currentAuth.tokenExpiresAt && currentAuth.tokenExpiresAt <= Date.now());
 
     if (!currentAuth.uid || !token || isTokenExpired) {
-      if (isTestMode) {
-        // Auto-heal demo session in test/dev mode
-        setIsQuickLoggingIn(true);
-        try {
-          const res = await authApi.verifyOtp("+919999999999", "123456", undefined, "USR-DEMO-CUSTOMER");
-          if (res.data?.user && res.data?.token) {
-            useAuthStore.getState().setAuthSession(res.data);
-            currentAuth = useAuthStore.getState();
-            token = res.data.token;
-            setSessionError(null);
-          }
-        } catch {
-          // fall through to manual prompt
-        } finally {
-          setIsQuickLoggingIn(false);
-        }
-      }
-    }
-
-    if (!currentAuth.uid || !token || (currentAuth.tokenExpiresAt && currentAuth.tokenExpiresAt <= Date.now())) {
       useAuthStore.getState().clearUser();
-      setSessionError("Your session has expired. Please sign in to confirm your booking.");
+      setSessionError("Your session has expired. Please sign in to confirm and pay for your booking.");
       setIsSubmitting(false);
-      Alert.alert(
-        "Sign In Required",
-        "Your session has expired or is invalid. Please sign in to confirm and pay for your booking.",
-        [
-          { text: "Sign In", onPress: () => router.push("/(auth)/sign-in") },
-          ...(isTestMode
-            ? [
-                {
-                  text: "Quick Demo Sign-In",
-                  onPress: () => {
-                    void handleQuickDemoSignIn();
-                  },
-                },
-              ]
-            : []),
-          { text: "Cancel", style: "cancel" as const },
-        ],
-      );
+      navigateToSignIn();
       return; // FAIL CLOSED
     }
 
@@ -553,24 +554,8 @@ export default function CheckoutReviewScreen() {
         if (isAuthError) {
           useAuthStore.getState().clearUser();
           setSessionError("Your session has expired. Please sign in to complete payment for your booking.");
-          Alert.alert(
-            "Sign In Required",
-            "Your session has expired or is invalid. Please sign in to complete payment for your booking.",
-            [
-              { text: "Sign In", onPress: () => router.push("/(auth)/sign-in") },
-              ...(isTestMode
-                ? [
-                    {
-                      text: "Quick Demo Sign-In",
-                      onPress: () => {
-                        void handleQuickDemoSignIn();
-                      },
-                    },
-                  ]
-                : []),
-              { text: "Cancel", style: "cancel" as const },
-            ],
-          );
+          setIsSubmitting(false);
+          navigateToSignIn();
           return;
         }
 
@@ -621,47 +606,10 @@ export default function CheckoutReviewScreen() {
 
       if (isAuthError) {
         useAuthStore.getState().clearUser();
-
-        // In test mode, attempt automatic recovery with fresh demo session and retry
-        if (isTestMode) {
-          try {
-            setIsQuickLoggingIn(true);
-            const res = await authApi.verifyOtp("+919999999999", "123456", undefined, "USR-DEMO-CUSTOMER");
-            if (res.data?.user && res.data?.token) {
-              useAuthStore.getState().setAuthSession(res.data);
-              setSessionError(null);
-              setIsQuickLoggingIn(false);
-              setIsSubmitting(false);
-              // Retry confirm & pay with fresh session
-              void handleConfirmAndPay();
-              return;
-            }
-          } catch {
-            // fall through to manual prompt
-          } finally {
-            setIsQuickLoggingIn(false);
-          }
-        }
-
         setSessionError("Your session has expired. Please sign in to confirm your booking.");
-        Alert.alert(
-          "Sign In Required",
-          "Your session has expired or is invalid. Please sign in to confirm and pay for your booking.",
-          [
-            { text: "Sign In", onPress: () => router.push("/(auth)/sign-in") },
-            ...(isTestMode
-              ? [
-                  {
-                    text: "Quick Demo Sign-In",
-                    onPress: () => {
-                      void handleQuickDemoSignIn();
-                    },
-                  },
-                ]
-              : []),
-            { text: "Cancel", style: "cancel" as const },
-          ],
-        );
+        setIsSubmitting(false);
+        navigateToSignIn();
+        return;
       } else {
         Alert.alert(
           "Booking Failed",
@@ -680,32 +628,30 @@ export default function CheckoutReviewScreen() {
         <PrimaryButton
           label={
             sessionError
-              ? isTestMode
-                ? "Quick Sign-In & Pay"
-                : "Sign In to Confirm Booking"
-              : quote
-                ? quote.totalPaise === 0 && selectedPassId
-                  ? "Confirm Booking (Free with Pass)"
-                  : `Confirm & Pay · ${formatINR(quote.totalPaise)}`
-                : quoteError
-                  ? "Retry Quote Calculation"
-                  : "Calculating total..."
+              ? "Sign In to Confirm Booking"
+              : !isAuthenticated
+                ? quote
+                  ? `Sign In to Pay · ${formatINR(quote.totalPaise)}`
+                  : "Sign In to Place Order"
+                : quote
+                  ? quote.totalPaise === 0 && selectedPassId
+                    ? "Confirm Booking (Free with Pass)"
+                    : `Confirm & Pay · ${formatINR(quote.totalPaise)}`
+                  : quoteError
+                    ? "Retry Quote Calculation"
+                    : "Calculating total..."
           }
           onPress={() => {
-            if (sessionError) {
-              if (isTestMode) {
-                void handleQuickDemoSignIn();
-              } else {
-                router.push("/(auth)/sign-in");
-              }
+            if (sessionError || !isAuthenticated) {
+              navigateToSignIn();
             } else if (quote) {
               void handleConfirmAndPay();
             } else if (quoteError) {
               setRetryCount((c) => c + 1);
             }
           }}
-          disabled={loadingQuote || isSubmitting || isQuickLoggingIn || (!quote && !quoteError && !sessionError)}
-          loading={isSubmitting || loadingQuote || isQuickLoggingIn}
+          disabled={loadingQuote || isSubmitting || (!quote && !quoteError && !sessionError && isAuthenticated)}
+          loading={isSubmitting || loadingQuote}
         />
       }
     >
@@ -926,37 +872,27 @@ export default function CheckoutReviewScreen() {
           </View>
         )}
 
-        {/* Session Error / Re-Auth Banner */}
-        {sessionError ? (
+        {/* Session / Sign-In Required Banner */}
+        {(!isAuthenticated || sessionError) ? (
           <View style={styles.sessionErrorBanner} accessibilityRole="alert">
             <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 10 }}>
-              <Ionicons name="alert-circle" size={20} color="#DC2626" style={{ marginTop: 2 }} />
+              <Ionicons name="lock-closed" size={20} color="#DC2626" style={{ marginTop: 2 }} />
               <View style={{ flex: 1 }}>
-                <Text style={styles.sessionErrorTitle}>Sign In Required</Text>
-                <Text style={styles.sessionErrorText}>{sessionError}</Text>
+                <Text style={styles.sessionErrorTitle}>
+                  {sessionError ? "Session Expired" : "Sign In Required"}
+                </Text>
+                <Text style={styles.sessionErrorText}>
+                  {sessionError || "Please sign in with your phone number to complete and confirm your booking."}
+                </Text>
                 <View style={styles.sessionErrorActions}>
                   <Pressable
                     style={styles.sessionSignInBtn}
-                    onPress={() => router.push("/(auth)/sign-in")}
+                    onPress={navigateToSignIn}
+                    accessibilityRole="button"
+                    accessibilityLabel="Sign in to complete order"
                   >
-                    <Text style={styles.sessionSignInBtnText}>Sign In</Text>
+                    <Text style={styles.sessionSignInBtnText}>Sign In with Mobile OTP</Text>
                   </Pressable>
-                  {isTestMode ? (
-                    <Pressable
-                      style={[styles.sessionDemoSignInBtn, isQuickLoggingIn && { opacity: 0.7 }]}
-                      disabled={isQuickLoggingIn}
-                      onPress={() => void handleQuickDemoSignIn()}
-                    >
-                      {isQuickLoggingIn ? (
-                        <ActivityIndicator size="small" color="#047857" />
-                      ) : (
-                        <Ionicons name="flash" size={14} color="#047857" />
-                      )}
-                      <Text style={styles.sessionDemoSignInBtnText}>
-                        {isQuickLoggingIn ? "Signing In..." : "Quick Demo Sign-In"}
-                      </Text>
-                    </Pressable>
-                  ) : null}
                 </View>
               </View>
             </View>
@@ -1349,22 +1285,6 @@ const styles = StyleSheet.create({
   },
   sessionSignInBtnText: {
     color: "#FFFFFF",
-    fontFamily: "Inter_600SemiBold",
-    fontSize: 12,
-  },
-  sessionDemoSignInBtn: {
-    backgroundColor: "#ECFDF5",
-    borderColor: "#A7F3D0",
-    borderWidth: 1,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 8,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
-  },
-  sessionDemoSignInBtnText: {
-    color: "#047857",
     fontFamily: "Inter_600SemiBold",
     fontSize: 12,
   },

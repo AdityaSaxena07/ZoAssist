@@ -52,18 +52,23 @@ export const BASE_URL = getBaseUrl();
 export class ApiError extends Error {
   /** Attempts left on a server-checked code (e.g. job OTPs); only when the server sends it. */
   public readonly remainingAttempts?: number;
+  /** Structured response payload from the server (e.g. missing prerequisites, validation details). */
+  public readonly data?: Record<string, any>;
 
   constructor(
     message: string,
     public readonly status: number,
     public readonly code?: string,
-    extras?: { remainingAttempts?: unknown },
+    extras?: { remainingAttempts?: unknown; data?: Record<string, any> },
   ) {
     super(message);
     this.name = "ApiError";
     const attempts = extras?.remainingAttempts;
     if (typeof attempts === "number" && Number.isInteger(attempts) && attempts >= 0) {
       this.remainingAttempts = attempts;
+    }
+    if (extras?.data && typeof extras.data === "object") {
+      this.data = extras.data;
     }
   }
 }
@@ -87,11 +92,15 @@ export function getEffectivePartnerToken(): string | null {
       if (token && typeof token === "string" && token.trim().length > 0) {
         return token.trim();
       }
+      // If store is initialized and explicitly has no token, respect it.
+      // Do NOT fall back to localStorage to resurrect stale/revoked sessions.
+      return null;
     } catch {
-      // ignore
+      return null;
     }
   }
 
+  // Fallback before store getter is registered
   if (Platform.OS === "web") {
     try {
       const storage = typeof globalThis !== "undefined" ? (globalThis as any).localStorage : undefined;
@@ -106,7 +115,7 @@ export function getEffectivePartnerToken(): string | null {
         }
       }
     } catch {
-      // ignore
+      return null;
     }
   }
 
@@ -121,12 +130,15 @@ export function getEffectiveAuthToken(): string | null {
       if (token && typeof token === "string" && token.trim().length > 0) {
         return token.trim();
       }
+      // If store is initialized and explicitly has no token, respect it.
+      // Do NOT fall back to localStorage to resurrect stale/revoked sessions.
+      return null;
     } catch {
-      // ignore
+      return null;
     }
   }
 
-  // 2. On web, check synchronous localStorage to eliminate rehydration race conditions
+  // 2. On web, check synchronous localStorage ONLY before authTokenGetter is registered
   if (Platform.OS === "web") {
     try {
       const storage = typeof globalThis !== "undefined" ? (globalThis as any).localStorage : undefined;
@@ -141,7 +153,7 @@ export function getEffectiveAuthToken(): string | null {
         }
       }
     } catch {
-      // ignore
+      return null;
     }
   }
 
@@ -230,7 +242,10 @@ async function request<T>(
         body.error ?? `Request failed with status ${response.status}`,
         response.status,
         body.code,
-        { remainingAttempts: body.remainingAttempts },
+        {
+          remainingAttempts: body.remainingAttempts,
+          data: body && typeof body === "object" ? body : undefined,
+        },
       );
     }
 
@@ -385,16 +400,19 @@ export const availabilityApi = {
 // ─── Quote endpoints ──────────────────────────────────────────────────────────
 
 export const quoteApi = {
-  getQuote: (body: {
-    serviceAreaId: string;
-    latitude: number;
-    longitude: number;
-    items: import("@zoassist/shared").CartItem[];
-    couponCode?: string;
-    poolId?: string;
-    isPrioritySlot?: boolean;
-    appliedUserPassId?: string;
-  }) => api.post<{ data: import("@zoassist/shared").PriceQuote }>("/quotes", body),
+  getQuote: (
+    body: {
+      serviceAreaId: string;
+      latitude: number;
+      longitude: number;
+      items: import("@zoassist/shared").CartItem[];
+      couponCode?: string;
+      poolId?: string;
+      isPrioritySlot?: boolean;
+      appliedUserPassId?: string;
+    },
+    token?: string,
+  ) => api.post<{ data: import("@zoassist/shared").PriceQuote }>("/quotes", body, token),
 };
 
 // ─── Promotions & Banners endpoints ──────────────────────────────────────────
@@ -1120,14 +1138,34 @@ export const partnerApi = {
       bookingId: string;
       latitude: number;
       longitude: number;
+      bearingDegrees?: number;
       bearing?: number;
+      speedKmph?: number;
       speed?: number;
       accuracyMetres?: number;
       estimatedArrivalMinutes?: number;
     },
     token?: string,
-  ) =>
-    api.post<{ success: boolean }>("/partner/location", body, token || getEffectivePartnerToken() || undefined),
+  ) => {
+    const bearingDegrees = body.bearingDegrees ?? body.bearing;
+    const speedKmph = body.speedKmph ?? body.speed;
+    const payload: Record<string, unknown> = {
+      bookingId: body.bookingId,
+      latitude: body.latitude,
+      longitude: body.longitude,
+      ...(bearingDegrees !== undefined ? { bearingDegrees } : {}),
+      ...(speedKmph !== undefined ? { speedKmph } : {}),
+      ...(body.accuracyMetres !== undefined ? { accuracyMetres: body.accuracyMetres } : {}),
+      ...(body.estimatedArrivalMinutes !== undefined
+        ? { estimatedArrivalMinutes: body.estimatedArrivalMinutes }
+        : {}),
+    };
+    return api.post<{ success: boolean; recordedAt?: string }>(
+      "/partner/location",
+      payload,
+      token || getEffectivePartnerToken() || undefined,
+    );
+  },
 
   getAvailability: (token?: string) =>
     api.get<{ data: { partnerUid: string; isOnline: boolean; dutySchedule?: any } }>(
@@ -1145,10 +1183,15 @@ export const partnerApi = {
   getEarnings: (token?: string) =>
     api.get<{ data: PartnerEarningsData }>("/partner/earnings", token || getEffectivePartnerToken() || undefined),
 
-  requestExtension: (bookingId: string, extensionMinutes: number, reason?: string, token?: string) =>
-    api.post<{ data: any }>(
-      `/partner/jobs/${bookingId}/request-extension`,
-      { extensionMinutes, reason },
+  requestExtension: (
+    bookingId: string,
+    durationMinutes: 15 | 30 | 45 | 60 | number,
+    reason?: string,
+    token?: string,
+  ) =>
+    api.post<{ data: { bookingId: string; extension: any; message: string } }>(
+      `/partner/jobs/${encodeURIComponent(bookingId)}/request-extension`,
+      { durationMinutes, ...(reason ? { reason } : {}) },
       token || getEffectivePartnerToken() || undefined,
     ),
 };

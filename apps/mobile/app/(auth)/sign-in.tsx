@@ -12,7 +12,7 @@ import {
   Image,
   Dimensions,
 } from "react-native";
-import { useRouter } from "expo-router";
+import { useRouter, useLocalSearchParams } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { RecaptchaVerifier, signInWithPhoneNumber, type ConfirmationResult } from "firebase/auth";
@@ -82,8 +82,23 @@ const SUPPORTED_COUNTRIES = [
   { code: "+44", flag: "🇬🇧", name: "UK" },
 ];
 
+function getSafeReturnPath(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (
+    trimmed.startsWith("/") &&
+    !trimmed.startsWith("//") &&
+    !trimmed.includes(":") &&
+    !trimmed.includes("\\")
+  ) {
+    return trimmed;
+  }
+  return null;
+}
+
 export default function SignInScreen() {
   const router = useRouter();
+  const params = useLocalSearchParams<{ returnTo?: string }>();
   const { setAuthSession } = useAuthStore();
 
   const isDev = __DEV__ || process.env["NODE_ENV"] !== "production";
@@ -416,6 +431,12 @@ export default function SignInScreen() {
       if (!hasSavedAddress) {
         // First-time login: onboard user by adding primary service address
         router.replace("/location");
+        return;
+      }
+
+      const safeReturnTo = getSafeReturnPath(params?.returnTo);
+      if (safeReturnTo) {
+        router.replace(safeReturnTo as any);
         return;
       }
 

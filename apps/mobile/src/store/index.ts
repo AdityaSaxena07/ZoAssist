@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { persist, createJSONStorage } from "zustand/middleware";
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { Platform } from "react-native";
 import type { UserProfile } from "@zoassist/shared";
 import { triggerHaptic } from "../ui/tokens";
 import { registerAuthTokenGetter, registerPartnerTokenGetter } from "../lib/api";
@@ -60,7 +61,29 @@ export const useAuthStore = create<AuthState>()(
             : { uid, email, firebaseToken: token, tokenExpiresAt: expiresAt, phone: null, displayName: null, isLoading: false },
         ),
 
-      setAuthSession: (session) =>
+      setAuthSession: (session) => {
+        if (Platform.OS === "web") {
+          try {
+            (globalThis as any).localStorage?.setItem(
+              "zoassist-auth",
+              JSON.stringify({
+                state: {
+                  uid: session.user.uid,
+                  phone: session.user.phone,
+                  email: session.user.email ?? null,
+                  displayName: session.user.displayName ?? null,
+                  role: session.user.role,
+                  firebaseToken: session.token,
+                  tokenExpiresAt: session.expiresAt,
+                  sessionId: session.sessionId ?? null,
+                  deviceId: session.deviceId ?? null,
+                  profile: null,
+                },
+                version: 0,
+              }),
+            );
+          } catch {}
+        }
         set({
           uid: session.user.uid,
           phone: session.user.phone,
@@ -72,14 +95,20 @@ export const useAuthStore = create<AuthState>()(
           sessionId: session.sessionId ?? null,
           deviceId: session.deviceId ?? null,
           isLoading: false,
-        }),
+        });
+      },
 
       setProfile: (profile) => set({ profile }),
 
       setToken: (token, expiresAt) =>
         set({ firebaseToken: token, tokenExpiresAt: expiresAt }),
 
-      clearUser: () =>
+      clearUser: () => {
+        if (Platform.OS === "web") {
+          try {
+            (globalThis as any).localStorage?.removeItem("zoassist-auth");
+          } catch {}
+        }
         set({
           uid: null,
           phone: null,
@@ -92,7 +121,8 @@ export const useAuthStore = create<AuthState>()(
           deviceId: null,
           profile: null,
           isLoading: false,
-        }),
+        });
+      },
 
       setLoading: (isLoading) => set({ isLoading }),
       updateUserDetails: (updates) =>
@@ -555,13 +585,28 @@ export const usePartnerStore = create<PartnerState>()(
       weeklyCompletedCount: 0,
       isLoading: false,
 
-      setPartnerSession: (token, partner) =>
+      setPartnerSession: (token, partner) => {
+        if (Platform.OS === "web") {
+          try {
+            (globalThis as any).localStorage?.setItem(
+              "zoassist-partner",
+              JSON.stringify({
+                state: {
+                  partnerToken: token,
+                  partner,
+                },
+                version: 0,
+              }),
+            );
+          } catch {}
+        }
         set({
           partnerToken: token,
           partner,
           isOnline: partner.isOnline ?? true,
           isLoading: false,
-        }),
+        });
+      },
 
       setOnlineStatus: (isOnline) => set({ isOnline }),
 
@@ -586,7 +631,12 @@ export const usePartnerStore = create<PartnerState>()(
           weeklyCompletedCount: stats.weeklyCompletedCount,
         }),
 
-      clearPartnerSession: () =>
+      clearPartnerSession: () => {
+        if (Platform.OS === "web") {
+          try {
+            (globalThis as any).localStorage?.removeItem("zoassist-partner");
+          } catch {}
+        }
         set({
           partnerToken: null,
           partner: null,
@@ -596,7 +646,8 @@ export const usePartnerStore = create<PartnerState>()(
           todayEarningsPaise: 0,
           todayCompletedCount: 0,
           isLoading: false,
-        }),
+        });
+      },
 
       setLoading: (isLoading) => set({ isLoading }),
     }),
