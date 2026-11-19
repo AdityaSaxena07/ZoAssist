@@ -233,6 +233,33 @@ export default function PartnerProfileScreen() {
               </Text>
             </View>
 
+            {/* Identity & Verification Documents */}
+            <Text style={styles.sectionHeader}>IDENTITY & VERIFICATION DOCUMENTS</Text>
+            <View style={styles.card}>
+              <View style={styles.bankHeaderRow}>
+                <Ionicons name="shield-checkmark-outline" size={20} color={BRAND} />
+                <Text style={styles.bankHeaderTitle}>Government ID & Clearance</Text>
+              </View>
+              <View style={styles.divider} />
+              <Text style={styles.statusCardSub}>
+                {profile?.kyc?.documents?.length
+                  ? `${profile.kyc.documents.length} document(s) on file for verification (Aadhaar, PAN, DL).`
+                  : "Upload government identity documents (Aadhaar, PAN, Driving License) for duty clearance."}
+              </Text>
+              <TouchableOpacity
+                testID="docs-manage"
+                style={[styles.bankManageBtn, { marginTop: 12 }]}
+                onPress={() => router.push("/partner/documents" as any)}
+                accessibilityRole="button"
+                accessibilityLabel="Manage verification documents"
+              >
+                <Ionicons name="document-text-outline" size={18} color={BRAND} />
+                <Text style={styles.bankManageText}>
+                  {profile?.kyc?.documents?.length ? "View & Update Documents" : "Upload Documents"}
+                </Text>
+              </TouchableOpacity>
+            </View>
+
             {/* Bank Account & Payout Setup */}
             <Text style={styles.sectionHeader}>SETTLEMENT BANK ACCOUNT</Text>
             <View style={styles.card}>

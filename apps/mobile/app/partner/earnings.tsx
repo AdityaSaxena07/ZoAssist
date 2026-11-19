@@ -268,7 +268,7 @@ export default function PartnerEarningsScreen() {
                 <Ionicons name="document-text-outline" size={32} color={MUTED} />
                 <Text style={styles.emptyTitle}>No completed jobs yet</Text>
                 <Text style={styles.emptySub}>
-                  Completed service visits and credited earnings will appear here.
+                  Completed service visits and their recorded earnings will appear here.
                 </Text>
               </View>
             )}
@@ -277,8 +277,9 @@ export default function PartnerEarningsScreen() {
             <View style={styles.settlementNotice}>
               <Ionicons name="information-circle" size={18} color="#047857" />
               <Text style={styles.settlementNoticeText}>
-                Weekly partner payouts are processed every Monday directly to your
-                registered Bank Account or UPI VPA via automated NEFT / IMPS transfer.
+                These amounts are what ZoAssist has recorded for your completed visits. Payout
+                dates and the transfer to your registered bank account are confirmed by ZoAssist
+                operations.
               </Text>
             </View>
           </>

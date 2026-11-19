@@ -8,14 +8,13 @@ import {
   ScrollView,
   ActivityIndicator,
   Linking,
-  Alert,
   Platform,
   AppState,
 } from "react-native";
 import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { partnerApi, ApiError } from "@/lib/api";
+import { partnerApi } from "@/lib/api";
 import { usePartnerStore, type PartnerActiveJob } from "@/store";
 import { useRedirectWhen } from "@/lib/partner-redirect";
 import { buildNavigationUrl } from "@/lib/partner-navigation";
@@ -28,6 +27,16 @@ import {
   serverClockOffsetMs,
   toPartnerJobStatus,
 } from "@/lib/partner-job";
+import {
+  EXTENSION_DURATIONS,
+  classifyJobError,
+  hasPendingExtension,
+  requestPartnerExtension,
+  summarizeExtensions,
+  type ExtensionDuration,
+  type JobErrorOutcome,
+  type JobStep,
+} from "@/lib/partner-lifecycle";
 import {
   BRAND,
   BRAND_DARK,
@@ -47,6 +56,7 @@ export default function ActiveJobScreen() {
     partnerToken,
     updateActiveJobStatus,
     setActiveJob,
+    clearPartnerSession,
   } = usePartnerStore();
 
   const [bookingDetails, setBookingDetails] = useState<any>(null);
@@ -63,11 +73,12 @@ export default function ActiveJobScreen() {
   const [otpError, setOtpError] = useState<string | null>(null);
   const [remainingAttempts, setRemainingAttempts] = useState<number | null>(null);
 
-  // Extension Modal state
-  const [isExtensionModalOpen, setIsExtensionModalOpen] = useState(false);
-  const [extensionMinutes, setExtensionMinutes] = useState(30);
+  // Extension request panel (inline, so it works the same on web and native)
+  const [isExtensionPanelOpen, setIsExtensionPanelOpen] = useState(false);
+  const [extensionMinutes, setExtensionMinutes] = useState<ExtensionDuration>(30);
   const [isRequestingExtension, setIsRequestingExtension] = useState(false);
   const [extensionSuccessMsg, setExtensionSuccessMsg] = useState<string | null>(null);
+  const [extensionError, setExtensionError] = useState<string | null>(null);
 
   // Service timer anchored to when the service actually started (server
   // booking.startedAt, or the moment this device verified the start OTP).
@@ -98,13 +109,21 @@ export default function ActiveJobScreen() {
 
   const bookingId = activeJob?.bookingId;
 
+  // A partner session that the server no longer accepts: drop it (so login does not
+  // bounce back here) and sign in again.
+  const endSession = useCallback(() => {
+    clearPartnerSession();
+    router.replace("/partner/login" as any);
+  }, [clearPartnerSession, router]);
+
   // Fetch full booking details for active job; re-run on app resume and on retry.
   const activeStatus = activeJob?.status;
   const loadDetails = useCallback(async () => {
     if (!bookingId || !partnerToken) return;
     setLoadingDetails(true);
     try {
-      const res = await partnerApi.getJobDetails(bookingId);
+      // Always the partner's own token, never the API client's customer fallback.
+      const res = await partnerApi.getJobDetails(bookingId, partnerToken);
       const receivedAt = Date.now();
       if (!res.data) return;
       const bookingObj = res.data.booking || res.data;
@@ -122,15 +141,46 @@ export default function ActiveJobScreen() {
         updateActiveJobStatus(mappedStatus);
       }
     } catch (err: any) {
-      if (err instanceof ApiError && err.status === 401) {
-        router.replace("/partner/login" as any);
+      const outcome = classifyJobError(err, "LOAD");
+      if (outcome.kind === "SESSION_EXPIRED") {
+        endSession();
+        return;
+      }
+      if (outcome.kind === "JOB_ENDED") {
+        // The server has no live assignment for this partner: cancelled or reassigned.
+        setEndedReason(outcome.message);
+        setDetailsError(null);
         return;
       }
       setDetailsError("Couldn't refresh this job. Check your connection and try again.");
     } finally {
       setLoadingDetails(false);
     }
-  }, [bookingId, partnerToken, activeStatus, updateActiveJobStatus, router]);
+  }, [bookingId, partnerToken, activeStatus, updateActiveJobStatus, endSession]);
+
+  /**
+   * One reaction to a refused job step. Returns the message to show next to the
+   * step, or null when the screen changed instead (signed out, job ended).
+   */
+  const reactToJobError = (err: unknown, step: JobStep): JobErrorOutcome | null => {
+    const outcome = classifyJobError(err, step);
+    if (outcome.kind === "SESSION_EXPIRED") {
+      endSession();
+      return null;
+    }
+    if (outcome.kind === "JOB_ENDED") {
+      setEndedReason(outcome.message);
+      return null;
+    }
+    // The server's state differs from the screen's (or we can't tell): re-read it.
+    if (outcome.resync) void loadDetails();
+    return outcome;
+  };
+
+  // Applies the job step the server reports, not the one the button assumed.
+  const applyServerStatus = (serverStatus: string | null | undefined, fallback: Parameters<typeof updateActiveJobStatus>[0]) => {
+    updateActiveJobStatus(toPartnerJobStatus(serverStatus) ?? fallback);
+  };
 
   useEffect(() => {
     void loadDetails();
@@ -159,123 +209,108 @@ export default function ActiveJobScreen() {
 
   const currentStatus = activeJob.status;
 
-  // 1. Mark En Route
-  const handleMarkEnRoute = async () => {
-    if (!beginAction()) return;
+  // Every step uses the partner's own session token; without one, sign in again
+  // rather than letting the API client fall back to a customer token.
+  const sessionToken = (): string | null => {
+    if (partnerToken) return partnerToken;
+    endSession();
+    return null;
+  };
+
+  // 1 & 2. Start trip / mark arrived (server compare-and-set; it reports the new status)
+  const handleTravelStep = async (step: "EN_ROUTE" | "ARRIVED") => {
+    const token = sessionToken();
+    if (!token || !beginAction()) return;
     setIsUpdatingStatus(true);
     setStatusError(null);
     triggerHaptic("medium");
 
+    let recorded = false;
     try {
-      await partnerApi.updateStatus(bookingId!, "EN_ROUTE", "Specialist started travel");
-      updateActiveJobStatus("EN_ROUTE");
+      const res = await partnerApi.updateStatus(
+        bookingId!,
+        step,
+        step === "EN_ROUTE" ? "Specialist started travel" : "Specialist arrived at doorstep",
+        token,
+      );
+      applyServerStatus(res?.data?.status, step);
+      recorded = true;
       triggerHaptic("success");
-    } catch (err: any) {
-      setStatusError(err?.message || "Failed to update status to En Route.");
+    } catch (err: unknown) {
+      const outcome = reactToJobError(err, step);
+      if (outcome) setStatusError(outcome.message);
     } finally {
       setIsUpdatingStatus(false);
       endAction();
     }
+    // On arrival the server releases the doorstep details; fetch them separately so a
+    // refresh failure is not reported as a failed arrival.
+    if (recorded && step === "ARRIVED") void loadDetails();
   };
+  const handleMarkEnRoute = () => handleTravelStep("EN_ROUTE");
+  const handleMarkArrived = () => handleTravelStep("ARRIVED");
 
-  // 2. Mark Arrived
-  const handleMarkArrived = async () => {
-    if (!beginAction()) return;
-    setIsUpdatingStatus(true);
-    setStatusError(null);
-    triggerHaptic("medium");
-
-    try {
-      await partnerApi.updateStatus(bookingId!, "ARRIVED", "Specialist arrived at doorstep");
-      updateActiveJobStatus("ARRIVED");
-      triggerHaptic("success");
-    } catch (err: any) {
-      setStatusError(err?.message || "Failed to update status to Arrived.");
-      return;
-    } finally {
-      setIsUpdatingStatus(false);
-      endAction();
-    }
-    // Arrival is recorded; refresh details (full address) separately so a refresh
-    // failure is not reported as a failed arrival.
-    void loadDetails();
-  };
-
-  // 3. Verify Customer Start-OTP
-  const handleVerifyStartOtp = async () => {
-    if (startOtp.length < 4 || !beginAction()) return;
+  // 3 & 4. Customer check-in (START) and completion (END) codes, checked by the server
+  const handleVerifyOtp = async (type: "START" | "END") => {
+    const code = type === "START" ? startOtp : endOtp;
+    if (code.length < 4) return;
+    const token = sessionToken();
+    if (!token || !beginAction()) return;
     setIsVerifyingOtp(true);
     setOtpError(null);
     setRemainingAttempts(null);
     triggerHaptic("medium");
 
     try {
-      const res = await partnerApi.verifyOtpHandshake(bookingId!, startOtp, "START");
+      const res = await partnerApi.verifyOtpHandshake(bookingId!, code, type, token);
       if (res.success) {
-        setStartedAtMs(parseTimestamp((res as any).startedAt) ?? Date.now());
-        updateActiveJobStatus("IN_PROGRESS");
+        if (type === "START") {
+          setStartedAtMs(parseTimestamp(res.startedAt) ?? Date.now());
+          setStartOtp("");
+        } else {
+          setEndOtp("");
+        }
+        applyServerStatus(res.newStatus, type === "START" ? "IN_PROGRESS" : "COMPLETED");
         triggerHaptic("success");
       }
-    } catch (err: any) {
-      if (err instanceof ApiError) {
-        setOtpError(err.message || "Invalid start verification code.");
-        setRemainingAttempts(err.remainingAttempts ?? null);
-      } else {
-        setOtpError(err?.message || "Failed to verify start code.");
+    } catch (err: unknown) {
+      const outcome = reactToJobError(err, type === "START" ? "START_OTP" : "END_OTP");
+      if (outcome) {
+        setOtpError(outcome.message);
+        setRemainingAttempts(outcome.remainingAttempts);
       }
     } finally {
       setIsVerifyingOtp(false);
       endAction();
     }
   };
+  const handleVerifyStartOtp = () => handleVerifyOtp("START");
+  const handleVerifyEndOtp = () => handleVerifyOtp("END");
 
-  // 4. Verify Customer End-OTP
-  const handleVerifyEndOtp = async () => {
-    if (endOtp.length < 4 || !beginAction()) return;
-    setIsVerifyingOtp(true);
-    setOtpError(null);
-    setRemainingAttempts(null);
-    triggerHaptic("medium");
-
-    try {
-      const res = await partnerApi.verifyOtpHandshake(bookingId!, endOtp, "END");
-      if (res.success) {
-        updateActiveJobStatus("COMPLETED");
-        triggerHaptic("success");
-      }
-    } catch (err: any) {
-      if (err instanceof ApiError) {
-        setOtpError(err.message || "Invalid completion verification code.");
-        setRemainingAttempts(err.remainingAttempts ?? null);
-      } else {
-        setOtpError(err?.message || "Failed to verify completion code.");
-      }
-    } finally {
-      setIsVerifyingOtp(false);
-      endAction();
-    }
-  };
-
-  // 5. Request Duration Extension
+  // 5. Request more time; the customer confirms it, so it is shown as pending until then.
   const handleRequestExtension = async () => {
-    if (isRequestingExtension || !beginAction()) return;
+    if (isRequestingExtension) return;
+    const token = sessionToken();
+    if (!token || !beginAction()) return;
     setIsRequestingExtension(true);
+    setExtensionError(null);
     triggerHaptic("medium");
 
     try {
-      await partnerApi.requestExtension(
+      const { message } = await requestPartnerExtension(
         bookingId!,
         extensionMinutes,
-        `Specialist requested ${extensionMinutes}m extension due to extra work`,
+        token,
+        `Specialist requested ${extensionMinutes} more minutes to finish the service`,
       );
-      setExtensionSuccessMsg(`Extension for ${extensionMinutes} min requested successfully.`);
+      setExtensionSuccessMsg(message || "Extension request sent for customer confirmation.");
+      setIsExtensionPanelOpen(false);
       triggerHaptic("success");
-      setTimeout(() => {
-        setIsExtensionModalOpen(false);
-        setExtensionSuccessMsg(null);
-      }, 1500);
-    } catch (err: any) {
-      Alert.alert("Extension Error", err?.message || "Failed to request extension.");
+      // Show the request as the server recorded it.
+      void loadDetails();
+    } catch (err: unknown) {
+      const outcome = reactToJobError(err, "EXTENSION");
+      if (outcome) setExtensionError(outcome.message);
     } finally {
       setIsRequestingExtension(false);
       endAction();
@@ -293,10 +328,8 @@ export default function ActiveJobScreen() {
     const coordinates = bookingDetails?.location?.coordinates;
     const url = buildNavigationUrl(Platform.OS, address, coordinates);
     if (!url) {
-      Alert.alert(
-        "Location unavailable",
-        "This booking has no map location or address yet. Contact partner support for directions.",
-      );
+      // Shown on screen: Alert.alert does nothing on web.
+      setStatusError("This booking has no map location or address yet. Contact partner support for directions.");
       return;
     }
     Linking.openURL(url).catch(() => {
@@ -338,6 +371,10 @@ export default function ActiveJobScreen() {
   // Once the server says the job is over, withdraw every action so the partner
   // cannot travel to, start or complete a cancelled visit.
   const canAct = !endedReason;
+
+  // Extensions exactly as the server recorded them on the booking.
+  const extensionRows = summarizeExtensions(bookingDetails?.extensions);
+  const extensionPending = hasPendingExtension(bookingDetails?.extensions);
 
   const exactAddress = isAddressUnmasked
     ? [flatOrHouse, societyOrBuilding, landmark ? `Near ${landmark}` : null]
@@ -474,7 +511,7 @@ export default function ActiveJobScreen() {
               {currentStatus === "IN_PROGRESS" &&
                 "Perform service checklist. Request extension if required."}
               {currentStatus === "COMPLETED" &&
-                "Completion verified. Your payout appears under Earnings & Payouts and is settled weekly."}
+                "The customer's completion code was verified. This visit's earnings appear under Earnings once ZoAssist records them."}
             </Text>
           </View>
         </View>
@@ -720,15 +757,111 @@ export default function ActiveJobScreen() {
         {/* Stage 4: In Progress -> Extension or End OTP */}
         {canAct && currentStatus === "IN_PROGRESS" && (
           <View style={styles.otpCard}>
-            <View style={styles.inProgressActionRow}>
-              <TouchableOpacity
-                style={styles.extensionBtn}
-                onPress={() => setIsExtensionModalOpen(true)}
-              >
-                <Ionicons name="add-circle-outline" size={18} color={BRAND} />
-                <Text style={styles.extensionBtnText}>Request +30m Extension</Text>
-              </TouchableOpacity>
-            </View>
+            {/* Extra time: requested here, confirmed by the customer, recorded by the server */}
+            {extensionRows.length > 0 ? (
+              <View style={styles.extensionList} testID="extension-list">
+                <Text style={styles.cardHeader}>EXTRA TIME</Text>
+                {extensionRows.map((row) => (
+                  <View key={row.id} style={styles.extensionRow}>
+                    <Text style={styles.extensionRowMinutes}>+{row.minutes} min</Text>
+                    <View style={{ flex: 1 }}>
+                      <Text
+                        style={[
+                          styles.extensionRowStatus,
+                          row.tone === "approved" && { color: "#047857" },
+                          row.tone === "rejected" && { color: "#B91C1C" },
+                        ]}
+                      >
+                        {row.statusLabel}
+                      </Text>
+                      {row.detail ? <Text style={styles.extensionRowDetail}>{row.detail}</Text> : null}
+                    </View>
+                  </View>
+                ))}
+              </View>
+            ) : null}
+
+            {extensionSuccessMsg ? (
+              <Text style={styles.extensionNotice} accessibilityRole="alert" testID="extension-notice">
+                {extensionSuccessMsg}
+              </Text>
+            ) : null}
+
+            {isExtensionPanelOpen ? (
+              <View style={styles.extensionPanel} testID="extension-panel">
+                <Text style={styles.otpCardTitle}>How much more time do you need?</Text>
+                <Text style={styles.otpCardSub}>
+                  The customer is asked to confirm. Keep working on the booked tasks meanwhile.
+                </Text>
+                <View style={styles.durationRow}>
+                  {EXTENSION_DURATIONS.map((m) => (
+                    <TouchableOpacity
+                      key={m}
+                      style={[styles.durationChip, extensionMinutes === m && styles.durationChipActive]}
+                      onPress={() => setExtensionMinutes(m)}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: extensionMinutes === m }}
+                      testID={`extension-duration-${m}`}
+                    >
+                      <Text style={[styles.durationChipText, extensionMinutes === m && styles.durationChipTextActive]}>
+                        {m} min
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+                {extensionError ? (
+                  <View style={styles.errorBox} accessibilityRole="alert" testID="extension-error">
+                    <Ionicons name="alert-circle" size={14} color="#DC2626" />
+                    <Text style={styles.errorText}>{extensionError}</Text>
+                  </View>
+                ) : null}
+                <View style={styles.inProgressActionRow}>
+                  <TouchableOpacity
+                    style={styles.extensionBtn}
+                    onPress={() => {
+                      setIsExtensionPanelOpen(false);
+                      setExtensionError(null);
+                    }}
+                    disabled={isRequestingExtension}
+                    accessibilityRole="button"
+                  >
+                    <Text style={styles.extensionBtnText}>Cancel</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[styles.primaryActionBtn, styles.extensionSubmitBtn, isRequestingExtension && styles.disabledBtn]}
+                    onPress={handleRequestExtension}
+                    disabled={isRequestingExtension}
+                    accessibilityRole="button"
+                    testID="extension-submit"
+                  >
+                    {isRequestingExtension ? (
+                      <ActivityIndicator color="#FFFFFF" size="small" />
+                    ) : (
+                      <Text style={styles.primaryActionBtnText}>Send request</Text>
+                    )}
+                  </TouchableOpacity>
+                </View>
+              </View>
+            ) : (
+              <View style={styles.inProgressActionRow}>
+                <TouchableOpacity
+                  style={[styles.extensionBtn, extensionPending && styles.disabledBtn]}
+                  onPress={() => {
+                    setExtensionSuccessMsg(null);
+                    setExtensionError(null);
+                    setIsExtensionPanelOpen(true);
+                  }}
+                  disabled={extensionPending}
+                  accessibilityRole="button"
+                  testID="extension-open"
+                >
+                  <Ionicons name="add-circle-outline" size={18} color={BRAND} />
+                  <Text style={styles.extensionBtnText}>
+                    {extensionPending ? "Extra time awaiting customer" : "Request More Time"}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            )}
 
             <View style={styles.divider} />
 
@@ -796,8 +929,9 @@ export default function ActiveJobScreen() {
               <Ionicons name="checkmark" size={32} color="#FFFFFF" />
             </View>
             <Text style={styles.completedTitle}>Job Completed Successfully!</Text>
-            <Text style={styles.completedSub}>
-              Dual-OTP verified. Your specialist payout has been recorded and credited.
+            <Text style={styles.completedSub} testID="completion-summary">
+              Check-in and completion codes were verified by ZoAssist. Earnings for this visit are
+              shown under Earnings once recorded; payout timing is confirmed by ZoAssist operations.
             </Text>
 
             <TouchableOpacity
@@ -808,6 +942,17 @@ export default function ActiveJobScreen() {
               }}
             >
               <Text style={styles.primaryActionBtnText}>Return to Dashboard</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.extensionBtn, styles.secondaryWideBtn]}
+              onPress={() => {
+                setActiveJob(null);
+                router.replace("/partner/earnings" as any);
+              }}
+              accessibilityRole="button"
+            >
+              <Ionicons name="wallet-outline" size={18} color={BRAND} />
+              <Text style={styles.extensionBtnText}>View Earnings</Text>
             </TouchableOpacity>
           </View>
         )}
@@ -1145,6 +1290,85 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontFamily: "Inter_600SemiBold",
     color: BRAND,
+  },
+  secondaryWideBtn: {
+    marginTop: 10,
+    alignSelf: "stretch",
+    justifyContent: "center",
+    paddingVertical: 12,
+  },
+  extensionPanel: {
+    gap: 10,
+    padding: 12,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: LINE,
+    backgroundColor: SURFACE,
+    marginBottom: 4,
+  },
+  durationRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
+  },
+  durationChip: {
+    minWidth: 64,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: LINE,
+    backgroundColor: CARD,
+    alignItems: "center",
+  },
+  durationChipActive: {
+    borderColor: BRAND,
+    backgroundColor: BRAND_LIGHT,
+  },
+  durationChipText: {
+    fontSize: 13,
+    fontFamily: "Inter_600SemiBold",
+    color: INK,
+  },
+  durationChipTextActive: {
+    color: BRAND,
+  },
+  extensionSubmitBtn: {
+    flex: 0,
+    marginTop: 0,
+    marginLeft: 8,
+    paddingHorizontal: 18,
+  },
+  extensionList: {
+    gap: 6,
+    marginBottom: 8,
+  },
+  extensionRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+  extensionRowMinutes: {
+    fontSize: 13,
+    fontFamily: "Inter_700Bold",
+    color: INK,
+    minWidth: 64,
+  },
+  extensionRowStatus: {
+    fontSize: 12.5,
+    fontFamily: "Inter_600SemiBold",
+    color: "#B45309",
+  },
+  extensionRowDetail: {
+    fontSize: 12,
+    fontFamily: "Inter_400Regular",
+    color: MUTED,
+  },
+  extensionNotice: {
+    fontSize: 12.5,
+    fontFamily: "Inter_500Medium",
+    color: "#047857",
+    marginBottom: 8,
   },
   primaryActionBtn: {
     flexDirection: "row",

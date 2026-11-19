@@ -213,7 +213,7 @@ export default function PartnerHistoryScreen() {
             </Text>
             <Text style={styles.emptySub}>
               {activeTab === "COMPLETED"
-                ? "Your completed visits and credited specialist earnings will appear here."
+                ? "Your completed visits and their recorded earnings will appear here."
                 : activeTab === "UPCOMING"
                 ? "Accepted dispatch assignments scheduled for today or future will appear here."
                 : "Reassigned or cancelled customer bookings will appear here for audit."}

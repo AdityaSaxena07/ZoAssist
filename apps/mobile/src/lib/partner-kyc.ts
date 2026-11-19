@@ -69,3 +69,97 @@ export async function submitBankAccount(form: BankForm): Promise<SubmittedBankAc
   );
   return res.data;
 }
+
+// ─── Document Upload & Verification ──────────────────────────────────────────
+
+export type KycDocumentType = "AADHAAR" | "PAN" | "DRIVING_LICENSE" | "POLICE_VERIFICATION";
+
+export interface KycDocumentForm {
+  documentType: KycDocumentType;
+  documentNumber: string;
+  documentUrl?: string;
+}
+
+export type KycDocumentErrors = Partial<Record<keyof KycDocumentForm, string>>;
+
+export interface SubmittedKycDocument {
+  documentType: KycDocumentType;
+  documentNumber: string;
+  documentUrl?: string;
+  verificationStatus: "PENDING_VERIFICATION" | "VERIFIED" | "REJECTED";
+  rejectionReason?: string | null;
+  submittedAt?: string;
+  verifiedAt?: string | null;
+}
+
+export interface FinalizeKycResult {
+  partnerUid: string;
+  verificationStatus: string;
+  onboardingStep: string;
+  message: string;
+}
+
+const PAN_REGEX = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
+const AADHAAR_REGEX = /^\d{12}$/;
+
+/** Validates government document input before network transmission. */
+export function validateDocumentForm(form: KycDocumentForm): KycDocumentErrors {
+  const errors: KycDocumentErrors = {};
+  const num = form.documentNumber.trim().toUpperCase();
+
+  if (!num) {
+    errors.documentNumber = "Enter document or reference number.";
+    return errors;
+  }
+
+  if (form.documentType === "PAN") {
+    if (!PAN_REGEX.test(num)) {
+      errors.documentNumber = "Invalid PAN. Expected format: ABCDE1234F";
+    }
+  } else if (form.documentType === "AADHAAR") {
+    if (!AADHAAR_REGEX.test(num.replace(/\s+/g, ""))) {
+      errors.documentNumber = "Invalid Aadhaar. Expected exactly 12 numeric digits.";
+    }
+  } else if (form.documentType === "DRIVING_LICENSE") {
+    if (num.length < 8) {
+      errors.documentNumber = "Driving license number must be at least 8 characters.";
+    }
+  } else if (form.documentType === "POLICE_VERIFICATION") {
+    if (num.length < 4) {
+      errors.documentNumber = "Certificate/acknowledgement number must be at least 4 characters.";
+    }
+  }
+
+  return errors;
+}
+
+/** Submits an identity document for verification via POST /v1/partner/kyc/documents */
+export async function submitKycDocument(form: KycDocumentForm): Promise<SubmittedKycDocument[]> {
+  const cleanNumber = form.documentType === "AADHAAR"
+    ? form.documentNumber.replace(/\s+/g, "")
+    : form.documentNumber.trim().toUpperCase();
+
+  const body = {
+    documentType: form.documentType,
+    documentNumber: cleanNumber,
+    documentUrl: form.documentUrl?.trim() || "https://zoassist.in/docs/placeholder.jpg",
+  };
+
+  const res = await api.post<{ data: SubmittedKycDocument[] }>(
+    "/partner/kyc/documents",
+    body,
+    getEffectivePartnerToken() || undefined,
+  );
+  return res.data;
+}
+
+/** Finalizes and submits the full KYC application for admin review via POST /v1/partner/kyc/submit */
+export async function finalizeKycSubmission(): Promise<FinalizeKycResult> {
+  const res = await api.post<{ data: FinalizeKycResult }>(
+    "/partner/kyc/submit",
+    {},
+    getEffectivePartnerToken() || undefined,
+  );
+  return res.data;
+}
+

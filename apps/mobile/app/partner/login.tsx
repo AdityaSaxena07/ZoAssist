@@ -101,7 +101,8 @@ export default function PartnerLoginScreen() {
           primaryService: payload.partner.primaryService || "Household Specialist",
           verificationStatus: payload.partner.verificationStatus,
           isOnline: payload.partner.isOnline ?? true,
-          rating: payload.partner.rating ?? 4.9,
+          // No invented default: formatRating shows a non-finite rating as "No ratings yet".
+          rating: typeof payload.partner.rating === "number" ? payload.partner.rating : Number.NaN,
           completedBookings: 0,
         });
 
