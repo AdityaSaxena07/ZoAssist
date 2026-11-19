@@ -107,6 +107,11 @@ describe("Admin console — static CSP compatibility", () => {
     expect(css).toMatch(/prefers-color-scheme:\s*dark/);
     expect(css).toMatch(/:root\[data-theme="dark"\]/);
   });
+
+  it("ensures dialogs sit above the backdrop scrim so backdrop-filter does not blur the modal", () => {
+    expect(css).toMatch(/\.dialog-layer\s+\.scrim\s*\{[^}]*z-index:\s*0/);
+    expect(css).toMatch(/\.dialog\s*\{[^}]*z-index:\s*1/);
+  });
 });
 
 // ─── DOM behaviour ─────────────────────────────────────────────────────────
@@ -388,5 +393,86 @@ describe("Admin console — session, permissions and connection honesty", () => 
     const err = ctx.doc.querySelector("#view .state.error")!;
     expect(err.textContent).toContain("unreachable");
     expect(err.querySelector('[data-action="refreshView"]')).not.toBeNull();
+  });
+});
+
+describe("Admin console — Service Catalogue configure modal", () => {
+  let ctx: ReturnType<typeof boot>;
+  afterEach(async () => { await flush(); ctx?.dom.window.close(); });
+
+  async function openCatalogueModal(route?: Route) {
+    ctx = boot(route, { hash: "#/catalogue" });
+    await flush();
+    const configBtn = ctx.doc.querySelector<HTMLElement>('button[data-action="serviceEdit"]')!;
+    expect(configBtn).not.toBeNull();
+    configBtn.click();
+    await flush();
+    return ctx.doc.getElementById("dialog-layer")!;
+  }
+
+  it("opens the configure modal with sharp form controls and submits updates to the authorized endpoint", async () => {
+    const layer = await openCatalogueModal();
+    expect(layer).not.toBeNull();
+
+    const nameInput = layer.querySelector<HTMLInputElement>('input[name="name"]')!;
+    const pricingSelect = layer.querySelector<HTMLSelectElement>('select[name="pricingModel"]')!;
+    const unitInput = layer.querySelector<HTMLInputElement>('input[name="unitLabel"]')!;
+    const scopeInput = layer.querySelector<HTMLInputElement>('input[name="scope"]')!;
+    const descTextarea = layer.querySelector<HTMLTextAreaElement>('textarea[name="description"]')!;
+    const liveCheck = layer.querySelector<HTMLInputElement>('input[name="live"]')!;
+
+    expect(nameInput.value).toBe(HOSTILE);
+    expect(pricingSelect.value).toBe("FIXED_TASK");
+
+    nameInput.value = "Updated Service Name";
+    pricingSelect.value = "HOURLY";
+    unitInput.value = "hour";
+    scopeInput.value = "Updated Scope";
+    descTextarea.value = "Updated Description";
+    liveCheck.checked = false;
+
+    layer.querySelector<HTMLButtonElement>("#dialog-submit")!.click();
+    await flush();
+
+    const putCall = ctx.calls.find((c) => c.method === "PUT" && c.url === "/v1/admin/services/svc");
+    expect(putCall).toBeDefined();
+    expect(putCall?.body).toEqual({
+      name: "Updated Service Name",
+      pricingModel: "HOURLY",
+      unitLabel: "hour",
+      scope: "Updated Scope",
+      description: "Updated Description",
+      isActive: false,
+      isDraftOnly: true,
+    });
+    expect(ctx.doc.getElementById("dialog-layer")).toBeNull();
+  });
+
+  it("dismisses the modal without submitting on Cancel, Close button, Escape, and Backdrop click", async () => {
+    // 1. Cancel button
+    let layer = await openCatalogueModal();
+    layer.querySelector<HTMLInputElement>('input[name="name"]')!.value = "Unsaved Changes";
+    layer.querySelector<HTMLButtonElement>('button[data-action="closeDialog"]:not(.btn-icon)')!.click();
+    await flush();
+    expect(ctx.doc.getElementById("dialog-layer")).toBeNull();
+    expect(ctx.calls.filter((c) => c.method === "PUT")).toHaveLength(0);
+
+    // 2. Close (X) button
+    layer = await openCatalogueModal();
+    layer.querySelector<HTMLButtonElement>('.dialog-head button[data-action="closeDialog"]')!.click();
+    await flush();
+    expect(ctx.doc.getElementById("dialog-layer")).toBeNull();
+
+    // 3. Escape key
+    layer = await openCatalogueModal();
+    ctx.doc.dispatchEvent(new ctx.w.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await flush();
+    expect(ctx.doc.getElementById("dialog-layer")).toBeNull();
+
+    // 4. Backdrop (scrim) click
+    layer = await openCatalogueModal();
+    layer.querySelector<HTMLElement>(".scrim")!.click();
+    await flush();
+    expect(ctx.doc.getElementById("dialog-layer")).toBeNull();
   });
 });
