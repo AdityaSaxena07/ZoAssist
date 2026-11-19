@@ -1026,3 +1026,10 @@ Worker app ───┘        │             └─ Worker app (dashboard poll
 - **Cause, test side:** `security-r3` wipes the shared `bengaluru` bounding box (wrong keys).
 - **Cause, product side:** `quotes.ts` ignores the requested `serviceAreaId` and picks the first overlapping area in storage order.
 - **Reproduction:** deterministic, run twice. The Phase E "sweeper" explanation is withdrawn.
+
+## CORRECTION to Phases B and E (19 Nov): dialog forms unusable with a real pointer
+- **Defect in `53f9854`:** in `admin.css` the dialog's `.scrim` (fixed, `z-index: 60`) stacks **above** the `.dialog` (relative, no z-index) inside `.dialog-layer`. Real pointer hit-testing with headless Chrome, using `elementFromPoint` at the centre of a dialog's input and its Save button, returns the scrim for both. A real click therefore closes the dialog instead of reaching the form.
+- **Why QA missed it:** the Phase B and E "13 of 13 UI flows" drove controls with scripted `element.click()`, which skips hit-testing. That evidence proves the handlers and the server effects. **It does not prove that dialog forms are usable with a mouse or touch.** The claim is withdrawn for dialogs.
+- **Fix found in the working tree:** an uncommitted 2-line `admin.css` change, made 19 Nov 12:46 by someone else, adds `.dialog-layer .scrim { z-index: 0 }` and `z-index: 1` on `.dialog`. The same hit-test against it reaches the input and the button.
+- **Not committed by me:** it is another engineer's uncommitted work, and the remediation brief excludes admin redesign files. It needs its author or the PO to commit it.
+- **Required follow-up:** browser QA must use real pointer input (CDP `Input.dispatchMouseEvent` at element coordinates) rather than `element.click()`.
