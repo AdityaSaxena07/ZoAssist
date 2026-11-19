@@ -593,3 +593,58 @@ Its files are not in the ownership register, and `sign-in.tsx` and `checkout/rev
 - the customer-phone policy (PO)
 - `serverNow` on the start-OTP response
 - `partner-profile.test.tsx` mocking the wrong response shape
+
+---
+
+# Task C2 — Customer booking details and live tracking (`36f87c4`, 19 Nov)
+
+## Preflight
+- **Git:** HEAD was `62fd435`; my files were unchanged since `09086dd`. Antigravity's `c97eaf9` touched only `_layout.tsx` (a web `Alert` replacement) and `checkout/review.tsx`.
+- **Target file:** `app/booking/[bookingId].tsx` was last changed on 16 Nov, has no owner in the register and had no uncommitted changes.
+- **Not touched:** sign-in, checkout, payment, booking creation, backend, `FloatingBottomBar.tsx` and `InteractiveTileMap.tsx`.
+- **Other activity:** during the task Antigravity restarted the dev servers and began editing the backend `partner.ts`, the root `package.json` and a new `scripts/` folder. None of those were staged.
+
+## Defects fixed
+| Area | Before | After |
+|---|---|---|
+| Status header | Any status without its own branch (`ASSIGNMENT_FAILED`, `REFUND_PENDING`, `REFUNDED`, any new status) read "Service Scheduled & Confirmed" | A header per status; an unknown status is shown as itself |
+| Ended bookings | Only `CANCELLED` hid tracking | Cancelled, unstaffed, refunding and refunded bookings hide the stepper, tracking, OTP, extension and worker card |
+| Payment text | "Final Confirmed Amount Paid / Transaction Verified" for every non-pending booking, including waived test bookings and failed payments; cancelled bookings claimed "refund processed" | Follows `paymentStatus`: Paid, Covered by Visit Pack, Not Charged (test), Payment Failed, Refund Processing, Refunded |
+| ETA, heading, speed, rating | "15–20 mins" / "15m", "North", "Transit", 4.9 when missing | Server values only; otherwise left out or "—" |
+| Map | Centred on Greater Noida (28.474, 77.503) when there were no coordinates | Hidden, with "Live location isn't available yet"; a note when only the home location is known |
+| Refresh failure | Any failed background refresh replaced the screen with "Booking Not Found" | The last known booking stays, with a "Couldn't refresh, tap to retry" notice; a load failure without data says "Couldn't Load Booking", and 404 says "Booking Not Found" |
+| Polling | Every 4 s from `CONFIRMED` on, even when hidden or backgrounded | 10 s while live, 30 s while waiting, off when finished; paused while hidden or backgrounded, with one refresh on return; "Updated h:mm" shown |
+| Schedule | Raw "2026-11-16 • 12:00 – 15:00" | "Mon, 16 Nov · 12:00 PM – 3:00 PM" |
+
+**Phone visibility is unchanged:** the worker call button appears only when the server sends the worker's phone. The worker-side rule (customer phone only after arrival) is untouched.
+
+## Tests
+- **New:** 15 (12 screen, 3 helper).
+- **Before:** 10 of the 12 screen tests fail on `62fd435`. The two that pass, pending payment and in progress, were already handled correctly.
+- **After:** full mobile suite 28 suites, 170 tests, exit 0. `tsc --noEmit` exit 0.
+
+## Browser check
+- **Setup:** read-only, using dev-signed customer sessions with GET requests only.
+- **Bookings:** `BK-DEMO-CONFIRMED-01`, `BK-DEMO-INPROGRESS-02`, `BK-DEMO-COMPLETED-03` (demo customer) and `ZA-MWHKHVQH` (cancelled, payment `FAILED`), `ZA-MWHKHVNI` (completed, `WAIVED`).
+- **Viewports:** 320×568, 390×844 and 768×1024.
+- **Results:** no console errors or failed API calls, and the status and payment text was correct on every booking:
+  - Booking Confirmed / Amount Paid
+  - Service In Progress
+  - Service Completed
+  - Booking Cancelled / Payment Failed
+  - Booking Amount (Not Charged)
+- **Two real values confirmed:** the "4.95" rating is the server's stored value, and "+15m" is a real extension line.
+- **Not done:** physical device testing.
+
+## SHA-256 (first 16 hex)
+
+| Hash | File |
+|---|---|
+| `f4219b8298afa610` | `app/booking/[bookingId].tsx` |
+| `e2edfc0b67fa42a6` | `src/lib/customer-booking.ts` |
+| `6a18875fa58185b2` | `src/__tests__/customer-booking-details.test.tsx` |
+
+## Remaining
+- **"Confirmed Subtotal"** is an invoice price label shown for every status. It is harmless, but could read "Subtotal".
+- **Untested live states:** no booking in the dev data has live partner coordinates or a server ETA. The en-route map and ETA paths are covered by Jest only.
+- **Reuse:** `customer-booking.ts` imports `useIsScreenFocused` from `partner-focus.ts`. The hook is generic; consider moving it to a shared name when ownership allows.
