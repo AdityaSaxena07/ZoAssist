@@ -1036,7 +1036,7 @@ Worker app ───┘        │             └─ Worker app (dashboard poll
 
 ---
 
-# Bug Fix — Admin Service Configuration Modal Stacking & Blur Regression (19 Nov)
+# Bug Fix — Admin Service Configuration Modal Stacking & Blur Regression (19 Nov — `3f9ccfd`)
 
 ## Problem & Root Cause
 - **Symptom:** In Service Catalogue, clicking **Configure** opened the modal but blurred the entire screen including the modal container and form fields. Clicking anywhere on the modal immediately dismissed it without allowing edits.
