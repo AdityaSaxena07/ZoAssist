@@ -162,6 +162,8 @@ describe("Remediation Wave 1 (R4): Quote Cryptographic Binding & Tamper Resistan
     await Booking.deleteMany({ customerUid: { $in: [customerUidA, customerUidB] } });
     await CouponRedemption.deleteMany({ userId: { $in: [customerUidA, customerUidB] } });
     await UserPass.deleteMany({ customerUid: { $in: [customerUidA, customerUidB] } });
+    await ServiceArea.deleteOne({ cityId: testServiceAreaId });
+    await AvailabilitySlot.deleteMany({ serviceAreaId: testServiceAreaId });
   });
 
   beforeEach(async () => {

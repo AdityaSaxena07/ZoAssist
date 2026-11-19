@@ -8,6 +8,9 @@ import {
   isInsideBoundingBox,
   computeServiceability,
   findServiceArea,
+  resolveServiceArea,
+  isValidLatLng,
+  computeBoundingBoxArea,
   canTransition,
   validNextStates,
   isTerminalState,
@@ -134,6 +137,129 @@ describe("geo utilities", () => {
     it("returns undefined when no area matches", () => {
       const found = findServiceArea({ latitude: 19.076, longitude: 72.877 }, [greaterNoidaArea]);
       expect(found).toBeUndefined();
+    });
+  });
+
+  describe("isValidLatLng", () => {
+    it("accepts valid coordinates within boundaries", () => {
+      expect(isValidLatLng({ latitude: 28.5, longitude: 77.4 })).toBe(true);
+      expect(isValidLatLng({ latitude: -90, longitude: -180 })).toBe(true);
+      expect(isValidLatLng({ latitude: 90, longitude: 180 })).toBe(true);
+      expect(isValidLatLng({ latitude: 0, longitude: 0 })).toBe(true);
+    });
+
+    it("rejects coordinates outside boundaries or non-finite", () => {
+      expect(isValidLatLng(null)).toBe(false);
+      expect(isValidLatLng(undefined)).toBe(false);
+      expect(isValidLatLng({ latitude: 91, longitude: 77.4 })).toBe(false);
+      expect(isValidLatLng({ latitude: -90.1, longitude: 77.4 })).toBe(false);
+      expect(isValidLatLng({ latitude: 28.5, longitude: 180.1 })).toBe(false);
+      expect(isValidLatLng({ latitude: 28.5, longitude: -181 })).toBe(false);
+      expect(isValidLatLng({ latitude: NaN, longitude: 77.4 })).toBe(false);
+      expect(isValidLatLng({ latitude: 28.5, longitude: Infinity })).toBe(false);
+    });
+  });
+
+  describe("computeBoundingBoxArea", () => {
+    it("computes area in square degrees accurately", () => {
+      expect(computeBoundingBoxArea({ swLat: 28.0, neLat: 28.5, swLng: 77.0, neLng: 77.5 })).toBeCloseTo(0.25);
+      expect(computeBoundingBoxArea(null)).toBe(0);
+    });
+  });
+
+  describe("resolveServiceArea", () => {
+    const areaA = {
+      cityId: "area-a",
+      displayName: "Area A (Broad Zone)",
+      isActive: true,
+      isPaused: false,
+      boundingBox: { swLat: 28.0, neLat: 29.0, swLng: 77.0, neLng: 78.0 }, // area = 1.00
+    };
+    const areaB = {
+      cityId: "area-b",
+      displayName: "Area B (Local Zone)",
+      isActive: true,
+      isPaused: false,
+      boundingBox: { swLat: 28.2, neLat: 28.6, swLng: 77.2, neLng: 77.6 }, // area = 0.16
+    };
+    const areaC = {
+      cityId: "area-c",
+      displayName: "Area C (Equal Size to B)",
+      isActive: true,
+      isPaused: false,
+      boundingBox: { swLat: 28.2, neLat: 28.6, swLng: 77.2, neLng: 77.6 }, // area = 0.16
+    };
+
+    it("prioritizes explicit customer selection (Rule A)", () => {
+      const res = resolveServiceArea({ latitude: 28.4, longitude: 77.4 }, [areaA, areaB], "area-a");
+      expect(res.ok).toBe(true);
+      if (res.ok) {
+        expect(res.area.cityId).toBe("area-a");
+      }
+    });
+
+    it("rejects explicit selection outside its boundary (Rule A without fallback)", () => {
+      const res = resolveServiceArea({ latitude: 28.8, longitude: 77.8 }, [areaA, areaB], "area-b");
+      expect(res.ok).toBe(false);
+      if (!res.ok) {
+        expect(res.statusCode).toBe(422);
+        expect(res.error).toContain("outside the requested service area");
+      }
+    });
+
+    it("rejects paused or inactive explicit area", () => {
+      const pausedArea = { ...areaB, isPaused: true };
+      const res = resolveServiceArea({ latitude: 28.4, longitude: 77.4 }, [areaA, pausedArea], "area-b");
+      expect(res.ok).toBe(false);
+      if (!res.ok) {
+        expect(res.statusCode).toBe(422);
+        expect(res.isPaused).toBe(true);
+      }
+    });
+
+    it("rejects unknown explicit area", () => {
+      const res = resolveServiceArea({ latitude: 28.4, longitude: 77.4 }, [areaA, areaB], "nonexistent-area");
+      expect(res.ok).toBe(false);
+      if (!res.ok) {
+        expect(res.statusCode).toBe(422);
+        expect(res.error).toContain("Requested service area does not exist");
+      }
+    });
+
+    it("fallback: selects smallest containing area when omitted (Rule B)", () => {
+      // Point is inside both Area A (area 1.0) and Area B (area 0.16)
+      const res = resolveServiceArea({ latitude: 28.4, longitude: 77.4 }, [areaA, areaB], null);
+      expect(res.ok).toBe(true);
+      if (res.ok) {
+        expect(res.area.cityId).toBe("area-b");
+      }
+    });
+
+    it("fallback: tie-breaks equal-sized areas alphabetically (Rule B)", () => {
+      // Area B and Area C have identical dimensions (0.16); area-b outranks area-c
+      const res = resolveServiceArea({ latitude: 28.4, longitude: 77.4 }, [areaC, areaB], null);
+      expect(res.ok).toBe(true);
+      if (res.ok) {
+        expect(res.area.cityId).toBe("area-b");
+      }
+    });
+
+    it("fallback: returns 422 comingSoon when outside all areas", () => {
+      const res = resolveServiceArea({ latitude: 19.0, longitude: 72.8 }, [areaA, areaB], null);
+      expect(res.ok).toBe(false);
+      if (!res.ok) {
+        expect(res.statusCode).toBe(422);
+        expect(res.comingSoon).toBe(true);
+      }
+    });
+
+    it("rejects invalid coordinates with 400", () => {
+      const res = resolveServiceArea({ latitude: 95.0, longitude: 77.4 }, [areaA], null);
+      expect(res.ok).toBe(false);
+      if (!res.ok) {
+        expect(res.statusCode).toBe(400);
+        expect(res.error).toContain("Invalid geographic coordinates");
+      }
     });
   });
 });

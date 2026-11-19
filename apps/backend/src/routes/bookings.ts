@@ -12,7 +12,7 @@ import { UserPass } from "../models/VisitPack.js";
 import { requireAuth, type AuthRequest } from "../middleware/auth.js";
 import { verifyQuoteToken, computeCanonicalItemsHash } from "../lib/quote-token.js";
 import { isProduction, isTestModeEnabled } from "../lib/env-validator.js";
-import { isInsideBoundingBox } from "@zoassist/shared";
+import { isInsideBoundingBox, resolveServiceArea } from "@zoassist/shared";
 import { autoAssignPartner } from "../services/partner-assignment.js";
 import { PoolCommitment } from "../models/DemandPool.js";
 import { Assignment } from "../models/Assignment.js";
@@ -29,8 +29,8 @@ const addressSchema = z.object({
   state: z.string().min(1),
   pinCode: z.string().regex(/^\d{6}$/, "PIN code must be 6 digits"),
   landmark: z.string().default(""),
-  latitude: z.number().finite(),
-  longitude: z.number().finite(),
+  latitude: z.number().finite().min(-90, "Latitude must be between -90 and 90"),
+  longitude: z.number().finite().min(-180, "Longitude must be between -180 and 180"),
   serviceInstructions: z.string().max(500).default(""),
   contactName: z.string().max(80).default(""),
   contactPhone: z.string().max(20).default(""),
@@ -498,29 +498,30 @@ router.post("/", requireAuth, async (req: AuthRequest, res: Response): Promise<v
     }
   }
 
-  // 2. Verify service area is active
+  // 2. Verify service area is active and coordinates are serviceable (TSK-QTE-GEO)
   const allAreas = await ServiceArea.find({}).lean();
   const hasCoords =
     body.address &&
     typeof body.address.latitude === "number" &&
     typeof body.address.longitude === "number";
 
-  let area = null;
+  let area: any = null;
   if (hasCoords) {
-    area = allAreas.find(
-      (a) =>
-        a.isActive &&
-        !a.isPaused &&
-        isInsideBoundingBox(
-          { latitude: body.address.latitude, longitude: body.address.longitude },
-          a.boundingBox,
-        ),
+    const resolution = resolveServiceArea(
+      { latitude: body.address.latitude, longitude: body.address.longitude },
+      allAreas as any,
+      body.serviceAreaId,
     );
 
-    if (!area) {
-      res.status(422).json({ error: "Booking address is outside all active service areas." });
+    if (!resolution.ok) {
+      res.status(resolution.statusCode).json({
+        error: resolution.error,
+        ...(resolution.isPaused ? { isPaused: true } : {}),
+        ...(resolution.comingSoon ? { comingSoon: true } : {}),
+      });
       return;
     }
+    area = resolution.area;
   } else {
     const isObjId = mongoose.isValidObjectId(body.serviceAreaId);
     area = allAreas.find(
@@ -688,7 +689,7 @@ router.post("/", requireAuth, async (req: AuthRequest, res: Response): Promise<v
     booking = await Booking.create({
       bookingId,
       customerUid: req.user!.uid,
-      serviceAreaId: body.serviceAreaId,
+      serviceAreaId: area.cityId,
       items: body.items,
       address: body.address,
       location: {

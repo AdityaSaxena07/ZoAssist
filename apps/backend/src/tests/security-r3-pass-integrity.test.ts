@@ -30,7 +30,7 @@ describe("Remediation Wave 1 (R3): Pass-Covered Bookings & Paid Visit Pack Enfor
   });
 
   let testSlotId: string;
-  const testServiceAreaId = "bengaluru";
+  const testServiceAreaId = "bengaluru-r3-pass-zone";
 
   beforeAll(async () => {
     const mongoUri = process.env["MONGODB_URI"] || "mongodb://127.0.0.1:27017/zoassist_test";
@@ -39,21 +39,23 @@ describe("Remediation Wave 1 (R3): Pass-Covered Bookings & Paid Visit Pack Enfor
       await mongoose.connect(mongoUri, { dbName });
     }
 
-    // Ensure service area exists
+    // Ensure dedicated isolated test service area exists with correct schema keys (TSK-QTE-GEO)
     await ServiceArea.updateOne(
       { cityId: testServiceAreaId },
       {
         $set: {
           cityId: testServiceAreaId,
-          name: "Bengaluru Central",
+          name: "Bengaluru R3 Pass Zone",
+          displayName: "Bengaluru R3",
           state: "Karnataka",
           isActive: true,
           isPaused: false,
+          serviceIds: ["cleaning-regular"],
           boundingBox: {
-            minLat: 12.8,
-            maxLat: 13.1,
-            minLng: 77.4,
-            maxLng: 77.8,
+            swLat: 12.8,
+            swLng: 77.4,
+            neLat: 13.1,
+            neLng: 77.8,
           },
         },
       },
@@ -102,6 +104,8 @@ describe("Remediation Wave 1 (R3): Pass-Covered Bookings & Paid Visit Pack Enfor
     await Booking.deleteMany({ bookingId: /^ZA-R3TEST-/ });
     await UserPass.deleteMany({ userPassId: /^PASS-R3TEST-/ });
     await Subscription.deleteMany({ userId: /^usr_cust_r3_/ });
+    await ServiceArea.deleteOne({ cityId: testServiceAreaId });
+    await AvailabilitySlot.deleteMany({ serviceAreaId: testServiceAreaId });
   });
 
   beforeEach(async () => {

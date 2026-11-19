@@ -56,6 +56,7 @@ Effective immediately, to ensure zero collisions, zero accidental rollbacks, and
 | **TSK-B2** | Server Time Reference (`serverNow`) | Antigravity | **DONE** (`2735d99`) | Exposed on `/v1/partner/dashboard` and `/v1/partner/jobs/:bookingId`. |
 | **TSK-B3** | Earnings Summary Breakdown Exposure | Antigravity | **DONE** (`2735d99`) | Exposes `baseTotalPaise` and `extensionsTotalPaise` on `/v1/partner/earnings`. |
 | **TSK-P0-WLC** | Worker Lifecycle Integrity (Privacy, Acceptance Races, OTP Enforcement) | Antigravity | **DONE** | 24/24 dedicated tests PASS, 464/464 backend suite PASS on `zoassist_e2e`, 76/76 mobile partner tests PASS. |
+| **TSK-QTE-GEO** | Service-Area Resolution & Quote Integrity Remediation | Antigravity | **DONE** | Deterministic service area resolution (Rule A customer selection, Rule B smallest bounding box fallback, alphabetical tie-break), quote/token/booking contract consistency, fixed test fixture bounding box keys, 12/12 dedicated tests PASS, 487/487 full backend suite PASS. |
 | **TSK-B4** | Orphan Completed Assignments & Invariant 5 | Antigravity | **IN PROGRESS** | Clean orphan assignments from demo DB; add Invariant 5 check to verifier and seeder. |
 | **TSK-SEC-01** | Admin Stored-XSS Remediation | Antigravity | **IN PROGRESS** | Escape all 20 template sinks in `apps/backend/src/admin/index.html`; add regression tests. |
 | **TSK-W1** | Worker Earnings Breakdown & Nav Honesty | Claude Code | **DONE** (`6181865`) | Verified in Expo Web. Paise-accurate, no hardcoded coordinates. |

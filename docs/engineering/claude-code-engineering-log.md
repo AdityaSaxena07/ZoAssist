@@ -1119,3 +1119,111 @@ Applied patch `docs/engineering/handoffs/2026-11-19-worker-lifecycle-p0/p0-worke
 - **TypeScript Compilation (`tsc --noEmit`):** 0 errors, exit code 0.
 - **Database Isolation:** All backend Vitest suites configure `zoassist_e2e` exclusively; zero access to `zoassist` or `zoassist_test`.
 
+
+---
+
+# TSK-W3 — Worker job lifecycle after acceptance (19 Nov 2026, Claude Code)
+
+**Scope:** `apps/mobile/app/partner/**`, `src/lib/partner-*.ts`, `src/__tests__/partner-*.tsx` only. No backend, `api.ts`, store or customer-app changes. Nothing staged or committed by me.
+
+## Journey map (before this task)
+| Step | Screen / API | State found |
+|---|---|---|
+| Offers, countdown, accept/reject | `dashboard.tsx`, `offer-countdown.ts`; `GET /partner/dashboard`, `POST /jobs/:id/accept|reject` | Done: server-anchored countdown, 410/409/404 handled, tested. |
+| Trip, arrival | `active-job.tsx`; `POST /jobs/:id/status` | Worked on the happy path. 404/409 shown as raw text; no re-sync. |
+| Job load | `GET /jobs/:id` | **Defect:** a cancelled booking closes the assignment, so the server answers 403; the screen said "check your connection" and kept every action live. |
+| Start/End OTP | `POST /jobs/:id/verify-otp` | Attempts handled; 400/409 status conflicts not re-synced. |
+| Extension | `POST /jobs/:id/request-extension` | **Broken:** the panel was never rendered, and the client sent `extensionMinutes` where the server requires `durationMinutes` ∈ {15,30,45,60} (every request would be 400). |
+| Completion | — | **Untruthful:** "payout has been recorded and credited", "settled weekly". |
+| Session expiry | — | 401 navigated to login without clearing the partner session. |
+
+## Changes
+- `src/lib/partner-lifecycle.ts` (new): `classifyJobError` maps each step's real status/code (from `routes/partner.ts`) to SESSION_EXPIRED / JOB_ENDED / STATE_CONFLICT / NETWORK / REJECTED with a re-sync flag; `requestPartnerExtension` sends `durationMinutes` with the partner token and refuses without one; `summarizeExtensions` / `hasPendingExtension` render the server's extension records.
+- `app/partner/active-job.tsx`: 403/404 → ended state with actions withdrawn; 401 → `clearPartnerSession` + login; 409/400 conflicts → server message + re-read; network → "may not have been recorded" + re-read; server-reported status applied; every step passes the partner token explicitly (no customer-token fallback); working inline extension panel with pending/approved/declined rows and a block on stacking requests; completion copy no longer promises payment; success card hidden once the server says the job is not this partner's; `Alert` removed (no-op on web).
+- `login.tsx`: no `rating ?? 4.9` default. `earnings.tsx`: removed the unbacked "every Monday via NEFT/IMPS" promise. `history.tsx`: no "credited" claim.
+
+## Tests
+- `partner-job-lifecycle.test.tsx` 21 tests, `partner-payout-honesty.test.tsx` 3 tests.
+- Red/green (scratch worktree at HEAD `a80e278`): lifecycle 14/17 screen tests fail on HEAD, pass now (privacy, wrong-OTP count and duplicate-tap tests pass on both: regression guards); payout honesty 3/3 fail on HEAD.
+- Full mobile: 211/211 (32 suites); partner suites 109/109 (19). `tsc --noEmit`: 0 errors in these files; 6 remain in `documents.tsx` / `partner-kyc-documents.test.tsx` (other session).
+
+## Browser (headless Chrome over CDP, Expo web on :8081)
+Every request to `localhost:4000` intercepted and answered from labelled fixtures (`Fetch.fulfillRequest`, never continued): no backend or DB touched. Real pointer clicks with hit-test. Phone 390×844 and tablet 820×1180. 9/9 checks pass, 0 page exceptions. Visual inspection found three defects the checks missed (Send-request label overflow; success card beside the ended banner; "Doorstep details visible" with no details), fixed and re-verified. Evidence: scratchpad `worker-browser/` (not committed).
+
+## Coordination incident
+- During this task another session edited my owned paths (`documents.tsx`, `profile.tsx`, `partner-kyc.ts`, `partner-kyc-documents.test.tsx`), added `afterEach` unmounting to my test file (kept: hygiene only), and at 19:46:15 committed my uncommitted work together with its KYC work as `243892a`. I did not stage or commit. My fixes after 19:46 (active-job +11/−5, test +10) are uncommitted.
+
+## SHA-256 (first 16 hex, working tree)
+- `active-job.tsx` c6c92bc071a24793 · `partner-lifecycle.ts` 3a5ab526386330af · `partner-job-lifecycle.test.tsx` 4d3945fb286c0994 · `partner-payout-honesty.test.tsx` c9cea50dd2fc99c7
+
+## Backend handoffs (Antigravity)
+1. `GET /partner/dashboard` fabricates `rating ?? 4.9`, `reviewCount ?? 48`, `completionRate: 98`, `onTimeRate: 99`; the app cannot tell real from default.
+2. `partnerApi.requestExtension` in `api.ts` sends `extensionMinutes` (server rejects); unused by the worker app now, should be fixed or removed.
+3. `partnerApi.*` falls back to the customer token when no partner token exists (`token || getEffectivePartnerToken() || undefined` → `request()`); the active-job screen now always passes the partner token, other screens still rely on the fallback chain.
+4. No payout schedule exists server-side; if one is intended it needs a field the app can display.
+
+---
+
+# TSK-QTE-GEO — Deterministic Service-Area Resolution & Quote Integrity Remediation (19 Nov 2026, Antigravity)
+
+**Scope:**
+- `packages/shared/src/utils/geo.ts`
+- `apps/backend/src/routes/quotes.ts`
+- `apps/backend/src/routes/bookings.ts`
+- `apps/backend/src/tests/unit.test.ts`
+- `apps/backend/src/tests/security-r3-pass-integrity.test.ts`
+- `apps/backend/src/tests/security-r4-quote-binding.test.ts`
+- `apps/backend/src/tests/service-area-overlap-resolution.test.ts`
+- `docs/engineering/TASK_OWNERSHIP.md`
+- `docs/engineering/claude-code-engineering-log.md`
+
+## 1. Approved Business Rules Implemented
+1. **Rule A (Explicit Customer Selection Priority):**
+   - When `serviceAreaId` is supplied in `POST /v1/quotes` or `POST /v1/bookings`, resolve the exact canonical area matching `cityId`.
+   - Validate that the area exists, is active (`isActive: true`, `stateActive !== false`, `regionActive !== false`), is not paused (`!isPaused`), and encloses the customer's coordinates (`isInsideBoundingBox`).
+   - If any check fails, return 422 immediately (e.g. `isPaused: true`, `comingSoon: true`, or out of boundary). Never silently fall back to an overlapping or default area.
+2. **Rule B (Deterministic Fallback when Area Omitted):**
+   - When `serviceAreaId` is omitted, query all active, unpaused service areas containing the point.
+   - If 0 matching areas: return 422 with `comingSoon: true`.
+   - If 1 matching area: select it.
+   - If multiple matching areas: select the area with the smallest bounding box surface area (`computeBoundingBoxArea(box)` = `|neLat - swLat| * |neLng - swLng|`).
+   - Break equal-area ties deterministically by alphabetical order of `cityId` (`localeCompare`).
+3. **Rule C (Quote & Booking Contract Consistency):**
+   - In quote generation (`routes/quotes.ts`), compute quote using canonical `area.cityId`.
+   - Embed canonical `serviceAreaId: area.cityId` into HMAC-signed `quoteToken` payload.
+   - Return canonical `serviceAreaId: area.cityId` in quote JSON response.
+   - In booking creation (`routes/bookings.ts`), validate address using `resolveServiceArea` with the same rules. Verify `quoteToken.serviceAreaId === area.cityId` (HTTP 409 mismatch rejection).
+   - Persist canonical `serviceAreaId: area.cityId` to `Booking.create`.
+
+## 2. Test Fixture & Teardown Remediations
+1. **Invalid Bounding Box Keys in `security-r3-pass-integrity.test.ts`:**
+   - Corrected invalid keys (`minLat` → `swLat`, `minLng` → `swLng`, `maxLat` → `neLat`, `maxLng` → `neLng`).
+   - Switched test fixture from shared `"bengaluru"` to isolated `"bengaluru-r3-pass-zone"`.
+   - Added proper `afterAll` teardown (`ServiceArea.deleteOne`, `AvailabilitySlot.deleteMany`).
+2. **Teardown in `security-r4-quote-binding.test.ts`:**
+   - Added cleanup in `afterAll` to delete test service area and slot fixtures, preventing pollution of subsequent test suites.
+3. **Coordinate Bounds Validation:**
+   - Added `isValidLatLng(point)` to validate `-90 <= lat <= 90` and `-180 <= lng <= 180` (finite numbers).
+   - Enforced Zod coordinate bounds in `quoteRequestSchema` and `addressSchema`.
+
+## 3. Verification & Test Evidence
+- **Dedicated Overlap Resolution Suite (`service-area-overlap-resolution.test.ts`):** 12/12 PASS.
+  - Tests explicit Area A & B selection in overlapping zones.
+  - Tests explicit area outside boundary (422 rejection without fallback).
+  - Tests paused, inactive, and unknown explicit area rejections.
+  - Tests fallback to smallest bounding box and alphabetical tie-break.
+  - Tests points outside all serviceable areas.
+  - Tests quote response & token canonical ID symmetry.
+  - Tests end-to-end quote-to-booking under overlapping boundary conditions.
+  - Tests tampered/mismatched booking area rejection (HTTP 409).
+  - Tests Greater Noida / Noida boundary overlap resolution.
+- **Unit Suite (`packages/shared` / `backend` unit tests):** 36/36 PASS (+11 new unit tests).
+- **R3 / R4 Order-Independence Verification:**
+  - Order 1: R3 (8/8 PASS) → R4 (9/9 PASS)
+  - Order 2: R4 (9/9 PASS) → R3 (8/8 PASS)
+  - Zero test order dependency, zero flakiness.
+- **Full Backend Suite:** 487/487 PASS across all 36 test files on isolated `zoassist_e2e` database.
+- **TypeScript Compilation:**
+  - `@zoassist/shared`: 0 errors (`tsc --noEmit` clean).
+  - `@zoassist/backend`: 0 errors (`tsc --noEmit` clean).
+

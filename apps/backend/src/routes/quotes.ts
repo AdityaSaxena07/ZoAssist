@@ -11,7 +11,7 @@ import { evaluateCoupon } from "../services/coupon-engine.js";
 import { optionalAuth, type AuthRequest } from "../middleware/auth.js";
 import { signQuote, computeCanonicalItemsHash, QUOTE_TTL_MS, newQuoteId } from "../lib/quote-token.js";
 import { isProduction, isTestModeEnabled } from "../lib/env-validator.js";
-import { isInsideBoundingBox, SERVICE_FEE_PAISE, sumPaise, multiplyPaise, type PoolQuoteDetail } from "@zoassist/shared";
+import { isInsideBoundingBox, resolveServiceArea, SERVICE_FEE_PAISE, sumPaise, multiplyPaise, type PoolQuoteDetail } from "@zoassist/shared";
 
 const router = Router();
 
@@ -23,9 +23,9 @@ const cartItemSchema = z.object({
 });
 
 const quoteRequestSchema = z.object({
-  serviceAreaId: z.string().min(1),
-  latitude: z.number().finite(),
-  longitude: z.number().finite(),
+  serviceAreaId: z.string().min(1).optional(),
+  latitude: z.number().finite().min(-90, "Latitude must be between -90 and 90").max(90, "Latitude must be between -90 and 90"),
+  longitude: z.number().finite().min(-180, "Longitude must be between -180 and 180").max(180, "Longitude must be between -180 and 180"),
   items: z.array(cartItemSchema).min(1).max(20),
   bundleId: z.string().optional(),
   couponCode: z.string().optional(),
@@ -50,35 +50,24 @@ router.post("/", optionalAuth as any, async (req: AuthRequest, res: Response): P
 
   await connectMongo();
 
-  // 1. Verify service area is active and bookable
+  // 1. Verify service area is active and bookable (TSK-QTE-GEO: deterministic resolution)
   const allAreas = await ServiceArea.find({}).lean();
-  let area = allAreas.find(
-    (a) => a.isActive && !a.isPaused && isInsideBoundingBox({ latitude, longitude }, a.boundingBox),
+  const resolution = resolveServiceArea<(typeof allAreas)[number]>(
+    { latitude, longitude },
+    allAreas as (typeof allAreas),
+    serviceAreaId,
   );
 
-  if (!area) {
-    const matchingAny = allAreas.find((a) => isInsideBoundingBox({ latitude, longitude }, a.boundingBox));
-    if (matchingAny) {
-      if (matchingAny.isPaused) {
-        res.status(422).json({
-          error: "Bookings are temporarily unavailable in your area.",
-          isPaused: true,
-        });
-        return;
-      }
-      res.status(422).json({
-        error: "We're working to bring ZoAssist to your neighbourhood. We're not accepting bookings in your area just yet.",
-        comingSoon: true,
-      });
-      return;
-    }
-
-    res.status(422).json({
-      error: "Location is outside all serviceable areas.",
-      comingSoon: true,
+  if (!resolution.ok) {
+    res.status(resolution.statusCode).json({
+      error: resolution.error,
+      ...(resolution.isPaused ? { isPaused: true } : {}),
+      ...(resolution.comingSoon ? { comingSoon: true } : {}),
     });
     return;
   }
+
+  const area = resolution.area;
 
   // 2. Resolve all task options and add-ons from DB (never trust client prices)
   const serviceIds = [...new Set(items.map((i) => i.serviceId))];
@@ -282,7 +271,7 @@ router.post("/", optionalAuth as any, async (req: AuthRequest, res: Response): P
 
   const tokenPayload = {
     quoteId,
-    serviceAreaId: area.cityId || serviceAreaId,
+    serviceAreaId: area.cityId,
     totalPaise,
     expiresAt,
     customerUid: req.user?.uid ?? null,
@@ -296,7 +285,7 @@ router.post("/", optionalAuth as any, async (req: AuthRequest, res: Response): P
   res.json({
     data: {
       quoteId,
-      serviceAreaId,
+      serviceAreaId: area.cityId,
       items: quoteItems,
       subtotalPaise,
       discountPaise,
