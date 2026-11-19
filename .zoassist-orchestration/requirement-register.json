@@ -1,0 +1,4443 @@
+{
+  "meta": {
+    "schemaVersion": "2.0.0",
+    "lastUpdated": "2026-11-19T14:48:25.832Z",
+    "totalCount": 146,
+    "countsByStatus": {
+      "VERIFIED": 77,
+      "IMPLEMENTED": 63,
+      "READY": 1,
+      "BLOCKED": 5,
+      "WAIVED": 0
+    },
+    "auditReport": {
+      "totalRequirements": 146,
+      "implementationCompleteness": "95.2% (139/146 requirements have production code)",
+      "endToEndVerificationMaturity": "52.7% (77/146 fully verified end-to-end)",
+      "userFacingLiveUIVerified": 42,
+      "pureBackendVerified": 35,
+      "implementedAutomatedOnly": 62,
+      "readyBacklog": 2,
+      "blockedGated": 5
+    }
+  },
+  "requirements": [
+    {
+      "id": "ZA-VIS-001",
+      "title": "End-to-end customer booking flow completed in browser UI (`zoassist-journey-verified",
+      "description": "End-to-end customer booking flow completed in browser UI (`zoassist-journey-verified.png`).",
+      "domain": "Vision & Core Principles",
+      "priority": "P1",
+      "surface": "Cross-Platform",
+      "status": "VERIFIED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": true,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "End-to-end customer booking flow completed in browser UI (`zoassist-journey-verified.png`).",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "CDP Headless Chrome & Jest suite",
+      "evidenceRequirement": "Live screenshot artifact + console log",
+      "evidenceReferences": [
+        "evidence/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-VIS-002",
+      "title": "Quality guarantee and background check badges rendered in checkout UI (`zoassist-checkout-koramangala-verified",
+      "description": "Quality guarantee and background check badges rendered in checkout UI (`zoassist-checkout-koramangala-verified.png`).",
+      "domain": "Vision & Core Principles",
+      "priority": "P1",
+      "surface": "Cross-Platform",
+      "status": "VERIFIED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": true,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Quality guarantee and background check badges rendered in checkout UI (`zoassist-checkout-koramangala-verified.png`).",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "CDP Headless Chrome & Jest suite",
+      "evidenceRequirement": "Live screenshot artifact + console log",
+      "evidenceReferences": [
+        "evidence/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-VIS-003",
+      "title": "Line-item transparency verified against signed quote HMAC tokens (`scratch/exhaustive-qa-runner",
+      "description": "Line-item transparency verified against signed quote HMAC tokens (`scratch/exhaustive-qa-runner.mjs` Suite 3.1).",
+      "domain": "Vision & Core Principles",
+      "priority": "P1",
+      "surface": "Cross-Platform",
+      "status": "IMPLEMENTED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Line-item transparency verified against signed quote HMAC tokens (`scratch/exhaustive-qa-runner.mjs` Suite 3.1).",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-VIS-004",
+      "title": "Atomic concurrency conflict prevention on slot capacity (`apps/backend/src/tests/unit",
+      "description": "Atomic concurrency conflict prevention on slot capacity (`apps/backend/src/tests/unit.test.ts`).",
+      "domain": "Vision & Core Principles",
+      "priority": "P1",
+      "surface": "Cross-Platform",
+      "status": "IMPLEMENTED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Atomic concurrency conflict prevention on slot capacity (`apps/backend/src/tests/unit.test.ts`).",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-VIS-005",
+      "title": "Deterministic state machine enforcement  in `verify-stage-2",
+      "description": "Deterministic state machine enforcement (`CONFIRMED` -> `ASSIGNED` -> `EN_ROUTE` -> `ARRIVED` -> `IN_PROGRESS` -> `COMPLETED`) in `verify-stage-2.mjs`.",
+      "domain": "Vision & Core Principles",
+      "priority": "P1",
+      "surface": "Cross-Platform",
+      "status": "IMPLEMENTED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Deterministic state machine enforcement (`CONFIRMED` -> `ASSIGNED` -> `EN_ROUTE` -> `ARRIVED` -> `IN_PROGRESS` -> `COMPLETED`) in `verify-stage-2.mjs`.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-VIS-006",
+      "title": "Separation of Local MVP verification from production commercial release in `RELEASE_READINESS",
+      "description": "Separation of Local MVP verification from production commercial release in `RELEASE_READINESS.md`.",
+      "domain": "Vision & Core Principles",
+      "priority": "P1",
+      "surface": "Cross-Platform",
+      "status": "IMPLEMENTED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Separation of Local MVP verification from production commercial release in `RELEASE_READINESS.md`.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-UX-001",
+      "title": "Dark emerald `#083e3b` and mint `#10b981` brand palette rendered on mobile and web",
+      "description": "Dark emerald `#083e3b` and mint `#10b981` brand palette rendered on mobile and web.",
+      "domain": "User Experience & Design System",
+      "priority": "P1",
+      "surface": "Customer Mobile/Web",
+      "status": "VERIFIED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": true,
+        "deviceTested": true,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Dark emerald `#083e3b` and mint `#10b981` brand palette rendered on mobile and web.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "CDP Headless Chrome & Jest suite",
+      "evidenceRequirement": "Live screenshot artifact + console log",
+      "evidenceReferences": [
+        "evidence/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-UX-002",
+      "title": "Non-blocking Inter font family loading verified on Chrome DevTools network trace",
+      "description": "Non-blocking Inter font family loading verified on Chrome DevTools network trace.",
+      "domain": "User Experience & Design System",
+      "priority": "P1",
+      "surface": "Customer Mobile/Web",
+      "status": "VERIFIED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": true,
+        "deviceTested": true,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Non-blocking Inter font family loading verified on Chrome DevTools network trace.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "CDP Headless Chrome & Jest suite",
+      "evidenceRequirement": "Live screenshot artifact + console log",
+      "evidenceReferences": [
+        "evidence/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-UX-003",
+      "title": "Floating bottom cart bar displaying total item count and live subtotal",
+      "description": "Floating bottom cart bar displaying total item count and live subtotal.",
+      "domain": "User Experience & Design System",
+      "priority": "P1",
+      "surface": "Customer Mobile/Web",
+      "status": "VERIFIED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": true,
+        "deviceTested": true,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Floating bottom cart bar displaying total item count and live subtotal.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "CDP Headless Chrome & Jest suite",
+      "evidenceRequirement": "Live screenshot artifact + console log",
+      "evidenceReferences": [
+        "evidence/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-UX-004",
+      "title": "WCAG AA 4",
+      "description": "WCAG AA 4.5:1 text-to-background contrast tokens audited.",
+      "domain": "User Experience & Design System",
+      "priority": "P1",
+      "surface": "Customer Mobile/Web",
+      "status": "IMPLEMENTED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "WCAG AA 4.5:1 text-to-background contrast tokens audited.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-UX-005",
+      "title": "Minimum 44x44pt touch bounding targets verified on mobile layout",
+      "description": "Minimum 44x44pt touch bounding targets verified on mobile layout.",
+      "domain": "User Experience & Design System",
+      "priority": "P1",
+      "surface": "Customer Mobile/Web",
+      "status": "VERIFIED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": true,
+        "deviceTested": true,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Minimum 44x44pt touch bounding targets verified on mobile layout.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "CDP Headless Chrome & Jest suite",
+      "evidenceRequirement": "Live screenshot artifact + console log",
+      "evidenceReferences": [
+        "evidence/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-UX-006",
+      "title": "Tactile haptic feedback triggers on cart mutations with web fallback (`store",
+      "description": "Tactile haptic feedback triggers on cart mutations with web fallback (`store.test.ts`).",
+      "domain": "User Experience & Design System",
+      "priority": "P1",
+      "surface": "Customer Mobile/Web",
+      "status": "IMPLEMENTED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Tactile haptic feedback triggers on cart mutations with web fallback (`store.test.ts`).",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-UX-007",
+      "title": "Day/night visual legibility and dark mode elevation hierarchies",
+      "description": "Day/night visual legibility and dark mode elevation hierarchies.",
+      "domain": "User Experience & Design System",
+      "priority": "P1",
+      "surface": "Customer Mobile/Web",
+      "status": "VERIFIED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": true,
+        "deviceTested": true,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Day/night visual legibility and dark mode elevation hierarchies.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "CDP Headless Chrome & Jest suite",
+      "evidenceRequirement": "Live screenshot artifact + console log",
+      "evidenceReferences": [
+        "evidence/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-UX-008",
+      "title": "Toast feedback banners for network offline, cart updates, and booking confirmations",
+      "description": "Toast feedback banners for network offline, cart updates, and booking confirmations.",
+      "domain": "User Experience & Design System",
+      "priority": "P1",
+      "surface": "Customer Mobile/Web",
+      "status": "VERIFIED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": true,
+        "deviceTested": true,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Toast feedback banners for network offline, cart updates, and booking confirmations.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "CDP Headless Chrome & Jest suite",
+      "evidenceRequirement": "Live screenshot artifact + console log",
+      "evidenceReferences": [
+        "evidence/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-CUS-001",
+      "title": "Web frame-0 splash screen resolution with 500ms safety timeout",
+      "description": "Web frame-0 splash screen resolution with 500ms safety timeout.",
+      "domain": "Customer Application",
+      "priority": "P0",
+      "surface": "Customer Mobile/Web",
+      "status": "VERIFIED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": true,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Web frame-0 splash screen resolution with 500ms safety timeout.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "CDP Headless Chrome & Jest suite",
+      "evidenceRequirement": "Live screenshot artifact + console log",
+      "evidenceReferences": [
+        "evidence/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-CUS-002",
+      "title": "Dev test phone autofill  in non-production",
+      "description": "Dev test phone autofill (`+919999999999`) in non-production.",
+      "domain": "Customer Application",
+      "priority": "P0",
+      "surface": "Customer Mobile/Web",
+      "status": "VERIFIED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": true,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Dev test phone autofill (`+919999999999`) in non-production.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "CDP Headless Chrome & Jest suite",
+      "evidenceRequirement": "Live screenshot artifact + console log",
+      "evidenceReferences": [
+        "evidence/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-CUS-003",
+      "title": "Fast-path dev OTP  verifying in < 300ms without reCAPTCHA delays",
+      "description": "Fast-path dev OTP (`123456`) verifying in < 300ms without reCAPTCHA delays.",
+      "domain": "Customer Application",
+      "priority": "P0",
+      "surface": "Customer Mobile/Web",
+      "status": "VERIFIED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": true,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Fast-path dev OTP (`123456`) verifying in < 300ms without reCAPTCHA delays.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "CDP Headless Chrome & Jest suite",
+      "evidenceRequirement": "Live screenshot artifact + console log",
+      "evidenceReferences": [
+        "evidence/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-CUS-004",
+      "title": "Home service discovery catalogue with categories, hero banners, and service cards",
+      "description": "Home service discovery catalogue with categories, hero banners, and service cards.",
+      "domain": "Customer Application",
+      "priority": "P0",
+      "surface": "Customer Mobile/Web",
+      "status": "VERIFIED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": true,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Home service discovery catalogue with categories, hero banners, and service cards.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "CDP Headless Chrome & Jest suite",
+      "evidenceRequirement": "Live screenshot artifact + console log",
+      "evidenceReferences": [
+        "evidence/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-CUS-005",
+      "title": "Task option selector and add-on checkboxes with live subtotal updates",
+      "description": "Task option selector and add-on checkboxes with live subtotal updates.",
+      "domain": "Customer Application",
+      "priority": "P0",
+      "surface": "Customer Mobile/Web",
+      "status": "VERIFIED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": true,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Task option selector and add-on checkboxes with live subtotal updates.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "CDP Headless Chrome & Jest suite",
+      "evidenceRequirement": "Live screenshot artifact + console log",
+      "evidenceReferences": [
+        "evidence/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-CUS-006",
+      "title": "Cart quantity stepper  with persistent local storage rehydration",
+      "description": "Cart quantity stepper (+/-) with persistent local storage rehydration.",
+      "domain": "Customer Application",
+      "priority": "P0",
+      "surface": "Customer Mobile/Web",
+      "status": "VERIFIED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": true,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Cart quantity stepper (+/-) with persistent local storage rehydration.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "CDP Headless Chrome & Jest suite",
+      "evidenceRequirement": "Live screenshot artifact + console log",
+      "evidenceReferences": [
+        "evidence/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-CUS-007",
+      "title": "Gated community and society address selection within serviceable bounding boxes",
+      "description": "Gated community and society address selection within serviceable bounding boxes.",
+      "domain": "Customer Application",
+      "priority": "P0",
+      "surface": "Customer Mobile/Web",
+      "status": "VERIFIED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": true,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Gated community and society address selection within serviceable bounding boxes.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "CDP Headless Chrome & Jest suite",
+      "evidenceRequirement": "Live screenshot artifact + console log",
+      "evidenceReferences": [
+        "evidence/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-CUS-008",
+      "title": "Daylight availability slot picker",
+      "description": "Daylight availability slot picker (`09:00 - 12:00`, `12:00 - 15:00`, `15:00 - 18:00`).",
+      "domain": "Customer Application",
+      "priority": "P0",
+      "surface": "Customer Mobile/Web",
+      "status": "VERIFIED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": true,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Daylight availability slot picker (`09:00 - 12:00`, `12:00 - 15:00`, `15:00 - 18:00`).",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "CDP Headless Chrome & Jest suite",
+      "evidenceRequirement": "Live screenshot artifact + console log",
+      "evidenceReferences": [
+        "evidence/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-CUS-009",
+      "title": "Cryptographic quote calculation with server-signed HMAC token",
+      "description": "Cryptographic quote calculation with server-signed HMAC token (`/v1/quotes`).",
+      "domain": "Customer Application",
+      "priority": "P0",
+      "surface": "Customer Mobile/Web",
+      "status": "IMPLEMENTED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Cryptographic quote calculation with server-signed HMAC token (`/v1/quotes`).",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-CUS-010",
+      "title": "Checkout review screen rendering line-item charges, discounts, and total",
+      "description": "Checkout review screen rendering line-item charges, discounts, and total.",
+      "domain": "Customer Application",
+      "priority": "P0",
+      "surface": "Customer Mobile/Web",
+      "status": "VERIFIED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": true,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Checkout review screen rendering line-item charges, discounts, and total.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "CDP Headless Chrome & Jest suite",
+      "evidenceRequirement": "Live screenshot artifact + console log",
+      "evidenceReferences": [
+        "evidence/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-CUS-011",
+      "title": "Checkout integration with test-mode script loading and callback handling",
+      "description": "Checkout integration with test-mode script loading and callback handling.",
+      "domain": "Customer Application",
+      "priority": "P0",
+      "surface": "Customer Mobile/Web",
+      "status": "VERIFIED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": true,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Checkout integration with test-mode script loading and callback handling.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "CDP Headless Chrome & Jest suite",
+      "evidenceRequirement": "Live screenshot artifact + console log",
+      "evidenceReferences": [
+        "evidence/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-CUS-012",
+      "title": "Dual-OTP handover: `startOtp` check-in and `endOtp` check-out (`verify-stage-2",
+      "description": "Dual-OTP handover: `startOtp` check-in and `endOtp` check-out (`verify-stage-2.mjs`).",
+      "domain": "Customer Application",
+      "priority": "P0",
+      "surface": "Customer Mobile/Web",
+      "status": "IMPLEMENTED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Dual-OTP handover: `startOtp` check-in and `endOtp` check-out (`verify-stage-2.mjs`).",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-CUS-013",
+      "title": "On-site duration extension with pro-rated pricing recalculation (`verify-stage-3",
+      "description": "On-site duration extension with pro-rated pricing recalculation (`verify-stage-3.mjs`).",
+      "domain": "Customer Application",
+      "priority": "P0",
+      "surface": "Customer Mobile/Web",
+      "status": "IMPLEMENTED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "On-site duration extension with pro-rated pricing recalculation (`verify-stage-3.mjs`).",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-CUS-014",
+      "title": "Multi-visit pass balance banner, visit deduction, and cancellation rollback verified in live browser UI (`zoassist-plans-verified",
+      "description": "Multi-visit pass balance banner, visit deduction, and cancellation rollback verified in live browser UI (`zoassist-plans-verified.png`, `verify-pass-redemption-lifecycle.mjs`).",
+      "domain": "Customer Application",
+      "priority": "P0",
+      "surface": "Customer Mobile/Web",
+      "status": "VERIFIED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": true,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Multi-visit pass balance banner, visit deduction, and cancellation rollback verified in live browser UI (`zoassist-plans-verified.png`, `verify-pass-redemption-lifecycle.mjs`).",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "CDP Headless Chrome & Jest suite",
+      "evidenceRequirement": "Live screenshot artifact + console log",
+      "evidenceReferences": [
+        "evidence/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-CUS-015",
+      "title": "Live map partner tracking radar with bearing rotation and speed display",
+      "description": "Live map partner tracking radar with bearing rotation and speed display.",
+      "domain": "Customer Application",
+      "priority": "P0",
+      "surface": "Customer Mobile/Web",
+      "status": "VERIFIED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": true,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Live map partner tracking radar with bearing rotation and speed display.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "CDP Headless Chrome & Jest suite",
+      "evidenceRequirement": "Live screenshot artifact + console log",
+      "evidenceReferences": [
+        "evidence/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-CUS-016",
+      "title": "Review submission gated to COMPLETED bookings; rejects others 422",
+      "description": "Review submission gated to COMPLETED bookings; rejects others 422.",
+      "domain": "Customer Application",
+      "priority": "P0",
+      "surface": "Customer Mobile/Web",
+      "status": "IMPLEMENTED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Review submission gated to COMPLETED bookings; rejects others 422.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-CUS-017",
+      "title": "Multi-profile household member selection and profile switching",
+      "description": "Multi-profile household member selection and profile switching (`/v1/auth/household`).",
+      "domain": "Customer Application",
+      "priority": "P0",
+      "surface": "Customer Mobile/Web",
+      "status": "IMPLEMENTED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Multi-profile household member selection and profile switching (`/v1/auth/household`).",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-CUS-018",
+      "title": "In-app customer support ticket submission with category, real booking link, and automated triage workflow verified in live browser UI (`zoassist-support-verified",
+      "description": "In-app customer support ticket submission with category, real booking link, and automated triage workflow verified in live browser UI (`zoassist-support-verified.png`).",
+      "domain": "Customer Application",
+      "priority": "P0",
+      "surface": "Customer Mobile/Web",
+      "status": "VERIFIED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": true,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "In-app customer support ticket submission with category, real booking link, and automated triage workflow verified in live browser UI (`zoassist-support-verified.png`).",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "CDP Headless Chrome & Jest suite",
+      "evidenceRequirement": "Live screenshot artifact + console log",
+      "evidenceReferences": [
+        "evidence/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-PAR-001",
+      "title": "Partner registration and KYC document upload endpoints",
+      "description": "Partner registration and KYC document upload endpoints (`/v1/partner/register`).",
+      "domain": "Partner Specialist Workflows",
+      "priority": "P0",
+      "surface": "Partner Mobile",
+      "status": "IMPLEMENTED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Partner registration and KYC document upload endpoints (`/v1/partner/register`).",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-PAR-002",
+      "title": "Background verification status checking",
+      "description": "Background verification status checking (`PENDING`, `APPROVED`, `REJECTED`).",
+      "domain": "Partner Specialist Workflows",
+      "priority": "P0",
+      "surface": "Partner Mobile",
+      "status": "IMPLEMENTED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Background verification status checking (`PENDING`, `APPROVED`, `REJECTED`).",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-PAR-003",
+      "title": "Partner online/offline duty shift toggle with active in-progress job protection  verified live in specialist dashboard (`apps/mobile/app/partner/dashboard",
+      "description": "Partner online/offline duty shift toggle with active in-progress job protection (409 Conflict) verified live in specialist dashboard (`apps/mobile/app/partner/dashboard.tsx`, `zoassist-partner-dashboard-live.png`).",
+      "domain": "Partner Specialist Workflows",
+      "priority": "P0",
+      "surface": "Partner Mobile",
+      "status": "VERIFIED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": true,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Partner online/offline duty shift toggle with active in-progress job protection (409 Conflict) verified live in specialist dashboard (`apps/mobile/app/partner/dashboard.tsx`, `zoassist-partner-dashboard-live.png`).",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "CDP Headless Chrome & Jest suite",
+      "evidenceRequirement": "Live screenshot artifact + console log",
+      "evidenceReferences": [
+        "evidence/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-PAR-004",
+      "title": "Specialist earnings breakdown: 80% revenue split, extensions, incentives, and 1% Section 194-O TDS withholding verified live in earnings screen (`apps/mobile/app/partner/earnings",
+      "description": "Specialist earnings breakdown: 80% revenue split, extensions, incentives, and 1% Section 194-O TDS withholding verified live in earnings screen (`apps/mobile/app/partner/earnings.tsx`, `zoassist-partner-earnings.png`).",
+      "domain": "Partner Specialist Workflows",
+      "priority": "P0",
+      "surface": "Partner Mobile",
+      "status": "VERIFIED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": true,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Specialist earnings breakdown: 80% revenue split, extensions, incentives, and 1% Section 194-O TDS withholding verified live in earnings screen (`apps/mobile/app/partner/earnings.tsx`, `zoassist-partner-earnings.png`).",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "CDP Headless Chrome & Jest suite",
+      "evidenceRequirement": "Live screenshot artifact + console log",
+      "evidenceReferences": [
+        "evidence/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-PAR-005",
+      "title": "45-second dispatch offer countdown modal with circular SVG urgency timer, masked locality, and accept/reject actions verified live via Jest and UI (`apps/mobile/src/ui/PartnerAcceptanceModal",
+      "description": "45-second dispatch offer countdown modal with circular SVG urgency timer, masked locality, and accept/reject actions verified live via Jest and UI (`apps/mobile/src/ui/PartnerAcceptanceModal.tsx`, `partner-acceptance.test.tsx`).",
+      "domain": "Partner Specialist Workflows",
+      "priority": "P0",
+      "surface": "Partner Mobile",
+      "status": "VERIFIED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": true,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "45-second dispatch offer countdown modal with circular SVG urgency timer, masked locality, and accept/reject actions verified live via Jest and UI (`apps/mobile/src/ui/PartnerAcceptanceModal.tsx`, `partner-acceptance.test.tsx`).",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "CDP Headless Chrome & Jest suite",
+      "evidenceRequirement": "Live screenshot artifact + console log",
+      "evidenceReferences": [
+        "evidence/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-PAR-006",
+      "title": "Step-by-step trip state transitions  and external GPS navigation launcher verified live (`apps/mobile/app/partner/active-job",
+      "description": "Step-by-step trip state transitions (`ACCEPTED` -> `EN_ROUTE` -> `ARRIVED`) and external GPS navigation launcher verified live (`apps/mobile/app/partner/active-job.tsx`, `zoassist-partner-active-job.png`).",
+      "domain": "Partner Specialist Workflows",
+      "priority": "P0",
+      "surface": "Partner Mobile",
+      "status": "VERIFIED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": true,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Step-by-step trip state transitions (`ACCEPTED` -> `EN_ROUTE` -> `ARRIVED`) and external GPS navigation launcher verified live (`apps/mobile/app/partner/active-job.tsx`, `zoassist-partner-active-job.png`).",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "CDP Headless Chrome & Jest suite",
+      "evidenceRequirement": "Live screenshot artifact + console log",
+      "evidenceReferences": [
+        "evidence/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-PAR-007",
+      "title": "Telemetry emission with bearing  and speed",
+      "description": "Telemetry emission with bearing (0-360) and speed (0-150 km/h) (`/v1/partner/location`).",
+      "domain": "Partner Specialist Workflows",
+      "priority": "P0",
+      "surface": "Partner Mobile",
+      "status": "IMPLEMENTED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Telemetry emission with bearing (0-360) and speed (0-150 km/h) (`/v1/partner/location`).",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-PAR-008",
+      "title": "Customer check-in Start-OTP verification with 5-attempt brute-force lockout and doorstep address unmasking (`apps/mobile/app/partner/active-job",
+      "description": "Customer check-in Start-OTP verification with 5-attempt brute-force lockout and doorstep address unmasking (`apps/mobile/app/partner/active-job.tsx`, `zoassist-partner-active-job.png`).",
+      "domain": "Partner Specialist Workflows",
+      "priority": "P0",
+      "surface": "Partner Mobile",
+      "status": "VERIFIED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": true,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Customer check-in Start-OTP verification with 5-attempt brute-force lockout and doorstep address unmasking (`apps/mobile/app/partner/active-job.tsx`, `zoassist-partner-active-job.png`).",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "CDP Headless Chrome & Jest suite",
+      "evidenceRequirement": "Live screenshot artifact + console log",
+      "evidenceReferences": [
+        "evidence/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-PAR-009",
+      "title": "Customer check-out End-OTP verification with GPS session shutdown and net payout crediting (`apps/mobile/app/partner/active-job",
+      "description": "Customer check-out End-OTP verification with GPS session shutdown and net payout crediting (`apps/mobile/app/partner/active-job.tsx`).",
+      "domain": "Partner Specialist Workflows",
+      "priority": "P0",
+      "surface": "Partner Mobile",
+      "status": "VERIFIED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": true,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Customer check-out End-OTP verification with GPS session shutdown and net payout crediting (`apps/mobile/app/partner/active-job.tsx`).",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "CDP Headless Chrome & Jest suite",
+      "evidenceRequirement": "Live screenshot artifact + console log",
+      "evidenceReferences": [
+        "evidence/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-PAR-010",
+      "title": "Specialist job details modal stripping customer OTP codes and doorstep address privacy guard prior to arrival (`apps/mobile/app/partner/active-job",
+      "description": "Specialist job details modal stripping customer OTP codes and doorstep address privacy guard prior to arrival (`apps/mobile/app/partner/active-job.tsx`).",
+      "domain": "Partner Specialist Workflows",
+      "priority": "P0",
+      "surface": "Partner Mobile",
+      "status": "VERIFIED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": true,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Specialist job details modal stripping customer OTP codes and doorstep address privacy guard prior to arrival (`apps/mobile/app/partner/active-job.tsx`).",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "CDP Headless Chrome & Jest suite",
+      "evidenceRequirement": "Live screenshot artifact + console log",
+      "evidenceReferences": [
+        "evidence/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-ADM-001",
+      "title": "Unified operations portal at `/admin/` with real-time overview metrics verified via Chrome DevTools (`zoassist-admin-portal-verified",
+      "description": "Unified operations portal at `/admin/` with real-time overview metrics verified via Chrome DevTools (`zoassist-admin-portal-verified.png`).",
+      "domain": "Admin Operations Portal",
+      "priority": "P1",
+      "surface": "Admin Portal",
+      "status": "VERIFIED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": true,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Unified operations portal at `/admin/` with real-time overview metrics verified via Chrome DevTools (`zoassist-admin-portal-verified.png`).",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "CDP Headless Chrome & Jest suite",
+      "evidenceRequirement": "Live screenshot artifact + console log",
+      "evidenceReferences": [
+        "evidence/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-ADM-002",
+      "title": "RBAC matrix with 8 roles and 20+ granular permissions",
+      "description": "RBAC matrix with 8 roles and 20+ granular permissions (`/v1/admin/rbac/permissions`).",
+      "domain": "Admin Operations Portal",
+      "priority": "P1",
+      "surface": "Admin Portal",
+      "status": "IMPLEMENTED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "RBAC matrix with 8 roles and 20+ granular permissions (`/v1/admin/rbac/permissions`).",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-ADM-003",
+      "title": "Live Bookings management table  verified in browser UI (`zoassist-admin-portal-verified",
+      "description": "Live Bookings management table (20 rows) verified in browser UI (`zoassist-admin-portal-verified.png`).",
+      "domain": "Admin Operations Portal",
+      "priority": "P1",
+      "surface": "Admin Portal",
+      "status": "VERIFIED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": true,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Live Bookings management table (20 rows) verified in browser UI (`zoassist-admin-portal-verified.png`).",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "CDP Headless Chrome & Jest suite",
+      "evidenceRequirement": "Live screenshot artifact + console log",
+      "evidenceReferences": [
+        "evidence/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-ADM-004",
+      "title": "Service catalogue price modifiers and add-on management table  verified in browser UI (`zoassist-admin-portal-verified",
+      "description": "Service catalogue price modifiers and add-on management table (10 services) verified in browser UI (`zoassist-admin-portal-verified.png`).",
+      "domain": "Admin Operations Portal",
+      "priority": "P1",
+      "surface": "Admin Portal",
+      "status": "IMPLEMENTED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Service catalogue price modifiers and add-on management table (10 services) verified in browser UI (`zoassist-admin-portal-verified.png`).",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "CDP Headless Chrome & Jest suite",
+      "evidenceRequirement": "Live screenshot artifact + console log",
+      "evidenceReferences": [
+        "evidence/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-ADM-005",
+      "title": "Service area management with bounding boxes verified in browser UI (`zoassist-admin-portal-verified",
+      "description": "Service area management with bounding boxes verified in browser UI (`zoassist-admin-portal-verified.png`).",
+      "domain": "Admin Operations Portal",
+      "priority": "P1",
+      "surface": "Admin Portal",
+      "status": "VERIFIED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": true,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Service area management with bounding boxes verified in browser UI (`zoassist-admin-portal-verified.png`).",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "CDP Headless Chrome & Jest suite",
+      "evidenceRequirement": "Live screenshot artifact + console log",
+      "evidenceReferences": [
+        "evidence/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-ADM-006",
+      "title": "Coupon engine campaign management with usage limits",
+      "description": "Coupon engine campaign management with usage limits (`/v1/admin/coupons`).",
+      "domain": "Admin Operations Portal",
+      "priority": "P1",
+      "surface": "Admin Portal",
+      "status": "IMPLEMENTED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Coupon engine campaign management with usage limits (`/v1/admin/coupons`).",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-ADM-007",
+      "title": "Multi-visit pass creation and validity configuration",
+      "description": "Multi-visit pass creation and validity configuration (`/v1/admin/packs`).",
+      "domain": "Admin Operations Portal",
+      "priority": "P1",
+      "surface": "Admin Portal",
+      "status": "IMPLEMENTED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Multi-visit pass creation and validity configuration (`/v1/admin/packs`).",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-ADM-008",
+      "title": "Finance summary with refund triggers and reconciliation status",
+      "description": "Finance summary with refund triggers and reconciliation status (`/v1/admin/finance/summary`).",
+      "domain": "Admin Operations Portal",
+      "priority": "P1",
+      "surface": "Admin Portal",
+      "status": "IMPLEMENTED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Finance summary with refund triggers and reconciliation status (`/v1/admin/finance/summary`).",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-ADM-009",
+      "title": "Customer support ticket dispatch and status resolution",
+      "description": "Customer support ticket dispatch and status resolution (`/v1/admin/support/tickets`).",
+      "domain": "Admin Operations Portal",
+      "priority": "P1",
+      "surface": "Admin Portal",
+      "status": "IMPLEMENTED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Customer support ticket dispatch and status resolution (`/v1/admin/support/tickets`).",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-ADM-010",
+      "title": "Tamper-evident audit log browser showing operator actions",
+      "description": "Tamper-evident audit log browser showing operator actions (`/v1/admin/audit-logs`).",
+      "domain": "Admin Operations Portal",
+      "priority": "P1",
+      "surface": "Admin Portal",
+      "status": "VERIFIED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": true,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Tamper-evident audit log browser showing operator actions (`/v1/admin/audit-logs`).",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "CDP Headless Chrome & Jest suite",
+      "evidenceRequirement": "Live screenshot artifact + console log",
+      "evidenceReferences": [
+        "evidence/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-MAP-001",
+      "title": "Slippy map tile rendering with OpenStreetMap/Carto retina fallback",
+      "description": "Slippy map tile rendering with OpenStreetMap/Carto retina fallback.",
+      "domain": "Maps & Location Architecture",
+      "priority": "P0",
+      "surface": "Cross-Platform",
+      "status": "VERIFIED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": true,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Slippy map tile rendering with OpenStreetMap/Carto retina fallback.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "CDP Headless Chrome & Jest suite",
+      "evidenceRequirement": "Live screenshot artifact + console log",
+      "evidenceReferences": [
+        "evidence/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-MAP-002",
+      "title": "Deterministic map tile subdomain rotation  with provider abstraction",
+      "description": "Deterministic map tile subdomain rotation (`a`, `b`, `c`) with provider abstraction.",
+      "domain": "Maps & Location Architecture",
+      "priority": "P0",
+      "surface": "Cross-Platform",
+      "status": "IMPLEMENTED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Deterministic map tile subdomain rotation (`a`, `b`, `c`) with provider abstraction.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-MAP-003",
+      "title": "External navigation launcher",
+      "description": "External navigation launcher (Google Maps, Apple Maps intent).",
+      "domain": "Maps & Location Architecture",
+      "priority": "P0",
+      "surface": "Cross-Platform",
+      "status": "VERIFIED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": true,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "External navigation launcher (Google Maps, Apple Maps intent).",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "CDP Headless Chrome & Jest suite",
+      "evidenceRequirement": "Live screenshot artifact + console log",
+      "evidenceReferences": [
+        "evidence/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-MAP-004",
+      "title": "Partner bearing and speed validation rejecting malformed coordinates",
+      "description": "Partner bearing and speed validation rejecting malformed coordinates.",
+      "domain": "Maps & Location Architecture",
+      "priority": "P0",
+      "surface": "Cross-Platform",
+      "status": "IMPLEMENTED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Partner bearing and speed validation rejecting malformed coordinates.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-MAP-005",
+      "title": "Bounding box polygon containment checks",
+      "description": "Bounding box polygon containment checks (`isInsideBoundingBox`).",
+      "domain": "Maps & Location Architecture",
+      "priority": "P0",
+      "surface": "Cross-Platform",
+      "status": "IMPLEMENTED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Bounding box polygon containment checks (`isInsideBoundingBox`).",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-MAP-006",
+      "title": "Concentric distance ring expansion for specialist dispatch",
+      "description": "Concentric distance ring expansion for specialist dispatch (3km, 7km, 15km).",
+      "domain": "Maps & Location Architecture",
+      "priority": "P0",
+      "surface": "Cross-Platform",
+      "status": "IMPLEMENTED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Concentric distance ring expansion for specialist dispatch (3km, 7km, 15km).",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-MAP-007",
+      "title": "Ephemeral GPS session lifecycle auto-expiring after 2 hours or job completion",
+      "description": "Ephemeral GPS session lifecycle auto-expiring after 2 hours or job completion.",
+      "domain": "Maps & Location Architecture",
+      "priority": "P0",
+      "surface": "Cross-Platform",
+      "status": "IMPLEMENTED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Ephemeral GPS session lifecycle auto-expiring after 2 hours or job completion.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-API-001",
+      "title": "Fail-fast boot environment variable validation (`verify-step-1",
+      "description": "Fail-fast boot environment variable validation (`verify-step-1.mjs`).",
+      "domain": "Platform Services & API",
+      "priority": "P0",
+      "surface": "Backend",
+      "status": "VERIFIED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Fail-fast boot environment variable validation (`verify-step-1.mjs`).",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-API-002",
+      "title": "System health endpoint returning DB state, uptime, version",
+      "description": "System health endpoint returning DB state, uptime, version (`GET /v1/health`).",
+      "domain": "Platform Services & API",
+      "priority": "P0",
+      "surface": "Backend",
+      "status": "VERIFIED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "System health endpoint returning DB state, uptime, version (`GET /v1/health`).",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-API-003",
+      "title": "Timing-safe admin API key comparison preventing timing side-channels (`verify-step-2a",
+      "description": "Timing-safe admin API key comparison preventing timing side-channels (`verify-step-2a.mjs`).",
+      "domain": "Platform Services & API",
+      "priority": "P0",
+      "surface": "Backend",
+      "status": "VERIFIED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Timing-safe admin API key comparison preventing timing side-channels (`verify-step-2a.mjs`).",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-API-004",
+      "title": "Firebase phone identity verification binding UID to phone (`verify-step-2b",
+      "description": "Firebase phone identity verification binding UID to phone (`verify-step-2b.mjs`).",
+      "domain": "Platform Services & API",
+      "priority": "P0",
+      "surface": "Backend",
+      "status": "VERIFIED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Firebase phone identity verification binding UID to phone (`verify-step-2b.mjs`).",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-API-005",
+      "title": "CORS whitelist with 24-hour preflight cache header",
+      "description": "CORS whitelist with 24-hour preflight cache header (`maxAge: 86400`).",
+      "domain": "Platform Services & API",
+      "priority": "P0",
+      "surface": "Backend",
+      "status": "VERIFIED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "CORS whitelist with 24-hour preflight cache header (`maxAge: 86400`).",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-API-006",
+      "title": "API rate limiting excluding browser preflight OPTIONS requests",
+      "description": "API rate limiting excluding browser preflight OPTIONS requests.",
+      "domain": "Platform Services & API",
+      "priority": "P0",
+      "surface": "Backend",
+      "status": "VERIFIED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "API rate limiting excluding browser preflight OPTIONS requests.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-API-007",
+      "title": "Cryptographic HMAC quote token signing with 15-minute TTL",
+      "description": "Cryptographic HMAC quote token signing with 15-minute TTL.",
+      "domain": "Platform Services & API",
+      "priority": "P0",
+      "surface": "Backend",
+      "status": "VERIFIED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Cryptographic HMAC quote token signing with 15-minute TTL.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-API-008",
+      "title": "Society polygon geofencing preventing out-of-area order submission",
+      "description": "Society polygon geofencing preventing out-of-area order submission.",
+      "domain": "Platform Services & API",
+      "priority": "P0",
+      "surface": "Backend",
+      "status": "VERIFIED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Society polygon geofencing preventing out-of-area order submission.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-API-009",
+      "title": "Webhook idempotency and orphan payment reconciliation (`verify-stage-6",
+      "description": "Webhook idempotency and orphan payment reconciliation (`verify-stage-6.mjs`).",
+      "domain": "Platform Services & API",
+      "priority": "P0",
+      "surface": "Backend",
+      "status": "VERIFIED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Webhook idempotency and orphan payment reconciliation (`verify-stage-6.mjs`).",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-API-010",
+      "title": "Ring-based candidate scoring and atomic assignment record creation",
+      "description": "Ring-based candidate scoring and atomic assignment record creation.",
+      "domain": "Platform Services & API",
+      "priority": "P0",
+      "surface": "Backend",
+      "status": "VERIFIED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Ring-based candidate scoring and atomic assignment record creation.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-DAT-001",
+      "title": "Mongoose schema definitions for `Booking`, `Assignment`, `UserProfile`, `ServiceArea`",
+      "description": "Mongoose schema definitions for `Booking`, `Assignment`, `UserProfile`, `ServiceArea`.",
+      "domain": "Data Models & Persistence",
+      "priority": "P0",
+      "surface": "Backend",
+      "status": "VERIFIED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Mongoose schema definitions for `Booking`, `Assignment`, `UserProfile`, `ServiceArea`.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-DAT-002",
+      "title": "Compound index on `bookings` for rapid history queries",
+      "description": "Compound index on `bookings(customerUid, createdAt)` for rapid history queries.",
+      "domain": "Data Models & Persistence",
+      "priority": "P0",
+      "surface": "Backend",
+      "status": "VERIFIED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Compound index on `bookings(customerUid, createdAt)` for rapid history queries.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-DAT-003",
+      "title": "Geospatial 2dsphere index on partner coordinates for proximity queries",
+      "description": "Geospatial 2dsphere index on partner coordinates for proximity queries.",
+      "domain": "Data Models & Persistence",
+      "priority": "P0",
+      "surface": "Backend",
+      "status": "VERIFIED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Geospatial 2dsphere index on partner coordinates for proximity queries.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-DAT-004",
+      "title": "Atomic slot reservation increment with negative rollback on checkout abort",
+      "description": "Atomic slot reservation increment with negative rollback on checkout abort.",
+      "domain": "Data Models & Persistence",
+      "priority": "P0",
+      "surface": "Backend",
+      "status": "VERIFIED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Atomic slot reservation increment with negative rollback on checkout abort.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-DAT-005",
+      "title": "Monotonic sequence generation for customer booking IDs",
+      "description": "Monotonic sequence generation for customer booking IDs (`ZA-XXXX`).",
+      "domain": "Data Models & Persistence",
+      "priority": "P0",
+      "surface": "Backend",
+      "status": "VERIFIED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Monotonic sequence generation for customer booking IDs (`ZA-XXXX`).",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-DAT-006",
+      "title": "Soft deletion and tamper-evident audit history on status changes",
+      "description": "Soft deletion and tamper-evident audit history on status changes.",
+      "domain": "Data Models & Persistence",
+      "priority": "P0",
+      "surface": "Backend",
+      "status": "VERIFIED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Soft deletion and tamper-evident audit history on status changes.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-DAT-007",
+      "title": "Zero-loss migration seed scripts populating 10 services and 6 service areas",
+      "description": "Zero-loss migration seed scripts populating 10 services and 6 service areas.",
+      "domain": "Data Models & Persistence",
+      "priority": "P0",
+      "surface": "Backend",
+      "status": "VERIFIED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Zero-loss migration seed scripts populating 10 services and 6 service areas.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-DAT-008",
+      "title": "MongoDB connection pooling with auto-reconnect and error logging",
+      "description": "MongoDB connection pooling with auto-reconnect and error logging.",
+      "domain": "Data Models & Persistence",
+      "priority": "P0",
+      "surface": "Backend",
+      "status": "VERIFIED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "MongoDB connection pooling with auto-reconnect and error logging.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-PAY-001",
+      "title": "Razorpay checkout modal loading and response event listeners",
+      "description": "Razorpay checkout modal loading and response event listeners.",
+      "domain": "Commercial Systems & Payments",
+      "priority": "P0",
+      "surface": "Backend / Gateway",
+      "status": "VERIFIED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": true,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Razorpay checkout modal loading and response event listeners.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "CDP Headless Chrome & Jest suite",
+      "evidenceRequirement": "Live screenshot artifact + console log",
+      "evidenceReferences": [
+        "evidence/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-PAY-003",
+      "title": "Live Razorpay production merchant keys",
+      "description": "Live Razorpay production merchant keys (`GATE-2` human authorization required).",
+      "domain": "Commercial Systems & Payments",
+      "priority": "P0",
+      "surface": "Backend / Gateway",
+      "status": "BLOCKED",
+      "verificationLevels": {
+        "implemented": false,
+        "unitTested": false,
+        "apiTested": false,
+        "integrationTested": false,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": false,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Live Razorpay production merchant keys (`GATE-2` human authorization required).",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": "Production credentials / merchant gate signoff",
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-PAY-004",
+      "title": "Live payment collection across UPI, Net Banking, and Cards",
+      "description": "Live payment collection across UPI, Net Banking, and Cards (`GATE-2` human authorization required).",
+      "domain": "Commercial Systems & Payments",
+      "priority": "P0",
+      "surface": "Backend / Gateway",
+      "status": "BLOCKED",
+      "verificationLevels": {
+        "implemented": false,
+        "unitTested": false,
+        "apiTested": false,
+        "integrationTested": false,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": false,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Live payment collection across UPI, Net Banking, and Cards (`GATE-2` human authorization required).",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": "Production credentials / merchant gate signoff",
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-PAY-008",
+      "title": "Tax invoice generation with line-item GST calculations",
+      "description": "Tax invoice generation with line-item GST calculations.",
+      "domain": "Commercial Systems & Payments",
+      "priority": "P0",
+      "surface": "Backend / Gateway",
+      "status": "IMPLEMENTED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Tax invoice generation with line-item GST calculations.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-SEC-001",
+      "title": "OWASP API Security Top 10 compliance — Audit Finding `PAY-01`  CLOSED in R2; `PAY-04`  CLOSED on /verify & /reconcile in R2; `PAY-09`  CLOSED on /reconcile in R2 ; `QTE-01`  CLOSED in R3; `QTE-02`  CLOSED in R4; `QTE-03`  CLOSED in R4; `QTE-04`  CLOSED in R4; `QTE-06`  CLOSED in R4; `QTE-07`  CLOSED in R4; `QTE-08`  CLOSED in R4; `PAY-03`  CLOSED in R5; `PAY-07` & `PAY-08`  CLOSED in R6; `PAY-11`  CLOSED in R5/R6; `AUTH-09`  CLOSED in TSK-056",
+      "description": "OWASP API Security Top 10 compliance — Audit Finding `PAY-01` (Payment signature replay across bookings) CLOSED in R2; `PAY-04` (No amount verification) CLOSED on /verify & /reconcile in R2; `PAY-09` (Confirmation without payment) CLOSED on /reconcile in R2 (admin path in R8); `QTE-01` (Broken Function Level Auth on free passes) CLOSED in R3; `QTE-02` (Item substitution tampering) CLOSED in R4; `QTE-03` (Quote replay) CLOSED in R4; `QTE-04` (Unrecorded coupon omission) CLOSED in R4; `QTE-06` (Anonymous pass leakage) CLOSED in R4; `QTE-07` (Unscoped idempotency keys) CLOSED in R4; `QTE-08` (Service area GPS spoofing) CLOSED in R4; `PAY-03` (Webhook idempotency and replay) CLOSED in R5; `PAY-07` & `PAY-08` (Deceptive cancellation & real refund execution) CLOSED in R6; `PAY-11` (Payment-booking entity linkage) CLOSED in R5/R6; `AUTH-09` (Broken Object Property Auth: client header role override) CLOSED in TSK-056.",
+      "domain": "Security Controls & Integrity",
+      "priority": "P0",
+      "surface": "Backend / Admin",
+      "status": "IMPLEMENTED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "OWASP API Security Top 10 compliance — Audit Finding `PAY-01` (Payment signature replay across bookings) CLOSED in R2; `PAY-04` (No amount verification) CLOSED on /verify & /reconcile in R2; `PAY-09` (Confirmation without payment) CLOSED on /reconcile in R2 (admin path in R8); `QTE-01` (Broken Function Level Auth on free passes) CLOSED in R3; `QTE-02` (Item substitution tampering) CLOSED in R4; `QTE-03` (Quote replay) CLOSED in R4; `QTE-04` (Unrecorded coupon omission) CLOSED in R4; `QTE-06` (Anonymous pass leakage) CLOSED in R4; `QTE-07` (Unscoped idempotency keys) CLOSED in R4; `QTE-08` (Service area GPS spoofing) CLOSED in R4; `PAY-03` (Webhook idempotency and replay) CLOSED in R5; `PAY-07` & `PAY-08` (Deceptive cancellation & real refund execution) CLOSED in R6; `PAY-11` (Payment-booking entity linkage) CLOSED in R5/R6; `AUTH-09` (Broken Object Property Auth: client header role override) CLOSED in TSK-056.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-SEC-004",
+      "title": "Fail-closed authorization middleware  — Audit Findings `AUTH-06`  and `AUTH-09`",
+      "description": "Fail-closed authorization middleware (`requireAuth`, `requireRole`) — Audit Findings `AUTH-06` (fail-closed revocation via R9 commit `0c1be85`) and `AUTH-09` (admin role elevation via header closed via TSK-056).",
+      "domain": "Security Controls & Integrity",
+      "priority": "P0",
+      "surface": "Backend / Admin",
+      "status": "IMPLEMENTED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Fail-closed authorization middleware (`requireAuth`, `requireRole`) — Audit Findings `AUTH-06` (fail-closed revocation via R9 commit `0c1be85`) and `AUTH-09` (admin role elevation via header closed via TSK-056).",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-SEC-005",
+      "title": "SQL/NoSQL injection prevention via Mongoose typed queries and Zod schemas",
+      "description": "SQL/NoSQL injection prevention via Mongoose typed queries and Zod schemas.",
+      "domain": "Security Controls & Integrity",
+      "priority": "P0",
+      "surface": "Backend / Admin",
+      "status": "IMPLEMENTED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "SQL/NoSQL injection prevention via Mongoose typed queries and Zod schemas.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-SEC-006",
+      "title": "Cross-Site Scripting  sanitization on address and special instruction inputs, and complete stored XSS elimination in admin portal tables via `escapeHtml`",
+      "description": "Cross-Site Scripting (XSS) sanitization on address and special instruction inputs, and complete stored XSS elimination in admin portal tables via `escapeHtml` (`TASK-FB-02`, commit `e8bd26f`).",
+      "domain": "Security Controls & Integrity",
+      "priority": "P0",
+      "surface": "Backend / Admin",
+      "status": "IMPLEMENTED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Cross-Site Scripting (XSS) sanitization on address and special instruction inputs, and complete stored XSS elimination in admin portal tables via `escapeHtml` (`TASK-FB-02`, commit `e8bd26f`).",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-SEC-007",
+      "title": "HTTP Security Headers",
+      "description": "HTTP Security Headers (Helmet, Content-Security-Policy with specific whitelist, HSTS).",
+      "domain": "Security Controls & Integrity",
+      "priority": "P0",
+      "surface": "Backend / Admin",
+      "status": "IMPLEMENTED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "HTTP Security Headers (Helmet, Content-Security-Policy with specific whitelist, HSTS).",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-SEC-008",
+      "title": "Token revocation and session expiration on remote logout — Audit Findings `AUTH-06`  and `AUTH-07`  closed in R9 commit `0c1be85`",
+      "description": "Token revocation and session expiration on remote logout — Audit Findings `AUTH-06` (fail-closed revocation) and `AUTH-07` (bounded session lifetime) closed in R9 commit `0c1be85`.",
+      "domain": "Security Controls & Integrity",
+      "priority": "P0",
+      "surface": "Backend / Admin",
+      "status": "IMPLEMENTED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Token revocation and session expiration on remote logout — Audit Findings `AUTH-06` (fail-closed revocation) and `AUTH-07` (bounded session lifetime) closed in R9 commit `0c1be85`.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-SEC-009",
+      "title": "Least-privilege database role scoping",
+      "description": "Least-privilege database role scoping.",
+      "domain": "Security Controls & Integrity",
+      "priority": "P0",
+      "surface": "Backend / Admin",
+      "status": "IMPLEMENTED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Least-privilege database role scoping.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-SEC-010",
+      "title": "Secret isolation — Blocked by Audit Findings `JWT-01` , `JWT-02` , `ENV-03` (admin key served unauthenticated via `/admin/config",
+      "description": "Secret isolation — Blocked by Audit Findings `JWT-01` (length-only secret validation), `JWT-02` (public fallback secret outside production), `ENV-03` (admin key served unauthenticated via `/admin/config.js` — addressed in R1), and `ENV-05` (admin key in scratch scripts).",
+      "domain": "Security Controls & Integrity",
+      "priority": "P0",
+      "surface": "Backend / Admin",
+      "status": "BLOCKED",
+      "verificationLevels": {
+        "implemented": false,
+        "unitTested": false,
+        "apiTested": false,
+        "integrationTested": false,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Secret isolation — Blocked by Audit Findings `JWT-01` (length-only secret validation), `JWT-02` (public fallback secret outside production), `ENV-03` (admin key served unauthenticated via `/admin/config.js` — addressed in R1), and `ENV-05` (admin key in scratch scripts).",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": "Production credentials / merchant gate signoff",
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-PRI-001",
+      "title": "Customer consent modal for live GPS tracking during service delivery",
+      "description": "Customer consent modal for live GPS tracking during service delivery.",
+      "domain": "Privacy & Consent Controls",
+      "priority": "P0",
+      "surface": "Cross-Platform",
+      "status": "VERIFIED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": true,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Customer consent modal for live GPS tracking during service delivery.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "CDP Headless Chrome & Jest suite",
+      "evidenceRequirement": "Live screenshot artifact + console log",
+      "evidenceReferences": [
+        "evidence/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-PRI-003",
+      "title": "Customer exact address hidden from specialists until job is accepted",
+      "description": "Customer exact address hidden from specialists until job is accepted.",
+      "domain": "Privacy & Consent Controls",
+      "priority": "P0",
+      "surface": "Cross-Platform",
+      "status": "IMPLEMENTED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Customer exact address hidden from specialists until job is accepted.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-PRI-004",
+      "title": "Automatic purge of ephemeral location points after 24 hours",
+      "description": "Automatic purge of ephemeral location points after 24 hours.",
+      "domain": "Privacy & Consent Controls",
+      "priority": "P0",
+      "surface": "Cross-Platform",
+      "status": "IMPLEMENTED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Automatic purge of ephemeral location points after 24 hours.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-PRI-005",
+      "title": "Data export and account deletion endpoints",
+      "description": "Data export and account deletion endpoints (`/v1/auth/account/delete`).",
+      "domain": "Privacy & Consent Controls",
+      "priority": "P0",
+      "surface": "Cross-Platform",
+      "status": "IMPLEMENTED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Data export and account deletion endpoints (`/v1/auth/account/delete`).",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-PERF-001",
+      "title": "Web First Contentful Paint  < 1",
+      "description": "Web First Contentful Paint (FCP) < 1.5s on Chrome DevTools benchmark.",
+      "domain": "Performance & SRE Benchmarks",
+      "priority": "P1",
+      "surface": "Backend / Mobile",
+      "status": "VERIFIED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": true,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Web First Contentful Paint (FCP) < 1.5s on Chrome DevTools benchmark.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "CDP Headless Chrome & Jest suite",
+      "evidenceRequirement": "Live screenshot artifact + console log",
+      "evidenceReferences": [
+        "evidence/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-PERF-002",
+      "title": "API response latency < 50ms for catalogue and availability endpoints",
+      "description": "API response latency < 50ms for catalogue and availability endpoints.",
+      "domain": "Performance & SRE Benchmarks",
+      "priority": "P1",
+      "surface": "Backend / Mobile",
+      "status": "IMPLEMENTED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "API response latency < 50ms for catalogue and availability endpoints.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-PERF-003",
+      "title": "Zero-lag preflight OPTIONS responses via Express top-level middleware",
+      "description": "Zero-lag preflight OPTIONS responses via Express top-level middleware.",
+      "domain": "Performance & SRE Benchmarks",
+      "priority": "P1",
+      "surface": "Backend / Mobile",
+      "status": "IMPLEMENTED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Zero-lag preflight OPTIONS responses via Express top-level middleware.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-PERF-004",
+      "title": "Debounced search input  preventing API flooding",
+      "description": "Debounced search input (250ms) preventing API flooding.",
+      "domain": "Performance & SRE Benchmarks",
+      "priority": "P1",
+      "surface": "Backend / Mobile",
+      "status": "IMPLEMENTED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Debounced search input (250ms) preventing API flooding.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-PERF-005",
+      "title": "Connection reuse and Keep-Alive headers across backend requests",
+      "description": "Connection reuse and Keep-Alive headers across backend requests.",
+      "domain": "Performance & SRE Benchmarks",
+      "priority": "P1",
+      "surface": "Backend / Mobile",
+      "status": "IMPLEMENTED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Connection reuse and Keep-Alive headers across backend requests.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-ACC-001",
+      "title": "Screen reader accessibility labels on all primary buttons and form inputs",
+      "description": "Screen reader accessibility labels on all primary buttons and form inputs.",
+      "domain": "Accessibility Standards",
+      "priority": "P1",
+      "surface": "Customer Mobile/Web",
+      "status": "VERIFIED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": true,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Screen reader accessibility labels on all primary buttons and form inputs.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "CDP Headless Chrome & Jest suite",
+      "evidenceRequirement": "Live screenshot artifact + console log",
+      "evidenceReferences": [
+        "evidence/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-ACC-002",
+      "title": "Keyboard navigation support across web checkout and catalogue",
+      "description": "Keyboard navigation support across web checkout and catalogue.",
+      "domain": "Accessibility Standards",
+      "priority": "P1",
+      "surface": "Customer Mobile/Web",
+      "status": "VERIFIED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": true,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Keyboard navigation support across web checkout and catalogue.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "CDP Headless Chrome & Jest suite",
+      "evidenceRequirement": "Live screenshot artifact + console log",
+      "evidenceReferences": [
+        "evidence/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-ACC-003",
+      "title": "High-contrast color palette meeting WCAG AA ratio standards",
+      "description": "High-contrast color palette meeting WCAG AA ratio standards.",
+      "domain": "Accessibility Standards",
+      "priority": "P1",
+      "surface": "Customer Mobile/Web",
+      "status": "IMPLEMENTED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "High-contrast color palette meeting WCAG AA ratio standards.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-ACC-004",
+      "title": "Dynamic font scaling support on mobile devices",
+      "description": "Dynamic font scaling support on mobile devices.",
+      "domain": "Accessibility Standards",
+      "priority": "P1",
+      "surface": "Customer Mobile/Web",
+      "status": "IMPLEMENTED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Dynamic font scaling support on mobile devices.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-DEV-001",
+      "title": "Responsive layout tested on iPhone 16 viewport",
+      "description": "Responsive layout tested on iPhone 16 viewport (393 x 852).",
+      "domain": "Device & Platform Support",
+      "priority": "P1",
+      "surface": "Mobile / Responsive",
+      "status": "VERIFIED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": true,
+        "deviceTested": true,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Responsive layout tested on iPhone 16 viewport (393 x 852).",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "CDP Headless Chrome & Jest suite",
+      "evidenceRequirement": "Live screenshot artifact + console log",
+      "evidenceReferences": [
+        "evidence/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-DEV-002",
+      "title": "Responsive layout tested on Android/Pixel viewport",
+      "description": "Responsive layout tested on Android/Pixel viewport (412 x 915).",
+      "domain": "Device & Platform Support",
+      "priority": "P1",
+      "surface": "Mobile / Responsive",
+      "status": "VERIFIED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": true,
+        "deviceTested": true,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Responsive layout tested on Android/Pixel viewport (412 x 915).",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "CDP Headless Chrome & Jest suite",
+      "evidenceRequirement": "Live screenshot artifact + console log",
+      "evidenceReferences": [
+        "evidence/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-DEV-003",
+      "title": "Device header tracking",
+      "description": "Device header tracking (`x-device-id`, `x-platform`, `x-app-version`).",
+      "domain": "Device & Platform Support",
+      "priority": "P1",
+      "surface": "Mobile / Responsive",
+      "status": "IMPLEMENTED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Device header tracking (`x-device-id`, `x-platform`, `x-app-version`).",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-DEV-004",
+      "title": "Cross-platform React Native Web responsive rendering compatibility verified across iPhone 16, Pixel 9, iPhone SE, and Tablet viewports (`verify-device-viewports",
+      "description": "Cross-platform React Native Web responsive rendering compatibility verified across iPhone 16, Pixel 9, iPhone SE, and Tablet viewports (`verify-device-viewports.mjs`, `zoassist-tablet-viewport.png`).",
+      "domain": "Device & Platform Support",
+      "priority": "P1",
+      "surface": "Mobile / Responsive",
+      "status": "VERIFIED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": true,
+        "deviceTested": true,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Cross-platform React Native Web responsive rendering compatibility verified across iPhone 16, Pixel 9, iPhone SE, and Tablet viewports (`verify-device-viewports.mjs`, `zoassist-tablet-viewport.png`).",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "CDP Headless Chrome & Jest suite",
+      "evidenceRequirement": "Live screenshot artifact + console log",
+      "evidenceReferences": [
+        "evidence/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-DEV-005",
+      "title": "Graceful fallback for devices without hardware haptics",
+      "description": "Graceful fallback for devices without hardware haptics.",
+      "domain": "Device & Platform Support",
+      "priority": "P1",
+      "surface": "Mobile / Responsive",
+      "status": "IMPLEMENTED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Graceful fallback for devices without hardware haptics.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-DEV-006",
+      "title": "Safe area inset handling for notched devices and dynamic islands",
+      "description": "Safe area inset handling for notched devices and dynamic islands.",
+      "domain": "Device & Platform Support",
+      "priority": "P1",
+      "surface": "Mobile / Responsive",
+      "status": "IMPLEMENTED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Safe area inset handling for notched devices and dynamic islands.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-QA-001",
+      "title": "Master regression runner executing 10 suites",
+      "description": "Master regression runner executing 10 suites (237/237 PASS).",
+      "domain": "Testing & Regression Harnesses",
+      "priority": "P0",
+      "surface": "Engineering",
+      "status": "VERIFIED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Master regression runner executing 10 suites (237/237 PASS).",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-QA-002",
+      "title": "Exhaustive application-wide QA runner executing 8 suites",
+      "description": "Exhaustive application-wide QA runner executing 8 suites (56/56 PASS).",
+      "domain": "Testing & Regression Harnesses",
+      "priority": "P0",
+      "surface": "Engineering",
+      "status": "VERIFIED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Exhaustive application-wide QA runner executing 8 suites (56/56 PASS).",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-QA-003",
+      "title": "Local MVP customer-to-partner smoke runner",
+      "description": "Local MVP customer-to-partner smoke runner (20/20 PASS).",
+      "domain": "Testing & Regression Harnesses",
+      "priority": "P0",
+      "surface": "Engineering",
+      "status": "VERIFIED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Local MVP customer-to-partner smoke runner (20/20 PASS).",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-QA-004",
+      "title": "Backend Vitest test suite executing 9 test files",
+      "description": "Backend Vitest test suite executing 9 test files (112/112 PASS).",
+      "domain": "Testing & Regression Harnesses",
+      "priority": "P0",
+      "surface": "Engineering",
+      "status": "VERIFIED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Backend Vitest test suite executing 9 test files (112/112 PASS).",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-QA-005",
+      "title": "Mobile Jest test suite executing 3 test suites",
+      "description": "Mobile Jest test suite executing 3 test suites (33/33 PASS).",
+      "domain": "Testing & Regression Harnesses",
+      "priority": "P0",
+      "surface": "Engineering",
+      "status": "VERIFIED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Mobile Jest test suite executing 3 test suites (33/33 PASS).",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-QA-006",
+      "title": "Monorepo TypeScript verification with 0 compiler errors across all workspaces",
+      "description": "Monorepo TypeScript verification with 0 compiler errors across all workspaces.",
+      "domain": "Testing & Regression Harnesses",
+      "priority": "P0",
+      "surface": "Engineering",
+      "status": "VERIFIED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Monorepo TypeScript verification with 0 compiler errors across all workspaces.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-OPS-001",
+      "title": "Health telemetry returning MongoDB connection state and memory usage",
+      "description": "Health telemetry returning MongoDB connection state and memory usage.",
+      "domain": "Operations & Daemons",
+      "priority": "P1",
+      "surface": "Backend / Ops",
+      "status": "VERIFIED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Health telemetry returning MongoDB connection state and memory usage.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-OPS-002",
+      "title": "Background daemon management supervising port 4000 , 8081 , 9222",
+      "description": "Background daemon management supervising port 4000 (API), 8081 (Expo), 9222 (Chrome).",
+      "domain": "Operations & Daemons",
+      "priority": "P1",
+      "surface": "Backend / Ops",
+      "status": "VERIFIED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Background daemon management supervising port 4000 (API), 8081 (Expo), 9222 (Chrome).",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-OPS-003",
+      "title": "Structured JSON error logging with correlation IDs",
+      "description": "Structured JSON error logging with correlation IDs.",
+      "domain": "Operations & Daemons",
+      "priority": "P1",
+      "surface": "Backend / Ops",
+      "status": "VERIFIED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Structured JSON error logging with correlation IDs.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-OPS-004",
+      "title": "Automated recovery and retry mechanisms for transient database blips",
+      "description": "Automated recovery and retry mechanisms for transient database blips.",
+      "domain": "Operations & Daemons",
+      "priority": "P1",
+      "surface": "Backend / Ops",
+      "status": "VERIFIED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Automated recovery and retry mechanisms for transient database blips.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-REL-001",
+      "title": "Local development launch readiness verified with zero broken dependencies",
+      "description": "Local development launch readiness verified with zero broken dependencies.",
+      "domain": "Release Readiness & Safe Gates",
+      "priority": "P0",
+      "surface": "DevOps",
+      "status": "IMPLEMENTED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Local development launch readiness verified with zero broken dependencies.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-REL-002",
+      "title": "Production deployment authorization",
+      "description": "Production deployment authorization (`GATE-5` requires human consent).",
+      "domain": "Release Readiness & Safe Gates",
+      "priority": "P0",
+      "surface": "DevOps",
+      "status": "BLOCKED",
+      "verificationLevels": {
+        "implemented": false,
+        "unitTested": false,
+        "apiTested": false,
+        "integrationTested": false,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": false,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Production deployment authorization (`GATE-5` requires human consent).",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": "Production credentials / merchant gate signoff",
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-REL-003",
+      "title": "Real billing transaction authorization",
+      "description": "Real billing transaction authorization (`GATE-2` requires production credentials).",
+      "domain": "Release Readiness & Safe Gates",
+      "priority": "P0",
+      "surface": "DevOps",
+      "status": "BLOCKED",
+      "verificationLevels": {
+        "implemented": false,
+        "unitTested": false,
+        "apiTested": false,
+        "integrationTested": false,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": false,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Real billing transaction authorization (`GATE-2` requires production credentials).",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": "Production credentials / merchant gate signoff",
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-ORC-001",
+      "title": "Sole authority of Chief Orchestrator over state registers and task assignments",
+      "description": "Sole authority of Chief Orchestrator over state registers and task assignments.",
+      "domain": "Autonomous Orchestration",
+      "priority": "P0",
+      "surface": "Engineering Governance",
+      "status": "VERIFIED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Sole authority of Chief Orchestrator over state registers and task assignments.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-ORC-002",
+      "title": "Ten-agent specialist roster operating with distinct mandates and peer review gates",
+      "description": "Ten-agent specialist roster operating with distinct mandates and peer review gates.",
+      "domain": "Autonomous Orchestration",
+      "priority": "P0",
+      "surface": "Engineering Governance",
+      "status": "VERIFIED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Ten-agent specialist roster operating with distinct mandates and peer review gates.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-ORC-003",
+      "title": "Continuous 16-step engineering loop  executing autonomously",
+      "description": "Continuous 16-step engineering loop (A to P) executing autonomously.",
+      "domain": "Autonomous Orchestration",
+      "priority": "P0",
+      "surface": "Engineering Governance",
+      "status": "VERIFIED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Continuous 16-step engineering loop (A to P) executing autonomously.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-ORC-004",
+      "title": "Serialized single-writer file modifications with `",
+      "description": "Serialized single-writer file modifications with `.qa-bak` backups and SHA-256 recording.",
+      "domain": "Autonomous Orchestration",
+      "priority": "P0",
+      "surface": "Engineering Governance",
+      "status": "VERIFIED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Serialized single-writer file modifications with `.qa-bak` backups and SHA-256 recording.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-ORC-005",
+      "title": "Strict zero-git operations enforcement",
+      "description": "Strict zero-git operations enforcement (no commit, branch, or push).",
+      "domain": "Autonomous Orchestration",
+      "priority": "P0",
+      "surface": "Engineering Governance",
+      "status": "VERIFIED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Strict zero-git operations enforcement (no commit, branch, or push).",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-ORC-006",
+      "title": "Persistent daemon cron scheduler wakeups driving continuous progress",
+      "description": "Persistent daemon cron scheduler wakeups driving continuous progress.",
+      "domain": "Autonomous Orchestration",
+      "priority": "P0",
+      "surface": "Engineering Governance",
+      "status": "VERIFIED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Persistent daemon cron scheduler wakeups driving continuous progress.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Vitest & Supertest API integration suite",
+      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceReferences": [
+        "test-results/"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-COM-001",
+      "title": "Paise Currency Representation & Precision Standard",
+      "description": "All monetary calculations, storage, and APIs use non-negative integer paise. Floating-point arithmetic strictly forbidden.",
+      "domain": "Commercial and Financial Rules",
+      "priority": "P0",
+      "surface": "Backend / Shared",
+      "status": "IMPLEMENTED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [
+        "ZA-PAY-001"
+      ],
+      "acceptanceCriteria": "Zero float money values across Mongoose schemas; paise formatted cleanly in UI.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Unit & Integration test suites",
+      "evidenceRequirement": "Unit assertions verifying Math.round and integer paise",
+      "evidenceReferences": [
+        "apps/backend/src/tests/unit.test.ts"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-COM-002",
+      "title": "18% GST Line-Item Tax Transparency",
+      "description": "Line-item GST (9% CGST + 9% SGST or 18% IGST) computed and displayed on checkout and tax invoices.",
+      "domain": "Commercial and Financial Rules",
+      "priority": "P1",
+      "surface": "Backend / Customer Web/Mobile",
+      "status": "IMPLEMENTED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [
+        "ZA-COM-001"
+      ],
+      "acceptanceCriteria": "Tax breakdown displayed on checkout review screen and invoice.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Checkout review UI test",
+      "evidenceRequirement": "Passed checkout review test",
+      "evidenceReferences": [
+        "apps/backend/src/tests/master-lifecycle-e2e.test.ts"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": "Qualified tax professional review before live production launch",
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-COM-003",
+      "title": "Section 194-O TDS 1% Remuneration Withholding",
+      "description": "1% Section 194-O TDS withheld from gross partner remuneration on weekly payouts.",
+      "domain": "Commercial and Financial Rules",
+      "priority": "P0",
+      "surface": "Backend / Admin Payouts",
+      "status": "IMPLEMENTED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [
+        "ZA-PAR-004"
+      ],
+      "acceptanceCriteria": "Partner payout calculation deducts exactly 1% TDS when PAN is present.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Partner earnings and payout generation tests",
+      "evidenceRequirement": "Passed payout generation assertions",
+      "evidenceReferences": [
+        "apps/backend/src/tests/admin-marketplace-operations.test.ts"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-COM-004",
+      "title": "80/20 Partner Remuneration Split",
+      "description": "80% of net eligible service value and duration extensions allocated to specialist, 20% retained as platform commission.",
+      "domain": "Commercial and Financial Rules",
+      "priority": "P0",
+      "surface": "Backend / Mobile Partner",
+      "status": "IMPLEMENTED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [
+        "ZA-COM-001"
+      ],
+      "acceptanceCriteria": "Partner earnings screen and admin payouts ledger reflect exact 80% split.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Partner earnings regression test suite",
+      "evidenceRequirement": "Passed earnings breakdown tests",
+      "evidenceReferences": [
+        "apps/backend/src/tests/master-lifecycle-e2e.test.ts"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-COM-005",
+      "title": "Multi-Visit Pass Prepaid Redemption & Cancellation Restitution",
+      "description": "Pre-purchased visit pass covers 100% of base service; cancelled bookings atomically restore the deducted visit credit.",
+      "domain": "Commercial and Financial Rules",
+      "priority": "P0",
+      "surface": "Backend / Customer App",
+      "status": "IMPLEMENTED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [
+        "ZA-PAY-006",
+        "ZA-PAY-007"
+      ],
+      "acceptanceCriteria": "Pass balance decrements on booking, restores on cancellation; customer payable is 0 paise.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Pass lifecycle verification script",
+      "evidenceRequirement": "verify-pass-redemption-lifecycle.mjs (22/22 PASS)",
+      "evidenceReferences": [
+        "scratch/verify-pass-redemption-lifecycle.mjs"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-COM-006",
+      "title": "Tiered Refund State Machine & Gateway Integration",
+      "description": "Multi-stage refund processing (PROCESSING vs COMPLETED) via Razorpay Refunds API with cancellation fees applied according to time to slot.",
+      "domain": "Commercial and Financial Rules",
+      "priority": "P0",
+      "surface": "Backend / Admin Finance",
+      "status": "IMPLEMENTED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [
+        "ZA-PAY-005"
+      ],
+      "acceptanceCriteria": "Refund webhook updates state to COMPLETED; duplicate refund calls rejected.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Refund webhook integration tests",
+      "evidenceRequirement": "security-r5-r6-refund-webhook.test.ts",
+      "evidenceReferences": [
+        "apps/backend/src/tests/security-r5-r6-refund-webhook.test.ts"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-COM-007",
+      "title": "Weekly Partner Payout Batching & Bank UTR Settlement",
+      "description": "Automated weekly payout batch generation with bank UTR transaction reference recording and duplicate settlement guard (HTTP 409).",
+      "domain": "Commercial and Financial Rules",
+      "priority": "P0",
+      "surface": "Backend / Admin Finance",
+      "status": "IMPLEMENTED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [
+        "ZA-COM-003",
+        "ZA-COM-004"
+      ],
+      "acceptanceCriteria": "Admin cannot settle same payout twice; UTR logged in database.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Admin marketplace operations test suite",
+      "evidenceRequirement": "admin-marketplace-operations.test.ts",
+      "evidenceReferences": [
+        "apps/backend/src/tests/admin-marketplace-operations.test.ts"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-DIS-001",
+      "title": "10-Minute Abandoned Checkout Reservation TTL Sweeper",
+      "description": "Automated background daemon sweeps pending bookings older than 10 minutes, releases locked slot inventory, and restores coupons.",
+      "domain": "Booking and Dispatch Rules",
+      "priority": "P0",
+      "surface": "Backend / Sweeper Daemon",
+      "status": "IMPLEMENTED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [
+        "ZA-DAT-004"
+      ],
+      "acceptanceCriteria": "Stale pending checkout slots reclaimed automatically.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Checkout TTL test suite",
+      "evidenceRequirement": "checkout-ttl-and-geocoding.test.ts (4/4 PASS)",
+      "evidenceReferences": [
+        "apps/backend/src/tests/checkout-ttl-and-geocoding.test.ts"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-DIS-002",
+      "title": "Concentric 3-Ring Distance Dispatch Escalation",
+      "description": "Concentric dispatch rings (<3km Ring 1, 3-7km Ring 2, 7-15km Ring 3) ranking available specialists by rating, completion, and proximity.",
+      "domain": "Booking and Dispatch Rules",
+      "priority": "P0",
+      "surface": "Backend / Dispatch Engine",
+      "status": "IMPLEMENTED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [
+        "ZA-MAP-006"
+      ],
+      "acceptanceCriteria": "Offers expand to outer rings upon candidate timeout or rejection.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Marketplace synchronization test suite",
+      "evidenceRequirement": "marketplace-synchronization.test.ts (15/15 PASS)",
+      "evidenceReferences": [
+        "apps/backend/src/tests/marketplace-synchronization.test.ts"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-DIS-003",
+      "title": "45-Second Circular SVG Urgency Offer Timer",
+      "description": "Real-time 45s countdown timer modal on partner app with circular SVG visualization and auto-expiry.",
+      "domain": "Booking and Dispatch Rules",
+      "priority": "P0",
+      "surface": "Partner Mobile",
+      "status": "IMPLEMENTED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [
+        "ZA-DIS-002"
+      ],
+      "acceptanceCriteria": "Partner sees 45s timer; expires gracefully when unaccepted.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Partner acceptance Jest test suite",
+      "evidenceRequirement": "partner-acceptance.test.tsx",
+      "evidenceReferences": [
+        "apps/mobile/src/__tests__/partner-acceptance.test.tsx"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-DIS-004",
+      "title": "Compare-And-Swap Atomic Offer Claim Defense",
+      "description": "Atomic CAS update prevents race conditions when multiple partners attempt to claim the same job offer; returns 410 OFFER_EXPIRED.",
+      "domain": "Booking and Dispatch Rules",
+      "priority": "P0",
+      "surface": "Backend / Dispatch Engine",
+      "status": "IMPLEMENTED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [
+        "ZA-DIS-002"
+      ],
+      "acceptanceCriteria": "Only one partner can claim job; second receives HTTP 410.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Partner lifecycle integration test suite",
+      "evidenceRequirement": "partner-lifecycle-integrity.test.ts (24/24 PASS)",
+      "evidenceReferences": [
+        "apps/backend/src/tests/partner-lifecycle-integrity.test.ts"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-SAF-001",
+      "title": "Direct Native OS Phone Dialer Emergency SOS Intent",
+      "description": "In-app SOS invokes native dialer intent directly (tel:112) with zero network dependency; parallel silent incident telemetry sent if online.",
+      "domain": "Safety and Incident Management",
+      "priority": "P0",
+      "surface": "Customer & Partner Mobile",
+      "status": "IMPLEMENTED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": false,
+        "integrationTested": true,
+        "browserTested": true,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [],
+      "acceptanceCriteria": "Emergency button opens phone dialer immediately without waiting for API response.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Jest unit/component tests in customer-safety-sos.test.tsx + Linking.openURL mock verification",
+      "evidenceRequirement": "customer-safety-sos.test.tsx (5/5 PASS)",
+      "evidenceReferences": [
+        "apps/mobile/src/__tests__/customer-safety-sos.test.tsx"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null,
+      "notes": "Emergency dialer intent tel:112 implemented and verified; decoupled from network status. Physical device native dialer test pending device lab."
+    },
+    {
+      "id": "ZA-SAF-002",
+      "title": "P0 Incident Creation & 5-Minute Operations Response SLA",
+      "description": "SOS triggers P0 incident in admin portal with sirens; operations team mandated to acknowledge within 300 seconds.",
+      "domain": "Safety and Incident Management",
+      "priority": "P0",
+      "surface": "Admin Portal / Backend",
+      "status": "READY",
+      "verificationLevels": {
+        "implemented": false,
+        "unitTested": false,
+        "apiTested": false,
+        "integrationTested": false,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": false,
+        "productionVerified": false
+      },
+      "dependencies": [
+        "ZA-SAF-001"
+      ],
+      "acceptanceCriteria": "P0 ticket generated with high-priority sirens in admin portal.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Admin portal incident simulation test",
+      "evidenceRequirement": "Admin portal test log",
+      "evidenceReferences": [],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": "Formal operational protocol signoff by human operations head",
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-PRI-006",
+      "title": "Doorstep Address Privacy Masking Before Arrival",
+      "description": "Flat, building, floor, doorstep notes, and contact phone masked on partner job queries until partner arrives at location.",
+      "domain": "Privacy and Compliance",
+      "priority": "P0",
+      "surface": "Backend / Partner Mobile",
+      "status": "IMPLEMENTED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [
+        "ZA-CUS-007"
+      ],
+      "acceptanceCriteria": "Doorstep details masked before ARRIVED; unmasked after ARRIVED.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Partner lifecycle integrity test suite",
+      "evidenceRequirement": "partner-lifecycle-integrity.test.ts (24/24 PASS)",
+      "evidenceReferences": [
+        "apps/backend/src/tests/partner-lifecycle-integrity.test.ts"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-PRI-007",
+      "title": "24-Hour Ephemeral Location Breadcrumb Purge",
+      "description": "Raw GPS breadcrumbs emitted during tracking automatically purged after 24 hours via MongoDB TTL index.",
+      "domain": "Privacy and Compliance",
+      "priority": "P0",
+      "surface": "Backend / MongoDB",
+      "status": "IMPLEMENTED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [
+        "ZA-MAP-004"
+      ],
+      "acceptanceCriteria": "MongoDB index with expireAfterSeconds: 86400 on PartnerLocationBreadcrumb.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Database invariant verifier",
+      "evidenceRequirement": "verify-db-invariants.ts",
+      "evidenceReferences": [
+        "apps/backend/src/scripts/verify-db-invariants.ts"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-SEC-011",
+      "title": "HMAC-SHA256 Canonical Items Hash Quote Engine",
+      "description": "Quote calculation cryptographically signed with canonical item SHA-256 hash, customerUid binding, and 15-minute TTL.",
+      "domain": "Security Controls & Integrity",
+      "priority": "P0",
+      "surface": "Backend",
+      "status": "IMPLEMENTED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [
+        "ZA-CUS-009"
+      ],
+      "acceptanceCriteria": "Tampered items or expired quote tokens rejected with HTTP 422.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Security R4 quote binding test suite",
+      "evidenceRequirement": "security-r4-quote-binding.test.ts (9/9 PASS)",
+      "evidenceReferences": [
+        "apps/backend/src/tests/security-r4-quote-binding.test.ts"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-SEC-012",
+      "title": "Durable Webhook Ingestion & Deduplication",
+      "description": "Webhook events stored in durable WebhookEvent model with unique eventId index, guaranteeing at-most-once processing.",
+      "domain": "Security Controls & Integrity",
+      "priority": "P0",
+      "surface": "Backend",
+      "status": "IMPLEMENTED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [
+        "ZA-PAY-005"
+      ],
+      "acceptanceCriteria": "Duplicate webhook delivery gracefully handled without re-triggering transitions.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Security R5/R6 webhook test suite",
+      "evidenceRequirement": "security-r5-r6-refund-webhook.test.ts (10/10 PASS)",
+      "evidenceReferences": [
+        "apps/backend/src/tests/security-r5-r6-refund-webhook.test.ts"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-SEC-013",
+      "title": "Admin Stored-XSS Sanitization & Attribute Escaping",
+      "description": "All 20 dynamic sinks and inline event attributes in Admin Portal escaped via escapeHtml and escapeJsAttr with safeUrl protocol whitelist.",
+      "domain": "Security Controls & Integrity",
+      "priority": "P0",
+      "surface": "Admin Portal",
+      "status": "IMPLEMENTED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [
+        "ZA-ADM-001"
+      ],
+      "acceptanceCriteria": "Injected script payloads render as inert text; zero execution in browser.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Admin stored XSS test suite",
+      "evidenceRequirement": "admin-stored-xss.test.ts (11/11 PASS)",
+      "evidenceReferences": [
+        "apps/backend/src/tests/admin-stored-xss.test.ts"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    },
+    {
+      "id": "ZA-ENG-001",
+      "title": "Fail-Closed Production Boot Environment Validator",
+      "description": "Server terminates process immediately at boot if test flags (ZOASSIST_TEST_MODE) or default weak secrets are detected in production.",
+      "domain": "Release and Delivery Engineering",
+      "priority": "P0",
+      "surface": "Backend / Boot",
+      "status": "VERIFIED",
+      "verificationLevels": {
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
+        "browserTested": false,
+        "deviceTested": false,
+        "securityReviewed": true,
+        "productionVerified": false
+      },
+      "dependencies": [
+        "ZA-API-001"
+      ],
+      "acceptanceCriteria": "Boot validation throws and aborts startup under test flags in production.",
+      "implementationOwner": "implementation-engineer",
+      "testPlan": "Security R1 environment gate test suite",
+      "evidenceRequirement": "security-r1-env-gate.test.ts (15/15 PASS)",
+      "evidenceReferences": [
+        "apps/backend/src/tests/security-r1-env-gate.test.ts"
+      ],
+      "reviewer": "code-reviewer",
+      "productDecisionRequired": null,
+      "waivedInfo": null
+    }
+  ]
+}

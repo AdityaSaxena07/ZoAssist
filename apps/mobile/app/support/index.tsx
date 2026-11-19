@@ -20,6 +20,7 @@ import { formatINR } from "@zoassist/shared";
 import { bookingApi, supportApi, type SupportChatResponse } from "@/lib/api";
 import { useAuthStore } from "@/store";
 import { BRAND, INK, LINE, MUTED } from "@/ui";
+import { triggerEmergencyDialer } from "@/lib/safety";
 
 interface ChatMessage {
   id: string;
@@ -414,6 +415,35 @@ export default function SupportScreen() {
         </TouchableOpacity>
       </View>
 
+      {/* National Emergency SOS Banner */}
+      <TouchableOpacity
+        testID="customer-emergency-sos-banner"
+        style={styles.emergencySosBanner}
+        onPress={() => {
+          void triggerEmergencyDialer({
+            bookingId: selectedBookingId,
+            role: "customer",
+            customerUid: uid,
+            apiBaseUrl: process.env["EXPO_PUBLIC_API_URL"] || "http://localhost:4000/v1",
+            authToken: firebaseToken,
+          });
+        }}
+        accessibilityRole="button"
+        accessibilityLabel="Emergency SOS: Call 112 National Emergency Helpline"
+        activeOpacity={0.85}
+      >
+        <View style={styles.emergencySosIcon}>
+          <Ionicons name="alert-circle" size={18} color="#FFFFFF" />
+        </View>
+        <View style={{ flex: 1, marginLeft: 8 }}>
+          <Text style={styles.emergencySosTitle}>Emergency SOS: Call 112</Text>
+          <Text style={styles.emergencySosSub}>Police, Ambulance, Fire. Tap to open emergency dialer.</Text>
+        </View>
+        <View style={styles.emergencySosPill}>
+          <Text style={styles.emergencySosPillText}>CALL 112</Text>
+        </View>
+      </TouchableOpacity>
+
       {/* Booking Context Bar (Flipkart Order Selection Pattern) */}
       {selectedBooking ? (
         <View style={styles.bookingContextBar}>
@@ -676,6 +706,46 @@ const styles = StyleSheet.create({
     backgroundColor: "#FFFFFF",
     borderBottomWidth: 1,
     borderBottomColor: LINE,
+  },
+  emergencySosBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "#DC2626",
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    minHeight: 48,
+  },
+  emergencySosIcon: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: "rgba(255, 255, 255, 0.2)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  emergencySosTitle: {
+    fontSize: 13,
+    fontFamily: "Inter_700Bold",
+    color: "#FFFFFF",
+    letterSpacing: 0.2,
+  },
+  emergencySosSub: {
+    fontSize: 10.5,
+    fontFamily: "Inter_500Medium",
+    color: "#FEE2E2",
+    marginTop: 1,
+  },
+  emergencySosPill: {
+    backgroundColor: "#FFFFFF",
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+    borderRadius: 6,
+  },
+  emergencySosPillText: {
+    fontSize: 11,
+    fontFamily: "Inter_700Bold",
+    color: "#DC2626",
+    letterSpacing: 0.5,
   },
   backBtn: {
     padding: 6,

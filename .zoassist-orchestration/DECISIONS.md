@@ -102,3 +102,84 @@
 1. **Gated Community Pass Integration (Feature Scope):** Should partner visitor gate-pass generation (identified from Snabbit's society queries) be scheduled for Phase 6 or deferred to Phase 7?
 2. **Payment Gateway Scope:** Confirm preservation of single gateway (Razorpay) vs exploring multi-gateway intent (Juspay/PhonePe) in a future phase.
 3. **Admin Web Architecture:** Confirm whether to patch `apps/backend/src/admin/index.html` in-place or migrate admin console to a standalone React/Vite dashboard.
+
+
+---
+
+## 4. Commercial, Legal & Operational Policy Decisions (Specification Domain 5.1 & 5.7)
+
+### ADR-011: Partner/Platform Revenue Remuneration Split
+- **Date:** 2026-11-19
+- **Status:** **PROPOSED / PENDING PRODUCT OWNER APPROVAL**
+- **Policy Question:** What is the authoritative revenue split between service professionals (partners) and the ZoAssist marketplace platform on completed base bookings and pro-rated duration extensions?
+- **Current Proposed Value:** 80% to partner, 20% to platform (`apps/backend/src/tests/master-lifecycle-e2e.test.ts`).
+- **Business & Technical Implications:**
+  - Determines marketplace take rate and unit economics.
+  - Hardcoded or schema-driven split directly drives client earnings display, tax withholding base, and payout batching calculations.
+- **Required Product Owner Decision:** Confirm whether 80/20 is the global baseline across all service categories, or whether category-specific commission rates (e.g. 15% for high-frequency cooking vs 25% for deep cleaning) should be configured.
+- **Required Legal/Tax Review:** None for commercial ratio; legal review required for partner contractual terms.
+
+### ADR-012: Goods and Services Tax (GST) Treatment & Invoicing Model
+- **Date:** 2026-11-19
+- **Status:** **PROPOSED / REQUIRES QUALIFIED TAX COUNSEL REVIEW**
+- **Policy Question:** How is GST assessed, collected, and invoiced across customer bookings and marketplace platform convenience fees under Indian GST law?
+- **Current Proposed Value:** 18% standard GST (9% CGST + 9% SGST for intra-state; 18% IGST for inter-state) calculated on net service value and displayed as a line item on checkout and invoices.
+- **Business & Technical Implications:**
+  - Affects pricing engine, quote cryptographic hash, customer invoice generation, and GST tax liability reporting.
+  - Determining whether the platform acts as an agent under Section 9(5) of the CGST Act (liable to pay GST on specified services like housekeeping) or as an intermediary charging commission + GST on platform fees.
+- **Required Product Owner Decision:** Sign-off on tax display (GST inclusive catalogue vs line-item addition at checkout).
+- **Required Qualified Legal/Tax Review:** **MANDATORY.** Qualified chartered accountant / Indian indirect tax counsel must formally review the Section 9(5) liability classification before commercial launch.
+
+### ADR-013: Statutory Section 194-O Tax Deducted at Source (TDS) Withholding
+- **Date:** 2026-11-19
+- **Status:** **PROPOSED / REQUIRES QUALIFIED TAX COUNSEL REVIEW**
+- **Policy Question:** How should Section 194-O withholding be calculated and reported on marketplace payouts to e-commerce participants (partners)?
+- **Current Proposed Value:** 1% TDS withheld on gross partner remuneration when a valid PAN is linked; higher statutory rate (5% or 20% under Section 206AA) or onboarding block if PAN is missing.
+- **Business & Technical Implications:**
+  - Impacts partner KYC document validation (`PartnerKyc.ts`), weekly payout batch generation, Form 16A issuance, and quarterly TRACES filing reconciliation.
+- **Required Product Owner Decision:** Approval to require mandatory PAN verification prior to first payout settlement.
+- **Required Qualified Legal/Tax Review:** **MANDATORY.** Indian direct tax advisor review of gross vs net calculation base and compliance thresholds.
+
+### ADR-014: Tiered Booking Cancellation Windows and Refund Policy
+- **Date:** 2026-11-19
+- **Status:** **PROPOSED / PENDING PRODUCT OWNER APPROVAL**
+- **Policy Question:** What are the customer cancellation cutoff windows, fee percentages, and partner dispatch compensation amounts?
+- **Current Proposed Value:**
+  - Free cancellation > 2 hours prior to scheduled slot (100% refund).
+  - 10% platform reservation fee retained if cancelled between 2 hours and partner departure (`EN_ROUTE`).
+  - ₹150 base dispatch compensation fee charged if cancelled while partner is `EN_ROUTE` or `ARRIVED`.
+  - Zero refund post-arrival / `IN_PROGRESS` except through operational support ticket escalation.
+- **Business & Technical Implications:**
+  - Configures automated refund state machine in `routes/bookings.ts` and `routes/payments.ts`.
+  - Determines gateway refund vs platform credit issuance.
+- **Required Product Owner Decision:** Formal sign-off on cancellation fee amounts and grace period rules.
+- **Required Legal Review:** Terms of Service and consumer protection compliance review.
+
+### ADR-015: Partner Payout Settlement Cadence & Bank UTR Settlement
+- **Date:** 2026-11-19
+- **Status:** **PROPOSED / PENDING OPERATIONAL FINANCE APPROVAL**
+- **Policy Question:** What is the authoritative payout settlement schedule and reconciliation contract for partner earnings?
+- **Current Proposed Value:** Weekly batch generation every Monday at 00:00 UTC for previous week's completed jobs. Payout settlement endpoint (`POST /v1/admin/payouts/:payoutId/settle`) requires explicit Bank UTR reference (`utrNumber`) with HTTP 409 duplicate settlement defense.
+- **Business & Technical Implications:**
+  - Determines working capital flow, automated banking integrations (RazorpayX / IMPS / NEFT), and audit trail integrity.
+- **Required Product Owner Decision:** Approve weekly vs daily on-demand payout schedule and minimum payout threshold (e.g. ₹500).
+
+### ADR-016: Multi-Visit Pass Redemption & Cancellation Restitution
+- **Date:** 2026-11-19
+- **Status:** **PROPOSED / PENDING PRODUCT OWNER APPROVAL**
+- **Policy Question:** How are multi-visit passes debited, expired, and restored upon booking cancellation?
+- **Current Proposed Value:** Atomic decrement of 1 visit upon booking confirmation; atomic restoration of 1 visit upon cancellation prior to partner arrival (`QTE-05`), with zero cash refund.
+- **Business & Technical Implications:**
+  - Eliminates payment gateway transaction costs on repeat usage.
+  - Requires tamper-proof ledger in `UserPass.history`.
+- **Required Product Owner Decision:** Approve pass expiration periods (e.g. 90 days) and rollover policies.
+
+### ADR-017: Operational Response SLAs and SLO Targets
+- **Date:** 2026-11-19
+- **Status:** **OPERATIONAL TARGET (NOT BINDING GUARANTEE)**
+- **Policy Question:** What are the operational response targets for safety incidents and system reliability?
+- **Current Proposed Value:**
+  - P0 Safety Incident Response Target: 300 seconds (5 minutes) for operations team triage.
+  - API Availability Target: 99.9% uptime.
+  - API p95 Latency Target: <50ms for catalogue, <200ms for checkout.
+- **Explicit Boundary:** These metrics are explicitly categorized as **ENGINEERING TARGETS** until an active, staffed 24/7 operations monitoring team and production cloud infrastructure are formally established.

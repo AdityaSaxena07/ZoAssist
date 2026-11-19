@@ -20,6 +20,7 @@ import { formatINR } from "@zoassist/shared";
 import { bookingApi, paymentApi } from "@/lib/api";
 import { useAuthStore } from "@/store";
 import { InteractiveTileMap } from "@/ui";
+import { triggerEmergencyDialer } from "@/lib/safety";
 import {
   arrivalEtaText,
   bookingHeaderFor,
@@ -442,19 +443,46 @@ Status: ${booking.status}`;
     );
   };
 
+  const handleEmergencySos = () => {
+    void triggerEmergencyDialer({
+      bookingId: booking?.bookingId,
+      role: "customer",
+      customerUid: uid,
+      apiBaseUrl: process.env["EXPO_PUBLIC_API_URL"] || "http://localhost:4000/v1",
+      authToken: firebaseToken,
+    });
+  };
+
   return (
     <View style={styles.container}>
-      {/* Top Navigation Bar with Close Button */}
+      {/* Top Navigation Bar with Close Button and Emergency SOS */}
       <SafeAreaView style={styles.topNav} edges={["top"]}>
         <View style={styles.navRow}>
           <Text style={styles.navHeaderTitle}>Booking Details & Invoice</Text>
-          <TouchableOpacity
-            style={styles.closeBtn}
-            onPress={() => router.back()}
-            hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
-          >
-            <Ionicons name="close" size={22} color={INK} />
-          </TouchableOpacity>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+            {!isEnded && (
+              <TouchableOpacity
+                testID="customer-emergency-sos-nav-btn"
+                style={styles.sosNavBtn}
+                onPress={handleEmergencySos}
+                accessibilityRole="button"
+                accessibilityLabel="Emergency SOS: Call 112"
+                activeOpacity={0.8}
+              >
+                <Ionicons name="alert-circle" size={15} color="#FFFFFF" />
+                <Text style={styles.sosNavText}>SOS 112</Text>
+              </TouchableOpacity>
+            )}
+            <TouchableOpacity
+              style={styles.closeBtn}
+              onPress={() => router.back()}
+              hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+              accessibilityRole="button"
+              accessibilityLabel="Close"
+            >
+              <Ionicons name="close" size={22} color={INK} />
+            </TouchableOpacity>
+          </View>
         </View>
       </SafeAreaView>
 
@@ -496,6 +524,31 @@ Status: ${booking.status}`;
             </TouchableOpacity>
           ) : null}
         </View>
+
+        {/* Emergency Assistance Banner */}
+        {!isEnded && (
+          <TouchableOpacity
+            testID="customer-emergency-sos-banner"
+            style={styles.emergencyBanner}
+            onPress={handleEmergencySos}
+            accessibilityRole="button"
+            accessibilityLabel="Emergency assistance: Call 112 national emergency response"
+            activeOpacity={0.85}
+          >
+            <View style={styles.emergencyIconBadge}>
+              <Ionicons name="alert-circle" size={20} color="#DC2626" />
+            </View>
+            <View style={{ flex: 1, marginLeft: 10 }}>
+              <Text style={styles.emergencyBannerTitle}>Need Emergency Assistance?</Text>
+              <Text style={styles.emergencyBannerSub}>
+                Tap to launch National Emergency dialer (112: Police, Fire, Ambulance)
+              </Text>
+            </View>
+            <View style={styles.sosPill}>
+              <Text style={styles.sosPillText}>CALL 112</Text>
+            </View>
+          </TouchableOpacity>
+        )}
 
         {/* Service Progress Stepper */}
         {!isEnded && (
@@ -1228,6 +1281,70 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: "#F1F5F9",
+  },
+
+  /* SOS Nav Button */
+  sosNavBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    backgroundColor: "#DC2626",
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+    minHeight: 32,
+  },
+  sosNavText: {
+    color: "#FFFFFF",
+    fontFamily: "Inter_700Bold",
+    fontSize: 12,
+    letterSpacing: 0.3,
+  },
+
+  /* Emergency Banner */
+  emergencyBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "#FEF2F2",
+    borderRadius: 12,
+    borderWidth: 1.5,
+    borderColor: "#FCA5A5",
+    padding: 12,
+    marginBottom: 16,
+    minHeight: 52,
+  },
+  emergencyIconBadge: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: "#FEE2E2",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  emergencyBannerTitle: {
+    fontSize: 13,
+    fontFamily: "Inter_700Bold",
+    color: "#991B1B",
+  },
+  emergencyBannerSub: {
+    fontSize: 11,
+    fontFamily: "Inter_500Medium",
+    color: "#B91C1C",
+    marginTop: 2,
+  },
+  sosPill: {
+    backgroundColor: "#DC2626",
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 6,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  sosPillText: {
+    color: "#FFFFFF",
+    fontFamily: "Inter_700Bold",
+    fontSize: 11,
+    letterSpacing: 0.5,
   },
 
   scrollContent: { padding: 16 },

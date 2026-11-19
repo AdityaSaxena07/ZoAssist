@@ -1952,3 +1952,314 @@ Whenever the owner says "continue ZoAssist", "improve ZoAssist", "fix ZoAssist" 
 If a new instruction conflicts with this specification, record the conflict and obtain a decision where necessary.
 
 **The ultimate objective is to deliver a polished, reliable, secure, commercially usable ZoAssist marketplace—not merely a technically running application.**
+
+
+---
+
+# PART 18 — COMMERCIAL AND FINANCIAL RULES [PROPOSED / PENDING PRODUCT OWNER APPROVAL] (SPECIFICATION DOMAIN 5.1)
+
+## 18.1 Currency and Precision Standard
+1. **Paise Precision Standard:** All monetary values across database models, calculation engines, APIs, and client stores MUST be represented as non-negative integer paise (`1 INR = 100 paise`). Floating-point arithmetic for currency is strictly prohibited.
+2. **Rounding Rules:** Whenever fractional paise arise during percentage calculations (e.g. GST, platform commission, pro-rated extensions), standard half-up rounding (`Math.round(fractionalPaise)`) MUST be applied at each calculation step before summation.
+3. **Display Formatting:** Client applications and admin dashboards must format currency with the Indian numbering format (`₹XX,XX,XXX.XX` or `₹XX,XX,XXX` when paise is zero) via authoritative formatting utilities (`Intl.NumberFormat('en-IN', ...)`). Zero fabricated or approximate currency displays are permitted.
+
+## 18.2 Pricing Calculation Formulas
+1. **Base Service Pricing:**
+   - Fixed-price services: `basePricePaise = ServiceDefinition.basePricePaise`.
+   - Duration/Hourly services: `basePricePaise = ServiceDefinition.hourlyRatePaise * (bookedDurationMinutes / 60)`.
+2. **Task Options and Add-Ons:**
+   - `optionsTotalPaise = SUM(selectedTaskOptions.pricePaise)`.
+   - `addOnsTotalPaise = SUM(selectedAddOns.pricePaise * quantity)`.
+3. **Subtotal Calculation:**
+   - `subtotalPaise = basePricePaise + optionsTotalPaise + addOnsTotalPaise`.
+4. **On-Site Duration Extensions:**
+   - Pro-rated duration extensions requested during active jobs:
+     `extensionFeePaise = Math.round((basePricePaise / standardDurationMinutes) * extensionMinutes)`.
+   - Extensions must be verified via customer consent OTP or signature before updating booking totals.
+5. **Multi-Visit Package Pricing:**
+   - Package bundles are priced at a discounted lump sum: `packagePricePaise = Bundle.pricePaise`.
+   - Visit pass covers 100% of eligible base service and standard task options (`passCovered = true`), setting customer booking payable total to `0 paise` (`QTE-01` zero-total invariant). Excluded add-ons or custom extensions remain payable via payment gateway.
+
+## 18.3 Tax and GST Treatment
+1. **Applicable GST Rate:** Services on the platform are subject to Goods and Services Tax (GST) at the standard rate of 18% (comprising 9% CGST + 9% SGST for intra-state supplies, or 18% IGST for inter-state supplies), subject to ongoing review by qualified tax professionals.
+2. **Tax Inclusive vs Exclusive Display:**
+   - Customer catalogue displays prices inclusive of standard GST.
+   - Checkout review screen and invoices must provide line-item transparency:
+     - `netAmountPaise = Math.round(subtotalPaise / 1.18)`
+     - `gstAmountPaise = subtotalPaise - netAmountPaise`
+     - Split into CGST (50%) and SGST (50%) where customer and partner/platform belong to the same state.
+3. **Section 194-O TDS Withholding:**
+   - Under Section 194-O of the Indian Income Tax Act, the platform must withhold 1% Tax Deducted at Source (TDS) on the gross remuneration credited or payable to e-commerce marketplace participants (partners) possessing a valid PAN:
+     `tdsWithheldPaise = Math.round(partnerGrossEarningsPaise * 0.01)`.
+   - For partners without a verified PAN, the statutory higher TDS rate (5% or 20% under Section 206AA) must be applied, or onboarding must remain blocked pending PAN verification (`KYC-BANK-01`).
+4. **Tax Invoicing:**
+   - An immutable GST-compliant tax invoice with sequential financial year numbering (e.g. `ZA-FY2627-XXXXXX`) must be generated upon booking completion.
+
+## 18.4 Coupons and Discount Allocation
+1. **Coupon Types:**
+   - Flat discount: `discountPaise = min(coupon.flatAmountPaise, subtotalPaise)`.
+   - Percentage discount: `discountPaise = min(Math.round(subtotalPaise * (coupon.percentage / 100)), coupon.maxDiscountPaise)`.
+2. **Eligibility Gates:**
+   - Minimum booking value: `subtotalPaise >= coupon.minOrderValuePaise`.
+   - Single-use per customer: Enforced via compound customer coupon redemption index (`{ customerUid: 1, couponCode: 1 }`).
+   - Service area restrictions: Bounded to active service area codes.
+3. **Funding and Accounting Attribution:**
+   - Platform-Funded Discounts: Platform absorbs the discount; partner remuneration is computed based on pre-discount gross service value.
+   - Partner-Funded Discounts: Deducted before applying revenue split (requires recorded partner consent).
+4. **Server-Enforced Token Binding (`QTE-04`):**
+   - Coupon codes must be validated and cryptographically bound into the server-signed `quoteToken`. Clients cannot apply unverified discounts at checkout.
+
+## 18.5 Partner Remuneration and Platform Commission
+1. **Standard Revenue Split:**
+   - Partner Earnings Split: 80% of net eligible service value and duration extensions.
+   - Platform Commission: 20% of net eligible service value.
+2. **Earnings Formula:**
+   - `partnerBaseEarningsPaise = Math.round(subtotalPaise * 0.80)`
+   - `partnerExtensionEarningsPaise = Math.round(extensionFeePaise * 0.80)`
+   - `partnerGrossEarningsPaise = partnerBaseEarningsPaise + partnerExtensionEarningsPaise + incentivesPaise`
+   - `partnerNetPayoutPaise = partnerGrossEarningsPaise - tdsWithheldPaise`
+3. **Platform Financial Metrics:**
+   - **Gross Merchandise Value (GMV):** Total monetary value of all completed customer bookings, packages, and extensions, inclusive of taxes and convenience fees.
+   - **Net Platform Revenue:** `Platform Commission (20%) + Convenience Fees - Platform-Funded Discounts - Gateway Processing Fees`.
+
+## 18.6 Multi-Visit Pass Redemption and Restitution
+1. **Pass Purchase:** Multi-visit passes (`UserPass`) are pre-purchased via verified Razorpay payment transactions (`PAY-10`).
+2. **Redemption:** Upon booking confirmation, one visit is atomically decremented from the user's active pass balance (`remainingVisits -= 1`).
+3. **Cancellation Restitution (`QTE-05`):** If a pass-covered booking is cancelled prior to partner arrival, the deducted visit is atomically restored (`remainingVisits += 1`), and the transaction is logged in `UserPass.history` with zero cash refund.
+
+## 18.7 Cancellation Windows and Refund Policy
+1. **Customer Cancellation Tiers:**
+   - **Tier 1 (More than 2 hours before slot):** 100% full refund to original payment source. Zero cancellation fee.
+   - **Tier 2 (Between 2 hours and partner departure / EN_ROUTE):** 90% refund; 10% platform convenience and reservation fee retained.
+   - **Tier 3 (Partner EN_ROUTE or ARRIVED):** Base dispatch fee (e.g. ₹150 / 15000 paise) charged to compensate partner travel; balance refunded.
+   - **Tier 4 (Service IN_PROGRESS):** No refund permitted except through formal operational dispute escalation.
+2. **Partner Cancellation / No-Show:**
+   - Automatic 100% refund or instant high-priority re-dispatch to customer with ₹100 apology credit.
+   - Partner penalty fee debited against next weekly payout cycle.
+3. **Refund State Machine (`PAY-05`, `PAY-06`):**
+   - Refunds execute asynchronously via Razorpay Refunds API:
+     - `refundStatus: "PROCESSING"` on creation.
+     - `refundStatus: "COMPLETED"` only upon gateway webhook confirmation (`refund.processed`).
+     - Orphan / failed refunds transition to `FAILED` and raise immediate finance alerts.
+
+## 18.8 Partner Payouts and Settlements
+1. **Settlement Cadence:** Weekly automated payout batches generated every Monday at 00:00 UTC for all completed jobs from previous week.
+2. **Payout State Machine:**
+   - `PENDING` -> `PROCESSING` -> `SETTLED` (or `FAILED`).
+3. **Integrity and Duplicate Settlement Defense:**
+   - Payout settlement endpoint (`POST /v1/admin/payouts/:payoutId/settle`) requires explicit Bank UTR reference (`utrNumber`) and returns HTTP 409 Conflict if already settled.
+   - Direct bank transfer executed via RazorpayX / IMPS / NEFT to partner's verified bank account (`KYC-BANK-01`).
+
+---
+
+# PART 19 — BOOKING AND DISPATCH ENGINE (SPECIFICATION DOMAIN 5.2)
+
+## 19.1 Booking Lifecycle State Machine
+```
+[DRAFT / QUOTED] 
+       │ (checkout payment verified or pass redemption)
+       ▼
+  [CONFIRMED] ─────────────► [CANCELLED] (pre-dispatch)
+       │ (concentric auto-dispatch)
+       ▼
+   [ASSIGNED] ─────────────► [CANCELLED] (re-dispatch or customer abort)
+       │ (partner marks EN_ROUTE)
+       ▼
+   [EN_ROUTE] 
+       │ (partner marks ARRIVED; doorstep address unmasked)
+       ▼
+   [ARRIVED]
+       │ (customer provides Start-OTP)
+       ▼
+ [IN_PROGRESS] ────────────► [DISPUTED] (emergency / quality escalation)
+       │ (customer provides End-OTP)
+       ▼
+  [COMPLETED] ─────────────► [REVIEWED]
+```
+
+## 19.2 Slot Reservation and Abandoned Checkout TTL (`TD-03`)
+1. **Slot Capacity Lock:** Upon initiating checkout, target slot capacity is atomically decremented.
+2. **10-Minute Abandoned Checkout TTL:** A 10-minute TTL is anchored to the booking reservation. If payment is not verified within 600 seconds, background sweeper `sweepExpiredPendingBookings` automatically cancels the pending booking, releases the reserved slot inventory, and restores any reserved coupon code.
+
+## 19.3 Concentric Ring Dispatch Algorithm
+1. **Geospatial Proximity Rings:**
+   - **Ring 1 (< 3.0 km):** Initial candidate pool of online, verified, available partners within 3km radius.
+   - **Ring 2 (3.0 – 7.0 km):** Escalation pool if Ring 1 candidates reject or time out.
+   - **Ring 3 (7.0 – 15.0 km):** Final expansion pool with travel surcharge alert.
+2. **Partner Ranking Score:**
+   `score = (rating * 0.4) + (completionRate * 0.3) + (proximityScore * 0.2) + (acceptanceRate * 0.1)`.
+3. **Candidate Exclusion:** Partners who explicitly reject an offer or let the 45-second timer expire are excluded from subsequent rounds for that specific booking.
+
+## 19.4 45-Second Offer Lifecycle and CAS Concurrency
+1. **Urgency Timer:** Dispatch offer presents a 45-second real-time circular SVG countdown timer in the partner mobile interface.
+2. **Atomic Compare-And-Swap (CAS):**
+   - Acceptance executed via atomic MongoDB conditional update:
+     `Booking.findOneAndUpdate({ _id: bookingId, status: "CONFIRMED", isAssigned: false }, { status: "ASSIGNED", isAssigned: true, assignedPartnerId: partnerId })`.
+   - If another specialist claims the job first or offer expired, server returns HTTP 410 `OFFER_EXPIRED`.
+
+## 19.5 Dual-OTP Handover Security
+1. **Start-OTP (Check-in):** 4-digit cryptographically generated OTP (`crypto.randomInt(1000, 9999)`) displayed on customer app. Partner must submit valid Start-OTP to transition booking from `ARRIVED` to `IN_PROGRESS`.
+   - Brute-force protection: Maximum 5 failed attempts; on 5th failure, booking is locked and flagged for operations intervention.
+2. **End-OTP (Check-out):** Separate 4-digit OTP displayed on customer app after service inspection. Partner submits End-OTP to verify completion, terminate GPS tracking, and trigger remuneration credit.
+
+---
+
+# PART 20 — SAFETY AND INCIDENT MANAGEMENT (SPECIFICATION DOMAIN 5.3)
+
+## 20.1 Emergency SOS Flow
+1. **Zero Network Dependency:** The in-app Emergency SOS button MUST invoke the native OS phone dialer intent directly (`Linking.openURL("tel:112")` or designated local women/police helpline). Under zero circumstances may emergency dialing be blocked by or depend on a network API call.
+2. **Parallel Silent Telemetry:** Concurrently, if network connectivity is available, client silently emits a high-priority incident payload to `POST /v1/safety/sos` containing:
+   - `bookingId`, `initiatorRole` (`CUSTOMER` or `PARTNER`), `currentCoordinates`, `batteryLevel`, and `timestamp`.
+
+## 20.2 P0 Incident Triage and Operations SLA
+1. **P0 Severity Invariant:** Any SOS emission or emergency report automatically creates a P0 safety ticket with visual and auditory sirens on the Admin Operations Portal.
+2. **SLA Response Target:** Operations team must acknowledge and initiate protocol within **300 seconds (5 minutes)**.
+3. **Instant Duty Eviction:** If an incident involves partner misconduct or safety hazards, admin can execute one-click duty eviction, terminating active sessions and setting partner duty state to `SUSPENDED`.
+
+---
+
+# PART 21 — PRIVACY AND COMPLIANCE (SPECIFICATION DOMAIN 5.4)
+
+## 21.1 Doorstep Privacy Masking (`TSK-B1`, `ZA-PRI-003`)
+1. **Pre-Arrival Privacy:** When a specialist queries assigned job details (`GET /v1/partner/jobs/:bookingId`), specific customer doorstep address attributes (flat number, house/building name, floor, doorstep instructions) and exact phone number MUST be completely masked.
+2. **Locality Only:** Specialist only sees general society name, sector/locality, and city until status reaches `ARRIVED`.
+3. **Arrival Unmasking:** Doorstep details and direct masked calling are exposed only after partner physical arrival is verified via geospatial fence or status update.
+
+## 21.2 Ephemeral Location Data Governance (`ZA-PRI-004`)
+1. **24-Hour Purge Invariant:** Raw partner GPS coordinates emitted during en-route tracking (`PartnerLocationBreadcrumb`) are strictly ephemeral and must be automatically deleted from MongoDB after 24 hours via TTL index (`{ createdAt: 1 }, { expireAfterSeconds: 86400 }`).
+2. **Aggregated Distance Retained:** Only total route distance, travel duration, and average speed are permanently archived on the `Booking` document.
+
+## 21.3 Indian Data Protection (DPDPA 2023) Notice
+- In accordance with the Digital Personal Data Protection Act, 2023:
+  - Explicit customer consent required for phone number collection and location tracking.
+  - Right to erasure supported via `/v1/auth/account/delete`.
+  - Right to data access supported via `/v1/auth/account/export`.
+  - *Notice:* All statutory compliance interpretations must be reviewed by qualified legal counsel.
+
+---
+
+# PART 22 — SECURITY ARCHITECTURE (SPECIFICATION DOMAIN 5.5)
+
+## 22.1 Threat Model & Trust Boundaries
+1. **Trust Boundary 1 (Client to Gateway):** Public internet. All transport TLS 1.3. Untrusted input sanitization via Zod schemas and Helmet HTTP headers.
+2. **Trust Boundary 2 (Express API to Database):** VPC / Private network. Authenticated MongoDB connection with least-privilege service account.
+3. **Trust Boundary 3 (Admin Portal):** Role-Based Access Control (RBAC) with timingSafeEqual API key checking and session fail-closed enforcement.
+
+## 22.2 Cryptographic Quote Engine (`QTE-02`, `QTE-03`)
+1. **Canonical Items Hash:**
+   `itemsHash = SHA256(canonicalJSON(items.sort((a,b) => a.id.localeCompare(b.id))))`.
+2. **HMAC Signing:**
+   `quoteToken = HMAC_SHA256(quoteId + ":" + customerUid + ":" + serviceAreaId + ":" + itemsHash + ":" + expiresAt, QUOTE_SECRET)`.
+3. **15-Minute Expiration:** Quote tokens expire exactly 900 seconds after issuance. Stale tokens are rejected with HTTP 422.
+
+## 22.3 Content Security Policy & XSS Defense (`TSK-067`, `SEC-XSS-01`)
+1. **Strict Context-Safe Escaping:** All user-controlled and partner-controlled fields rendered in admin portal tables or mobile web views must be processed through context-safe HTML and attribute escaping (`escapeHtml`, `escapeJsAttr`).
+2. **URI Protocol Whitelist:** Any hyperlink rendering must reject `javascript:`, `data:`, and `vbscript:` schemes via protocol whitelist (`safeUrl`).
+
+---
+
+# PART 23 — NOTIFICATIONS AND COMMUNICATIONS (SPECIFICATION DOMAIN 5.6)
+
+## 23.1 Event-to-Notification Matrix
+| Event Name | Recipient | Channel | Payload / Template | Retry Policy |
+|---|---|---|---|---|
+| `AUTH_OTP_REQUESTED` | Customer / Partner | SMS / WhatsApp | "Your ZoAssist verification code is {{otp}}. Valid for 5 mins." | Max 2 retries, 60s cooldown |
+| `BOOKING_CONFIRMED` | Customer | Push + WhatsApp | Booking confirmation, specialist assignment status, invoice link | Exponential backoff |
+| `DISPATCH_OFFER_ISSUED`| Partner | Push (High Priority) | "New Job Offer: {{category}} in {{locality}}. 45s to accept." | Immediate, zero delay |
+| `PARTNER_EN_ROUTE` | Customer | Push | "{{partnerName}} is on the way. Track live in app." | Single delivery |
+| `PARTNER_ARRIVED` | Customer | Push + In-App | "{{partnerName}} has arrived at your doorstep. Share Start-OTP {{startOtp}}." | High priority |
+| `JOB_COMPLETED` | Customer | Push + Email | "Service completed. End-OTP verified. View tax invoice." | Guaranteed delivery |
+| `REFUND_PROCESSED` | Customer | SMS + Email | "Refund of ₹{{amount}} processed to original payment method. UTR: {{utr}}." | Guaranteed delivery |
+| `PAYOUT_SETTLED` | Partner | Push + SMS | "Weekly payout of ₹{{amount}} settled to bank account ending in {{last4}}." | Guaranteed delivery |
+
+---
+
+# PART 24 — RELIABILITY AND DISASTER RECOVERY [OPERATIONAL TARGETS] (SPECIFICATION DOMAIN 5.7)
+
+## 24.1 Service Level Objectives (SLOs)
+1. **API Availability:** 99.9% uptime across all core customer and partner REST endpoints.
+2. **API Latency Budgets (p95):**
+   - Catalogue & Service Discovery: < 50ms.
+   - Quote Generation & Cryptographic Signing: < 100ms.
+   - Booking Creation & Slot Reservation: < 200ms.
+   - Payment Webhook Ingestion: < 150ms.
+3. **Disaster Recovery Targets:**
+   - **Recovery Time Objective (RTO):** < 60 minutes for complete service restoration.
+   - **Recovery Point Objective (RPO):** < 15 minutes maximum data loss tolerance.
+4. **Automated MongoDB Backups:** Continuous point-in-time oplog backups with daily full snapshot dumps to isolated Cloud Storage.
+
+---
+
+# PART 25 — DATA AND API GOVERNANCE (SPECIFICATION DOMAIN 5.8)
+
+## 25.1 Entity Sources of Truth
+- **Booking & Service State:** MongoDB `Booking` collection (canonical).
+- **Payment & Refund Status:** MongoDB `Payment` & `WebhookEvent` collections synchronized with Razorpay Gateway.
+- **Partner KYC & Verification:** MongoDB `PartnerKyc` collection.
+- **Service Catalogue & Pricing:** MongoDB `ServiceDefinition` & `Catalogue` models.
+
+## 25.2 Standard Error Envelope
+All error responses from `@zoassist/backend` MUST conform strictly to this JSON schema:
+```json
+{
+  "error": {
+    "code": "ERROR_CODE_ENUM",
+    "message": "Human readable, safe error message",
+    "details": {},
+    "requestId": "uuid-v4-correlation-id"
+  }
+}
+```
+
+## 25.3 Idempotency Contract (`QTE-07`)
+- Any state-mutating request (`POST /v1/bookings`, `POST /v1/payments/verify`, `POST /v1/partner/jobs/:id/complete`) supports the `Idempotency-Key` header.
+- Cached responses are keyed by compound index `{ customerUid: 1, idempotencyKey: 1 }` with 24-hour TTL.
+
+---
+
+# PART 26 — PRODUCT ANALYTICS AND METRICS (SPECIFICATION DOMAIN 5.9)
+
+## 26.1 Authoritative Metrics Definitions
+1. **Gross Merchandise Value (GMV):** `SUM(Booking.totalPaise WHERE status = 'COMPLETED')`.
+2. **Net Platform Revenue:** `SUM((Booking.totalPaise * 0.20) - platformDiscountsPaise WHERE status = 'COMPLETED')`.
+3. **Platform Take Rate:** `(Net Platform Revenue / GMV) * 100`.
+4. **Partner Utilization Rate:** `(Total Active Service Hours / Total Online Shift Hours) * 100`.
+5. **Dispatch Fulfillment Rate:** `(Completed Bookings / Total Confirmed Booking Requests) * 100`.
+6. **Cancellation Rate:** `(Cancelled Bookings / Total Confirmed Bookings) * 100`.
+7. **Dispute Rate:** `(Disputed Bookings / Completed Bookings) * 100`.
+
+---
+
+# PART 27 — RELEASE AND DELIVERY ENGINEERING (SPECIFICATION DOMAIN 5.10)
+
+## 27.1 Multi-Tier Environment Strategy
+1. **Local Development / Disposable QA (`development`):** Local MongoDB container, isolated test databases (`zoassist_e2e`, `zoassist_disposable_browser_qa`), mock gateway scripts.
+2. **Staging / Pre-Production (`staging`):** Mirrored production architecture, sandboxed Razorpay test mode, automated end-to-end regression pipelines.
+3. **Production (`production`):** Hardened cloud deployment, live Razorpay keys, strict fail-closed boot gate (`lib/env-validator.ts`), zero test credentials permitted.
+
+---
+
+# PART 28 — ACCESSIBILITY AND DEVICE QUALITY (SPECIFICATION DOMAIN 5.11)
+
+## 28.1 Accessibility & Usability Standards
+1. **WCAG 2.2 Level AA Compliance:** Text contrast ratio must meet or exceed 4.5:1 for normal text and 3:1 for large text.
+2. **Touch Target Size:** Minimum bounding box for all interactive buttons, pills, and inputs is 44 x 44 points (`ZA-UX-005`).
+3. **Screen Reader Support:** All actionable icons and images must provide explicit `accessibilityLabel` and `accessibilityRole` attributes.
+
+---
+
+# PART 29 — PRODUCT SCOPE AND BOUNDARIES (SPECIFICATION DOMAIN 5.12)
+
+## 29.1 Local MVP Scope vs Production Release
+1. **Local MVP (Current Phase - Milestone B):**
+   - Fully functioning monorepo, local MongoDB, Express backend, Expo mobile app (web & mobile viewports), Admin operations console.
+   - Verified end-to-end customer booking, auto-dispatch, dual-OTP handover, and admin marketplace operations.
+   - Local test-mode payment simulation and disposable browser acceptance.
+2. **Production Release (Milestone C):**
+   - Requires explicit human approval and production credentials:
+     - `GATE-2`: Live Razorpay production merchant account and live webhooks.
+     - `GATE-5`: Production Firebase SMS provider authorization.
+     - Cloud hosting infrastructure (AWS / GCP / Kubernetes).
+
+
+---
