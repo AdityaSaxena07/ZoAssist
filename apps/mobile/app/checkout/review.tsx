@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -12,8 +12,8 @@ import {
 } from "react-native";
 import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
-import { formatINR, type PriceQuote } from "@zoassist/shared";
-import { authApi, bookingApi, getEffectiveAuthToken, paymentApi, quoteApi, subscriptionsApi } from "@/lib/api";
+import { formatINR, isInsideBoundingBox, type PriceQuote } from "@zoassist/shared";
+import { authApi, bookingApi, getEffectiveAuthToken, paymentApi, quoteApi, serviceAreaApi, subscriptionsApi } from "@/lib/api";
 import { useAuthStore, useCartStore, useCheckoutStore, useLocationStore } from "@/store";
 import {
   BRAND,
@@ -57,7 +57,27 @@ export default function CheckoutReviewScreen() {
   const { address, slot, quote, setQuote, reset: resetCheckout, poolId, poolCommitmentId, isPrioritySlot } = useCheckoutStore();
 
   const effectiveAddress = address || selectedAddress;
-  const serviceAreaId = rawServiceAreaId || activeServiceArea?.cityId || activeServiceArea?.id || "greater-noida";
+
+  const isAddressCoveredByActiveArea = useMemo(() => {
+    if (
+      !effectiveAddress ||
+      typeof effectiveAddress.latitude !== "number" ||
+      typeof effectiveAddress.longitude !== "number" ||
+      !activeServiceArea?.boundingBox
+    ) {
+      return false;
+    }
+    return isInsideBoundingBox(
+      { latitude: Number(effectiveAddress.latitude), longitude: Number(effectiveAddress.longitude) },
+      activeServiceArea.boundingBox,
+    );
+  }, [effectiveAddress, activeServiceArea]);
+
+  const serviceAreaId = isAddressCoveredByActiveArea
+    ? (activeServiceArea!.cityId || activeServiceArea!.id)
+    : (effectiveAddress?.latitude != null && effectiveAddress?.longitude != null)
+      ? undefined
+      : (rawServiceAreaId || activeServiceArea?.cityId || activeServiceArea?.id || "greater-noida");
 
   const [loadingQuote, setLoadingQuote] = useState(false);
   const [quoteError, setQuoteError] = useState<string | null>(null);
@@ -105,12 +125,53 @@ export default function CheckoutReviewScreen() {
     };
   }, [effectiveAuthToken, items]);
 
+  // Verify serviceability and resolve active service area when address coordinates change
+  useEffect(() => {
+    if (
+      !effectiveAddress ||
+      typeof effectiveAddress.latitude !== "number" ||
+      typeof effectiveAddress.longitude !== "number"
+    ) {
+      return;
+    }
+    if (isAddressCoveredByActiveArea) {
+      if (activeServiceArea?.cityId && rawServiceAreaId !== activeServiceArea.cityId) {
+        useCartStore.getState().setServiceAreaId(activeServiceArea.cityId);
+      }
+      return;
+    }
+    let mounted = true;
+    serviceAreaApi
+      .check(Number(effectiveAddress.latitude), Number(effectiveAddress.longitude))
+      .then((res) => {
+        if (!mounted || !res.data) return;
+        if (res.data.isServiceable && res.data.serviceArea) {
+          useLocationStore.getState().setServiceability(res.data);
+          useCartStore.getState().setServiceAreaId(res.data.serviceArea.cityId);
+        } else if (res.data.comingSoon || !res.data.isServiceable) {
+          setQuote(null);
+          setQuoteError(res.data.message || "Location is outside all active service areas.");
+        }
+      })
+      .catch(() => {});
+    return () => {
+      mounted = false;
+    };
+  }, [
+    effectiveAddress?.latitude,
+    effectiveAddress?.longitude,
+    isAddressCoveredByActiveArea,
+    activeServiceArea,
+    rawServiceAreaId,
+    setQuote,
+  ]);
+
   // Fetch or refresh the signed quote token on mount, when coupon / pass changes, or when customer authenticates
   useEffect(() => {
     if (!effectiveAddress || !slot || items.length === 0) return;
 
     const currentKey = [
-      serviceAreaId,
+      serviceAreaId || "auto",
       effectiveAddress.latitude,
       effectiveAddress.longitude,
       items.map((it) => `${it.serviceId}:${it.taskOptionId}:${it.qty}:${(it.addOnIds || []).join(",")}`).join("|"),
@@ -134,7 +195,7 @@ export default function CheckoutReviewScreen() {
       try {
         const res = await quoteApi.getQuote(
           {
-            serviceAreaId,
+            ...(serviceAreaId ? { serviceAreaId } : {}),
             latitude: Number(effectiveAddress!.latitude),
             longitude: Number(effectiveAddress!.longitude),
             items: items.map((it) => ({
@@ -151,6 +212,9 @@ export default function CheckoutReviewScreen() {
         );
         if (mounted) {
           setQuote(res.data);
+          if (res.data?.serviceAreaId) {
+            useCartStore.getState().setServiceAreaId(res.data.serviceAreaId);
+          }
           if (appliedCoupon && (!res.data.discountPaise || res.data.discountPaise === 0)) {
             setCouponError((res.data as any).couponError || "Coupon condition not met or code not applicable.");
             setAppliedCoupon(null);
@@ -351,7 +415,7 @@ export default function CheckoutReviewScreen() {
       if (!bookingId) {
         // 1. Create booking on backend (deduplicated on retries)
         const bookingPayload = {
-          serviceAreaId,
+          serviceAreaId: quote.serviceAreaId || serviceAreaId || "greater-noida",
           items: quote.items.map((i) => ({
             serviceId: i.serviceId,
             serviceName: i.serviceName,

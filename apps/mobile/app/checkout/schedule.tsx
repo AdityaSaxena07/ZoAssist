@@ -3,7 +3,8 @@ import { ActivityIndicator, ScrollView, StyleSheet, Text, TouchableOpacity, View
 import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { useQuery } from "@tanstack/react-query";
-import { availabilityApi } from "@/lib/api";
+import { isInsideBoundingBox } from "@zoassist/shared";
+import { availabilityApi, serviceAreaApi } from "@/lib/api";
 import { useCartStore, useCheckoutStore, useLocationStore } from "@/store";
 import { BRAND, ErrorNotice, INK, LINE, MUTED, PrimaryButton, Screen, triggerHaptic } from "@/ui";
 import { formatBookingSchedule, formatTime12h } from "@/lib/booking-status";
@@ -39,12 +40,58 @@ export default function CheckoutScheduleScreen() {
   const router = useRouter();
   const rawServiceAreaId = useCartStore((s) => s.serviceAreaId);
   const activeServiceArea = useLocationStore((s) => s.activeServiceArea);
-  const serviceAreaId = rawServiceAreaId || activeServiceArea?.cityId || activeServiceArea?.id || "greater-noida";
   const { slot, setSlot, address, setAddress } = useCheckoutStore();
   const selectedAddress = useLocationStore((s) => s.selectedAddress);
   const cartItems = useCartStore((s) => s.items);
 
   const effectiveAddress = address || selectedAddress;
+
+  const isAddressCoveredByActiveArea = useMemo(() => {
+    if (
+      !effectiveAddress ||
+      typeof effectiveAddress.latitude !== "number" ||
+      typeof effectiveAddress.longitude !== "number" ||
+      !activeServiceArea?.boundingBox
+    ) {
+      return false;
+    }
+    return isInsideBoundingBox(
+      { latitude: Number(effectiveAddress.latitude), longitude: Number(effectiveAddress.longitude) },
+      activeServiceArea.boundingBox,
+    );
+  }, [effectiveAddress, activeServiceArea]);
+
+  useEffect(() => {
+    if (
+      !effectiveAddress ||
+      typeof effectiveAddress.latitude !== "number" ||
+      typeof effectiveAddress.longitude !== "number"
+    ) {
+      return;
+    }
+    if (isAddressCoveredByActiveArea) {
+      if (activeServiceArea?.cityId && rawServiceAreaId !== activeServiceArea.cityId) {
+        useCartStore.getState().setServiceAreaId(activeServiceArea.cityId);
+      }
+      return;
+    }
+    let mounted = true;
+    serviceAreaApi
+      .check(Number(effectiveAddress.latitude), Number(effectiveAddress.longitude))
+      .then((res) => {
+        if (!mounted || !res.data?.serviceArea) return;
+        useLocationStore.getState().setServiceability(res.data);
+        useCartStore.getState().setServiceAreaId(res.data.serviceArea.cityId);
+      })
+      .catch(() => {});
+    return () => {
+      mounted = false;
+    };
+  }, [effectiveAddress?.latitude, effectiveAddress?.longitude, isAddressCoveredByActiveArea, activeServiceArea, rawServiceAreaId]);
+
+  const serviceAreaId = isAddressCoveredByActiveArea
+    ? (activeServiceArea!.cityId || activeServiceArea!.id)
+    : (rawServiceAreaId || activeServiceArea?.cityId || activeServiceArea?.id || "greater-noida");
 
   // Determine if cart has a monthly subscription service (e.g. Cook, Maid subscription)
   const isMonthly = cartItems.some(

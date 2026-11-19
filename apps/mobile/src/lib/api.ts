@@ -422,7 +422,7 @@ export const availabilityApi = {
 export const quoteApi = {
   getQuote: (
     body: {
-      serviceAreaId: string;
+      serviceAreaId?: string;
       latitude: number;
       longitude: number;
       items: import("@zoassist/shared").CartItem[];

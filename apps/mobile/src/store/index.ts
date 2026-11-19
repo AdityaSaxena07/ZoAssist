@@ -287,11 +287,15 @@ export const useLocationStore = create<LocationState>()(
           };
         }),
 
-      setServiceability: (result) =>
+      setServiceability: (result) => {
         set({
           serviceability: result,
           activeServiceArea: result.serviceArea,
-        }),
+        });
+        if (result.serviceArea?.cityId && typeof useCartStore?.getState === "function") {
+          useCartStore.getState().setServiceAreaId(result.serviceArea.cityId);
+        }
+      },
 
       clearLocation: () =>
         set({ selectedAddress: null, savedAddresses: [], serviceability: null, activeServiceArea: null }),
