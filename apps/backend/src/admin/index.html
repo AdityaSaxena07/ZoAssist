@@ -4,6 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>ZoAssist — Admin Engine & Operations Portal</title>
+  <link rel="icon" href="/admin/favicon.svg" type="image/svg+xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <style>
@@ -33,6 +34,13 @@
     .brand-badge { background: var(--brand-light); color: var(--brand); font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 100px; margin-left: 6px; }
     .conn-status { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--emerald); }
     .conn-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--emerald); }
+    .conn-status[data-state="checking"] { color: var(--muted); }
+    .conn-status[data-state="checking"] .conn-dot { background: var(--muted); }
+    .conn-status[data-state="degraded"] { color: var(--amber); }
+    .conn-status[data-state="degraded"] .conn-dot { background: var(--amber); }
+    .conn-status[data-state="offline"] { color: var(--rose); }
+    .conn-status[data-state="offline"] .conn-dot { background: var(--rose); }
+    #designated-device-settings[hidden] { display: none !important; }
 
     /* Nav Tabs */
     .nav-tabs { background: #fff; border-bottom: 1px solid var(--line); padding: 0 24px; display: flex; gap: 4px; overflow-x: auto; }
@@ -122,24 +130,24 @@
         <div class="brand-title">ZoAssist <span class="brand-badge">OPERATIONS & ADMIN ENGINE</span></div>
       </div>
     </div>
-    <div class="conn-status">
+    <div class="conn-status" id="conn-status" data-state="checking" role="status" aria-live="polite">
       <div class="conn-dot"></div>
-      <span>Connected • MongoDB Atlas Live Cluster</span>
+      <span id="conn-text">Checking backend…</span>
     </div>
   </header>
 
   <nav class="nav-tabs">
-    <button class="tab-btn active" onclick="switchTab('catalogue')">Service Catalogue & Pricing</button>
-    <button class="tab-btn" onclick="switchTab('bookings')">Bookings & Dispatch</button>
-    <button class="tab-btn" onclick="switchTab('partners')">Partners & Verification</button>
-    <button class="tab-btn" onclick="switchTab('promotions')">Coupons & Banners</button>
-    <button class="tab-btn" onclick="switchTab('sessions')">Device Sessions & Security</button>
-    <button class="tab-btn" onclick="switchTab('plans')">Recurring Plans</button>
-    <button class="tab-btn" onclick="switchTab('areas')">Cities & Localities</button>
-    <button class="tab-btn" onclick="switchTab('bundles')">Bundles</button>
-    <button class="tab-btn" onclick="switchTab('finance')">Finance & Payments</button>
-    <button class="tab-btn" onclick="switchTab('audit')">Audit Logs</button>
-    <button class="tab-btn" onclick="switchTab('support')">Support & Reviews</button>
+    <button class="tab-btn active" data-action="switchTab" data-arg="catalogue">Service Catalogue & Pricing</button>
+    <button class="tab-btn" data-action="switchTab" data-arg="bookings">Bookings & Dispatch</button>
+    <button class="tab-btn" data-action="switchTab" data-arg="partners">Partners & Verification</button>
+    <button class="tab-btn" data-action="switchTab" data-arg="promotions">Coupons & Banners</button>
+    <button class="tab-btn" data-action="switchTab" data-arg="sessions">Device Sessions & Security</button>
+    <button class="tab-btn" data-action="switchTab" data-arg="plans">Recurring Plans</button>
+    <button class="tab-btn" data-action="switchTab" data-arg="areas">Cities & Localities</button>
+    <button class="tab-btn" data-action="switchTab" data-arg="bundles">Bundles</button>
+    <button class="tab-btn" data-action="switchTab" data-arg="finance">Finance & Payments</button>
+    <button class="tab-btn" data-action="switchTab" data-arg="audit">Audit Logs</button>
+    <button class="tab-btn" data-action="switchTab" data-arg="support">Support & Reviews</button>
   </nav>
 
   <main class="container">
@@ -185,7 +193,7 @@
             <div class="table-title">Household Services Catalogue & Pricing Rules</div>
             <div class="table-desc">Control pricing models, hourly/task rates, and live availability without a mobile app release.</div>
           </div>
-          <button class="btn btn-outline" onclick="loadCatalogue()">↻ Refresh</button>
+          <button class="btn btn-outline" data-action="loadCatalogue">↻ Refresh</button>
         </div>
         <table>
           <thead>
@@ -200,7 +208,7 @@
             </tr>
           </thead>
           <tbody id="services-tbody">
-            <tr><td colspan="7" style="text-align:center; padding: 24px; color: var(--muted);">Loading services from MongoDB Atlas...</td></tr>
+            <tr><td colspan="7" style="text-align:center; padding: 24px; color: var(--muted);">Loading services…</td></tr>
           </tbody>
         </table>
       </div>
@@ -234,14 +242,14 @@
             <div class="table-desc">Real-time booking lifecycle, partner assignment, status transitions, and arrival tracking.</div>
           </div>
           <div style="display: flex; gap: 8px;">
-            <button class="btn btn-outline" onclick="loadBookings(); loadDispatchOverview();">↻ Refresh</button>
+            <button class="btn btn-outline" data-action="refreshBookings">↻ Refresh</button>
           </div>
         </div>
 
         <!-- Search and Filters Bar -->
         <div style="display: flex; gap: 12px; margin-bottom: 16px; align-items: center; flex-wrap: wrap;">
-          <input type="text" id="booking-search-input" class="form-input" style="max-width: 320px;" placeholder="🔍 Search Booking ID, phone, customer..." oninput="debounceBookingSearch(this.value)">
-          <select id="booking-payment-filter" class="form-select" style="max-width: 200px;" onchange="loadBookings()">
+          <input type="text" id="booking-search-input" class="form-input" style="max-width: 320px;" placeholder="🔍 Search Booking ID, phone, customer..." data-input-action="debounceBookingSearch">
+          <select id="booking-payment-filter" class="form-select" style="max-width: 200px;" data-change-action="loadBookings">
             <option value="ALL">All Payment Statuses</option>
             <option value="PAID">Paid Only</option>
             <option value="PASS_COVERED">Pass Covered</option>
@@ -251,13 +259,13 @@
         </div>
 
         <div class="filter-bar">
-          <button class="filter-pill active" onclick="filterBookings('ALL', this)">All</button>
-          <button class="filter-pill" onclick="filterBookings('CONFIRMED', this)">Confirmed (Needs Dispatch)</button>
-          <button class="filter-pill" onclick="filterBookings('PARTNER_ASSIGNED', this)">Assigned</button>
-          <button class="filter-pill" onclick="filterBookings('PARTNER_EN_ROUTE', this)">En Route</button>
-          <button class="filter-pill" onclick="filterBookings('IN_PROGRESS', this)">In Progress</button>
-          <button class="filter-pill" onclick="filterBookings('COMPLETED', this)">Completed</button>
-          <button class="filter-pill" onclick="filterBookings('CANCELLED', this)">Cancelled</button>
+          <button class="filter-pill active" data-action="filterBookings" data-arg="ALL">All</button>
+          <button class="filter-pill" data-action="filterBookings" data-arg="CONFIRMED">Confirmed (Needs Dispatch)</button>
+          <button class="filter-pill" data-action="filterBookings" data-arg="PARTNER_ASSIGNED">Assigned</button>
+          <button class="filter-pill" data-action="filterBookings" data-arg="PARTNER_EN_ROUTE">En Route</button>
+          <button class="filter-pill" data-action="filterBookings" data-arg="IN_PROGRESS">In Progress</button>
+          <button class="filter-pill" data-action="filterBookings" data-arg="COMPLETED">Completed</button>
+          <button class="filter-pill" data-action="filterBookings" data-arg="CANCELLED">Cancelled</button>
         </div>
 
         <table>
@@ -290,21 +298,21 @@
             <div class="table-desc">Verified background-checked specialists, live duty availability, and sector coverage.</div>
           </div>
           <div style="display: flex; gap: 8px;">
-            <button class="btn btn-primary" onclick="openAddPartnerModal()">+ Onboard Partner</button>
-            <button class="btn btn-outline" onclick="loadPartners()">↻ Refresh</button>
+            <button class="btn btn-primary" data-action="openAddPartnerModal">+ Onboard Partner</button>
+            <button class="btn btn-outline" data-action="loadPartners">↻ Refresh</button>
           </div>
         </div>
 
         <!-- Search and Duty Filters Bar -->
         <div style="display: flex; gap: 12px; margin-bottom: 16px; align-items: center; flex-wrap: wrap;">
-          <input type="text" id="partner-search-input" class="form-input" style="max-width: 320px;" placeholder="🔍 Search specialist by name, phone, skill..." oninput="debouncePartnerSearch(this.value)">
+          <input type="text" id="partner-search-input" class="form-input" style="max-width: 320px;" placeholder="🔍 Search specialist by name, phone, skill..." data-input-action="debouncePartnerSearch">
           <div class="filter-bar" style="margin-bottom: 0;">
-            <button class="filter-pill active" onclick="filterPartners('ALL', this)">All</button>
-            <button class="filter-pill" onclick="filterPartners('AVAILABLE', this)">🟢 Available</button>
-            <button class="filter-pill" onclick="filterPartners('BUSY', this)">🔵 Busy (Active Job)</button>
-            <button class="filter-pill" onclick="filterPartners('OFFLINE', this)">⚪ Offline</button>
-            <button class="filter-pill" onclick="filterPartnersStatus('UNDER_REVIEW', this)">⚠️ Under Review</button>
-            <button class="filter-pill" onclick="filterPartnersStatus('SUSPENDED', this)">🚫 Suspended</button>
+            <button class="filter-pill active" data-action="filterPartners" data-arg="ALL">All</button>
+            <button class="filter-pill" data-action="filterPartners" data-arg="AVAILABLE">🟢 Available</button>
+            <button class="filter-pill" data-action="filterPartners" data-arg="BUSY">🔵 Busy (Active Job)</button>
+            <button class="filter-pill" data-action="filterPartners" data-arg="OFFLINE">⚪ Offline</button>
+            <button class="filter-pill" data-action="filterPartnersStatus" data-arg="UNDER_REVIEW">⚠️ Under Review</button>
+            <button class="filter-pill" data-action="filterPartnersStatus" data-arg="SUSPENDED">🚫 Suspended</button>
           </div>
         </div>
 
@@ -336,8 +344,8 @@
             <div class="table-desc">Server-authoritative discount rules, caps, minimum baskets, and expiry timers.</div>
           </div>
           <div style="display: flex; gap: 8px;">
-            <button class="btn btn-primary" onclick="openCreateCouponModal()">+ Create Promo Code</button>
-            <button class="btn btn-outline" onclick="loadCoupons()">↻ Refresh</button>
+            <button class="btn btn-primary" data-action="openCreateCouponModal">+ Create Promo Code</button>
+            <button class="btn btn-outline" data-action="loadCoupons">↻ Refresh</button>
           </div>
         </div>
         <table>
@@ -368,7 +376,7 @@
             <div class="table-title">App Hero Promotion Banners</div>
             <div class="table-desc">Merchandising placements shown on B01 Home screen and category headers.</div>
           </div>
-          <button class="btn btn-outline" onclick="loadBanners()">↻ Refresh</button>
+          <button class="btn btn-outline" data-action="loadBanners">↻ Refresh</button>
         </div>
         <table>
           <thead>
@@ -394,7 +402,7 @@
             <div class="table-title">Promotional Device Eligibility & Designation Records</div>
             <div class="table-desc">Backend-controlled hardware designation, policy enforcement, and audit history across accounts and households.</div>
           </div>
-          <button class="btn btn-outline" onclick="loadPromotionalEligibility()">↻ Refresh</button>
+          <button class="btn btn-outline" data-action="loadPromotionalEligibility">↻ Refresh</button>
         </div>
         <table>
           <thead>
@@ -424,13 +432,13 @@
             <div class="table-title">Customer Device Sessions & Anti-Abuse Management</div>
             <div class="table-desc">Real-time concurrent device control, hardware fingerprint audit, and remote session revocation.</div>
           </div>
-          <button class="btn btn-outline" onclick="loadDeviceSessions()">↻ Refresh</button>
+          <button class="btn btn-outline" data-action="loadDeviceSessions">↻ Refresh</button>
         </div>
 
         <div class="filter-bar">
-          <button class="filter-pill active" onclick="filterDeviceSessions('ALL', this)">All Sessions</button>
-          <button class="filter-pill" onclick="filterDeviceSessions('ACTIVE', this)">Active Devices</button>
-          <button class="filter-pill" onclick="filterDeviceSessions('REVOKED', this)">Revoked / Expired</button>
+          <button class="filter-pill active" data-action="filterDeviceSessions" data-arg="ALL">All Sessions</button>
+          <button class="filter-pill" data-action="filterDeviceSessions" data-arg="ACTIVE">Active Devices</button>
+          <button class="filter-pill" data-action="filterDeviceSessions" data-arg="REVOKED">Revoked / Expired</button>
         </div>
 
         <table>
@@ -461,8 +469,8 @@
             <div class="table-desc">Multi-day passes and monthly subscription care with savings percentages.</div>
           </div>
           <div style="display: flex; gap: 8px;">
-            <button class="btn btn-primary" onclick="openCreatePlanModal()">+ Create Plan</button>
-            <button class="btn btn-outline" onclick="loadPlans()">↻ Refresh</button>
+            <button class="btn btn-primary" data-action="openCreatePlanModal">+ Create Plan</button>
+            <button class="btn btn-outline" data-action="loadPlans">↻ Refresh</button>
           </div>
         </div>
         <table>
@@ -491,7 +499,7 @@
             <div class="table-title">Customer Subscriptions & Scheduled Visits</div>
             <div class="table-desc">Active recurring customer bookings across Greater Noida.</div>
           </div>
-          <button class="btn btn-outline" onclick="loadSubscriptions()">↻ Refresh</button>
+          <button class="btn btn-outline" data-action="loadSubscriptions">↻ Refresh</button>
         </div>
         <table>
           <thead>
@@ -520,7 +528,7 @@
             <div class="table-title">State-wise & Region-wise Serviceability Engine</div>
             <div class="table-desc">Control whether ZoAssist is active or "Coming Soon" across entire states and regions. Customer app will adapt instantly.</div>
           </div>
-          <button class="btn btn-outline" onclick="loadStatesAndAreas()">↻ Refresh All</button>
+          <button class="btn btn-outline" data-action="loadStatesAndAreas">↻ Refresh All</button>
         </div>
         <div id="states-regions-container" style="padding: 16px; display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 16px;">
           <div style="color: var(--muted); font-size: 13px;">Loading state and region rules...</div>
@@ -534,8 +542,8 @@
             <div class="table-desc">Admin-fed service areas linked strictly to real device GPS coordinates and user saved addresses.</div>
           </div>
           <div style="display: flex; gap: 8px;">
-            <button class="btn btn-primary" onclick="openAddAreaModal()">+ Add Service Area</button>
-            <button class="btn btn-outline" onclick="loadAreas()">↻ Refresh</button>
+            <button class="btn btn-primary" data-action="openAddAreaModal">+ Add Service Area</button>
+            <button class="btn btn-outline" data-action="loadAreas">↻ Refresh</button>
           </div>
         </div>
         <table>
@@ -566,7 +574,7 @@
             <div class="table-title">Task Bundles & Savings Rules</div>
             <div class="table-desc">Manage hero bundles, package rates, and customer savings pills displayed in B01 Home.</div>
           </div>
-          <button class="btn btn-outline" onclick="loadBundles()">↻ Refresh</button>
+          <button class="btn btn-outline" data-action="loadBundles">↻ Refresh</button>
         </div>
         <table>
           <thead>
@@ -594,7 +602,7 @@
             <div class="table-title">System Audit Log Trail</div>
             <div class="table-desc">Authoritative record of every dispatch, pricing, and serviceability update made by administrators.</div>
           </div>
-          <button class="btn btn-outline" onclick="loadAuditLogs()">↻ Refresh</button>
+          <button class="btn btn-outline" data-action="loadAuditLogs">↻ Refresh</button>
         </div>
         <table>
           <thead>
@@ -621,15 +629,15 @@
             <div class="table-title">Customer Support Inquiries & Tickets</div>
             <div class="table-desc">Triage escalations, delayed arrivals, quality disputes, and resolution audits.</div>
           </div>
-          <button class="btn btn-outline" onclick="loadSupportTickets()">↻ Refresh</button>
+          <button class="btn btn-outline" data-action="loadSupportTickets">↻ Refresh</button>
         </div>
 
         <div class="filter-bar">
-          <button class="filter-pill active" onclick="filterTickets('ALL', this)">All</button>
-          <button class="filter-pill" onclick="filterTickets('OPEN', this)">Open (Needs Action)</button>
-          <button class="filter-pill" onclick="filterTickets('IN_PROGRESS', this)">In Progress</button>
-          <button class="filter-pill" onclick="filterTickets('RESOLVED', this)">Resolved</button>
-          <button class="filter-pill" onclick="filterTickets('CLOSED', this)">Closed</button>
+          <button class="filter-pill active" data-action="filterTickets" data-arg="ALL">All</button>
+          <button class="filter-pill" data-action="filterTickets" data-arg="OPEN">Open (Needs Action)</button>
+          <button class="filter-pill" data-action="filterTickets" data-arg="IN_PROGRESS">In Progress</button>
+          <button class="filter-pill" data-action="filterTickets" data-arg="RESOLVED">Resolved</button>
+          <button class="filter-pill" data-action="filterTickets" data-arg="CLOSED">Closed</button>
         </div>
 
         <table>
@@ -657,7 +665,7 @@
             <div class="table-title">Verified Customer Reviews & Feedback</div>
             <div class="table-desc">Authentic post-service ratings, star scores, and customer feedback logs.</div>
           </div>
-          <button class="btn btn-outline" onclick="loadCustomerReviews()">↻ Refresh</button>
+          <button class="btn btn-outline" data-action="loadCustomerReviews">↻ Refresh</button>
         </div>
 
         <table>
@@ -707,16 +715,16 @@
             <div class="table-desc">Settled Razorpay payments, gateway transaction identifiers, and real-time refund executions.</div>
           </div>
           <div style="display: flex; gap: 8px;">
-            <button class="btn btn-outline" onclick="loadFinanceSummary(); loadPayments();">↻ Refresh</button>
+            <button class="btn btn-outline" data-action="refreshFinance">↻ Refresh</button>
           </div>
         </div>
 
         <div class="filter-bar">
-          <button class="filter-pill active" onclick="filterPayments('ALL', this)">All</button>
-          <button class="filter-pill" onclick="filterPayments('CAPTURED', this)">Captured</button>
-          <button class="filter-pill" onclick="filterPayments('REFUNDED', this)">Refunded</button>
-          <button class="filter-pill" onclick="filterPayments('ORDER_CREATED', this)">Pending</button>
-          <button class="filter-pill" onclick="filterPayments('FAILED', this)">Failed</button>
+          <button class="filter-pill active" data-action="filterPayments" data-arg="ALL">All</button>
+          <button class="filter-pill" data-action="filterPayments" data-arg="CAPTURED">Captured</button>
+          <button class="filter-pill" data-action="filterPayments" data-arg="REFUNDED">Refunded</button>
+          <button class="filter-pill" data-action="filterPayments" data-arg="ORDER_CREATED">Pending</button>
+          <button class="filter-pill" data-action="filterPayments" data-arg="FAILED">Failed</button>
         </div>
 
         <table>
@@ -747,15 +755,15 @@
             <div class="table-desc">Aggregated net earnings batches (80% revenue split, 1% TDS), bank IFSC destinations, and bank UTR settlements.</div>
           </div>
           <div style="display: flex; gap: 8px;">
-            <button class="btn btn-primary" onclick="generatePayoutsBatch()">⚡ Generate Pending Payouts</button>
-            <button class="btn btn-outline" onclick="loadPayouts()">↻ Refresh</button>
+            <button class="btn btn-primary" data-action="generatePayoutsBatch">⚡ Generate Pending Payouts</button>
+            <button class="btn btn-outline" data-action="loadPayouts">↻ Refresh</button>
           </div>
         </div>
 
         <div class="filter-bar">
-          <button class="filter-pill active" onclick="filterPayouts('ALL', this)">All</button>
-          <button class="filter-pill" onclick="filterPayouts('PENDING', this)">Pending Bank Transfer</button>
-          <button class="filter-pill" onclick="filterPayouts('PAID', this)">Settled (PAID)</button>
+          <button class="filter-pill active" data-action="filterPayouts" data-arg="ALL">All</button>
+          <button class="filter-pill" data-action="filterPayouts" data-arg="PENDING">Pending Bank Transfer</button>
+          <button class="filter-pill" data-action="filterPayouts" data-arg="PAID">Settled (PAID)</button>
         </div>
 
         <table>
@@ -786,7 +794,7 @@
     <div class="modal-box">
       <div class="modal-header">
         <div class="modal-title" id="modal-service-name">Edit Service & Pricing</div>
-        <button class="btn btn-outline" onclick="closeModal('edit-modal')">✕</button>
+        <button class="btn btn-outline" data-action="closeModal" data-arg="edit-modal">✕</button>
       </div>
       <div class="modal-body">
         <input type="hidden" id="edit-service-slug">
@@ -834,8 +842,8 @@
         </div>
       </div>
       <div class="modal-footer">
-        <button class="btn btn-outline" onclick="closeModal('edit-modal')">Cancel</button>
-        <button class="btn btn-primary" onclick="saveServiceChanges()">Save Configuration</button>
+        <button class="btn btn-outline" data-action="closeModal" data-arg="edit-modal">Cancel</button>
+        <button class="btn btn-primary" data-action="saveServiceChanges">Save Configuration</button>
       </div>
     </div>
   </div>
@@ -845,7 +853,7 @@
     <div class="modal-box">
       <div class="modal-header">
         <div class="modal-title">Dispatch Specialist to Booking</div>
-        <button class="btn btn-outline" onclick="closeModal('dispatch-modal')">✕</button>
+        <button class="btn btn-outline" data-action="closeModal" data-arg="dispatch-modal">✕</button>
       </div>
       <div class="modal-body">
         <input type="hidden" id="dispatch-booking-id">
@@ -858,8 +866,8 @@
         </div>
       </div>
       <div class="modal-footer">
-        <button class="btn btn-outline" onclick="closeModal('dispatch-modal')">Cancel</button>
-        <button class="btn btn-primary" onclick="executeDispatch()">Assign & Notify</button>
+        <button class="btn btn-outline" data-action="closeModal" data-arg="dispatch-modal">Cancel</button>
+        <button class="btn btn-primary" data-action="executeDispatch">Assign & Notify</button>
       </div>
     </div>
   </div>
@@ -869,7 +877,7 @@
     <div class="modal-box">
       <div class="modal-header">
         <div class="modal-title">Update Booking Status</div>
-        <button class="btn btn-outline" onclick="closeModal('status-modal')">✕</button>
+        <button class="btn btn-outline" data-action="closeModal" data-arg="status-modal">✕</button>
       </div>
       <div class="modal-body">
         <input type="hidden" id="status-booking-id">
@@ -891,8 +899,8 @@
         </div>
       </div>
       <div class="modal-footer">
-        <button class="btn btn-outline" onclick="closeModal('status-modal')">Cancel</button>
-        <button class="btn btn-primary" onclick="executeStatusChange()">Update Status</button>
+        <button class="btn btn-outline" data-action="closeModal" data-arg="status-modal">Cancel</button>
+        <button class="btn btn-primary" data-action="executeStatusChange">Update Status</button>
       </div>
     </div>
   </div>
@@ -902,7 +910,7 @@
     <div class="modal-box">
       <div class="modal-header">
         <div class="modal-title">Onboard New Specialist</div>
-        <button class="btn btn-outline" onclick="closeModal('add-partner-modal')">✕</button>
+        <button class="btn btn-outline" data-action="closeModal" data-arg="add-partner-modal">✕</button>
       </div>
       <div class="modal-body">
         <div class="form-group">
@@ -928,16 +936,18 @@
         </div>
       </div>
       <div class="modal-footer">
-        <button class="btn btn-outline" onclick="closeModal('add-partner-modal')">Cancel</button>
-        <button class="btn btn-primary" onclick="saveNewPartner()">Verify & Onboard</button>
+        <button class="btn btn-outline" data-action="closeModal" data-arg="add-partner-modal">Cancel</button>
+        <button class="btn btn-primary" data-action="saveNewPartner">Verify & Onboard</button>
       </div>
     </div>
+  </div>
+
   <!-- Resolve Ticket Modal -->
   <div class="modal-overlay" id="resolve-ticket-modal">
     <div class="modal-box">
       <div class="modal-header">
         <div class="modal-title">Resolve Customer Support Ticket</div>
-        <button class="btn btn-outline" onclick="closeModal('resolve-ticket-modal')">✕</button>
+        <button class="btn btn-outline" data-action="closeModal" data-arg="resolve-ticket-modal">✕</button>
       </div>
       <div class="modal-body">
         <input type="hidden" id="resolve-ticket-id">
@@ -949,7 +959,7 @@
               <div style="font-size: 11px; font-weight: 700; color: #92400E; text-transform: uppercase;">Linked Booking</div>
               <div style="font-weight: 700; font-family: monospace;" id="resolve-ticket-booking-label">#BK-000</div>
             </div>
-            <button type="button" class="btn btn-danger btn-sm" onclick="issueRefundForLinkedTicketBooking()">
+            <button type="button" class="btn btn-danger btn-sm" data-action="issueRefundForLinkedTicketBooking">
               ⚡ Issue Refund for Linked Booking
             </button>
           </div>
@@ -970,8 +980,8 @@
         </div>
       </div>
       <div class="modal-footer">
-        <button class="btn btn-outline" onclick="closeModal('resolve-ticket-modal')">Cancel</button>
-        <button class="btn btn-primary" onclick="executeResolveTicket()">Save Resolution</button>
+        <button class="btn btn-outline" data-action="closeModal" data-arg="resolve-ticket-modal">Cancel</button>
+        <button class="btn btn-primary" data-action="executeResolveTicket">Save Resolution</button>
       </div>
     </div>
   </div>
@@ -984,13 +994,13 @@
           <div class="modal-title" id="kyc-modal-partner-name">Partner KYC Dossier</div>
           <div style="font-size: 12px; color: var(--muted);" id="kyc-modal-partner-sub">UID & Service</div>
         </div>
-        <button class="btn btn-outline" onclick="closeModal('partner-kyc-modal')">✕</button>
+        <button class="btn btn-outline" data-action="closeModal" data-arg="partner-kyc-modal">✕</button>
       </div>
       <div class="modal-body" id="kyc-modal-body">
         <div style="text-align: center; padding: 24px; color: var(--muted);">Loading KYC record...</div>
       </div>
       <div class="modal-footer">
-        <button class="btn btn-outline" onclick="closeModal('partner-kyc-modal')">Close</button>
+        <button class="btn btn-outline" data-action="closeModal" data-arg="partner-kyc-modal">Close</button>
       </div>
     </div>
   </div>
@@ -1003,7 +1013,7 @@
           <div class="modal-title" id="dossier-booking-title">Booking Dossier #BK-000</div>
           <div style="font-size: 11px; color: var(--muted);" id="dossier-created-time">Created timestamp</div>
         </div>
-        <button class="btn btn-outline" onclick="closeModal('booking-dossier-modal')">✕</button>
+        <button class="btn btn-outline" data-action="closeModal" data-arg="booking-dossier-modal">✕</button>
       </div>
       <div class="modal-body" style="max-height: 75vh; overflow-y: auto;">
         <!-- Status & Amount Banner -->
@@ -1060,13 +1070,13 @@
       </div>
       <div class="modal-footer" style="display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px;">
         <div style="display: flex; gap: 8px;">
-          <button class="btn btn-primary" id="dossier-btn-auto-assign" onclick="executeAutoDispatchFromDossier()">⚡ Auto-Dispatch</button>
-          <button class="btn btn-outline" id="dossier-btn-manual-assign" onclick="openDispatchModalFromDossier()">Manual Assign</button>
-          <button class="btn btn-outline" id="dossier-btn-unassign" onclick="executeUnassignFromDossier()">Release Specialist</button>
+          <button class="btn btn-primary" id="dossier-btn-auto-assign" data-action="executeAutoDispatchFromDossier">⚡ Auto-Dispatch</button>
+          <button class="btn btn-outline" id="dossier-btn-manual-assign" data-action="openDispatchModalFromDossier">Manual Assign</button>
+          <button class="btn btn-outline" id="dossier-btn-unassign" data-action="executeUnassignFromDossier">Release Specialist</button>
         </div>
         <div style="display: flex; gap: 8px;">
-          <button class="btn btn-danger" id="dossier-btn-refund" onclick="executeRefundFromDossier()">Issue Refund</button>
-          <button class="btn btn-outline" onclick="closeModal('booking-dossier-modal')">Close</button>
+          <button class="btn btn-danger" id="dossier-btn-refund" data-action="executeRefundFromDossier">Issue Refund</button>
+          <button class="btn btn-outline" data-action="closeModal" data-arg="booking-dossier-modal">Close</button>
         </div>
       </div>
     </div>
@@ -1077,7 +1087,7 @@
     <div class="modal-box">
       <div class="modal-header">
         <div class="modal-title">Record Bank Settlement (UTR)</div>
-        <button class="btn btn-outline" onclick="closeModal('settle-payout-modal')">✕</button>
+        <button class="btn btn-outline" data-action="closeModal" data-arg="settle-payout-modal">✕</button>
       </div>
       <div class="modal-body">
         <input type="hidden" id="settle-payout-id">
@@ -1094,8 +1104,8 @@
         </div>
       </div>
       <div class="modal-footer">
-        <button class="btn btn-outline" onclick="closeModal('settle-payout-modal')">Cancel</button>
-        <button class="btn btn-primary" onclick="confirmSettlePayout()">Confirm Settlement</button>
+        <button class="btn btn-outline" data-action="closeModal" data-arg="settle-payout-modal">Cancel</button>
+        <button class="btn btn-primary" data-action="confirmSettlePayout">Confirm Settlement</button>
       </div>
     </div>
   </div>
@@ -1105,7 +1115,7 @@
     <div class="modal-box" style="max-width: 580px;">
       <div class="modal-header">
         <div class="modal-title">Create Promo Code & Anti-Abuse Rules</div>
-        <button class="btn btn-outline" onclick="closeModal('add-coupon-modal')">✕</button>
+        <button class="btn btn-outline" data-action="closeModal" data-arg="add-coupon-modal">✕</button>
       </div>
       <div class="modal-body">
         <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
@@ -1161,12 +1171,12 @@
             <div class="form-hint">Restricts promotional offer to one designated eligible device while other devices can make normal bookings.</div>
           </div>
           <label class="switch">
-            <input type="checkbox" id="coupon-req-device" onchange="document.getElementById('designated-device-settings').style.display = this.checked ? 'block' : 'none'">
+            <input type="checkbox" id="coupon-req-device" data-change-action="toggleDesignatedDeviceSettings">
             <span class="slider"></span>
           </label>
         </div>
 
-        <div id="designated-device-settings" style="display: none; background: #FAFBFB; border: 1px solid var(--line); border-radius: 8px; padding: 12px; margin-bottom: 14px;">
+        <div id="designated-device-settings" hidden style="background: #FAFBFB; border: 1px solid var(--line); border-radius: 8px; padding: 12px; margin-bottom: 14px;">
           <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px;">
             <div class="form-group" style="margin-bottom: 0;">
               <label class="form-label">Eligibility Scope</label>
@@ -1227,8 +1237,8 @@
         </div>
       </div>
       <div class="modal-footer">
-        <button class="btn btn-outline" onclick="closeModal('add-coupon-modal')">Cancel</button>
-        <button class="btn btn-primary" onclick="saveNewCoupon()">Publish Coupon</button>
+        <button class="btn btn-outline" data-action="closeModal" data-arg="add-coupon-modal">Cancel</button>
+        <button class="btn btn-primary" data-action="saveNewCoupon">Publish Coupon</button>
       </div>
     </div>
   </div>
@@ -1238,7 +1248,7 @@
     <div class="modal-box" style="max-width: 860px;">
       <div class="modal-header">
         <div class="modal-title" id="redemptions-modal-title">Coupon Redemptions & Audit Log</div>
-        <button class="btn btn-outline" onclick="closeModal('coupon-redemptions-modal')">✕</button>
+        <button class="btn btn-outline" data-action="closeModal" data-arg="coupon-redemptions-modal">✕</button>
       </div>
       <div class="modal-body">
         <table>
@@ -1260,7 +1270,7 @@
         </table>
       </div>
       <div class="modal-footer">
-        <button class="btn btn-outline" onclick="closeModal('coupon-redemptions-modal')">Close</button>
+        <button class="btn btn-outline" data-action="closeModal" data-arg="coupon-redemptions-modal">Close</button>
       </div>
     </div>
   </div>
@@ -1270,7 +1280,7 @@
     <div class="modal-box">
       <div class="modal-header">
         <div class="modal-title">Create / Add Service Area</div>
-        <button class="btn btn-outline" onclick="closeModal('add-area-modal')">✕</button>
+        <button class="btn btn-outline" data-action="closeModal" data-arg="add-area-modal">✕</button>
       </div>
       <div class="modal-body">
         <div class="form-group">
@@ -1304,8 +1314,8 @@
         </div>
       </div>
       <div class="modal-footer">
-        <button class="btn btn-outline" onclick="closeModal('add-area-modal')">Cancel</button>
-        <button class="btn btn-primary" onclick="saveNewArea()">Create Service Area</button>
+        <button class="btn btn-outline" data-action="closeModal" data-arg="add-area-modal">Cancel</button>
+        <button class="btn btn-primary" data-action="saveNewArea">Create Service Area</button>
       </div>
     </div>
   </div>
@@ -1313,1999 +1323,6 @@
   <div class="toast" id="toast">Action completed successfully!</div>
 
   <script src="/admin/config.js"></script>
-  <script>
-    const urlKey = new URLSearchParams(window.location.search).get("key");
-    const storedKey = localStorage.getItem("zoassist_admin_key");
-    const configKey = (typeof window.__ADMIN_KEY__ === "string" && window.__ADMIN_KEY__) ? window.__ADMIN_KEY__ : null;
-    const API_KEY = urlKey || storedKey || configKey || "zoassist-admin-secret";
-    if (urlKey) {
-      localStorage.setItem("zoassist_admin_key", urlKey);
-    }
-
-    function escapeHtml(str) {
-      if (str === null || str === undefined) return '';
-      return String(str)
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#039;');
-    }
-
-    function escapeJsAttr(str) {
-      if (str === null || str === undefined) return '';
-      return escapeHtml(String(str).replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
-    }
-
-    function safeUrl(url) {
-      if (!url) return '#';
-      const trimmed = String(url).trim();
-      if (/^(https?:|\/)/i.test(trimmed)) {
-        return escapeHtml(trimmed);
-      }
-      return '#';
-    }
-    const HEADERS = { "Content-Type": "application/json", "x-admin-key": API_KEY };
-    let servicesCache = [];
-    let partnersCache = [];
-    let bookingsCache = [];
-
-    function showToast(msg) {
-      const t = document.getElementById("toast");
-      t.innerText = msg;
-      t.style.display = "block";
-      setTimeout(() => { t.style.display = "none"; }, 3500);
-    }
-
-    function closeModal(id) {
-      document.getElementById(id).classList.remove("open");
-    }
-
-    function switchTab(tabId) {
-      document.querySelectorAll(".tab-section").forEach(s => s.style.display = "none");
-      document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
-      document.getElementById("tab-" + tabId).style.display = "block";
-      event.target.classList.add("active");
-
-      if (tabId === "catalogue") loadCatalogue();
-      if (tabId === "bookings") { loadBookings(); loadDispatchOverview(); }
-      if (tabId === "partners") loadPartners();
-      if (tabId === "promotions") { loadCoupons(); loadBanners(); }
-      if (tabId === "sessions") loadDeviceSessions();
-      if (tabId === "plans") { loadPlans(); loadSubscriptions(); }
-      if (tabId === "areas") loadStatesAndAreas();
-      if (tabId === "bundles") loadBundles();
-      if (tabId === "finance") { loadFinanceSummary(); loadPayments(); loadPayouts(); }
-      if (tabId === "audit") loadAuditLogs();
-      if (tabId === "support") { loadSupportTickets(); loadCustomerReviews(); }
-    }
-
-    async function loadOverview() {
-      try {
-        const res = await fetch("/v1/admin/overview", { headers: HEADERS });
-        const json = await res.json();
-        if (json.data) {
-          const d = json.data;
-          document.getElementById("stat-total-services").innerText = d.servicesCount;
-          document.getElementById("stat-live-services").innerText = d.activeServicesCount + " bookable";
-          document.getElementById("stat-bookings-count").innerText = d.bookingsCount ?? 0;
-          document.getElementById("stat-revenue-inr").innerText = "₹" + Math.round((d.totalRevenuePaise ?? 0) / 100).toLocaleString('en-IN');
-          document.getElementById("stat-partners-count").innerText = d.partnersCount ?? 0;
-          document.getElementById("stat-audit-count").innerText = d.logsCount;
-          if (document.getElementById("stat-areas-count")) {
-            document.getElementById("stat-areas-count").innerText = d.areasCount ?? 0;
-          }
-        }
-      } catch (err) {
-        console.error(err);
-      }
-    }
-
-    /* ── Bookings & Dispatch ── */
-    let currentBookingStatusFilter = 'ALL';
-    let bookingSearchQuery = '';
-    let bookingSearchTimeout = null;
-    let activeDossierBookingId = null;
-
-    function debounceBookingSearch(val) {
-      clearTimeout(bookingSearchTimeout);
-      bookingSearchQuery = (val || '').trim();
-      bookingSearchTimeout = setTimeout(() => {
-        loadBookings();
-      }, 300);
-    }
-
-    function filterBookings(status, btn) {
-      document.querySelectorAll("#tab-bookings .filter-pill").forEach(p => p.classList.remove("active"));
-      if (btn) btn.classList.add("active");
-      currentBookingStatusFilter = status;
-      loadBookings();
-    }
-
-    async function loadDispatchOverview() {
-      try {
-        const res = await fetch("/v1/admin/dispatch/overview", { headers: HEADERS });
-        const json = await res.json();
-        if (json.data) {
-          const d = json.data;
-          const uEl = document.getElementById("dispatch-unassigned-count");
-          const pEl = document.getElementById("dispatch-pending-offers-count");
-          const aEl = document.getElementById("dispatch-active-jobs-count");
-          if (uEl) uEl.innerText = d.unassignedCount ?? 0;
-          if (pEl) pEl.innerText = d.pendingOffersCount ?? 0;
-          if (aEl) aEl.innerText = d.activeJobsCount ?? 0;
-        }
-      } catch (err) {
-        console.error("Failed to load dispatch telemetry:", err);
-      }
-    }
-
-    async function loadBookings(statusFilter) {
-      if (statusFilter !== undefined && statusFilter !== null) currentBookingStatusFilter = statusFilter;
-      const paymentFilter = document.getElementById("booking-payment-filter")?.value || 'ALL';
-      const tbody = document.getElementById("bookings-tbody");
-      tbody.innerHTML = '<tr><td colspan="9" style="text-align:center; padding: 20px;">Fetching bookings...</td></tr>';
-      try {
-        let url = `/v1/admin/bookings?limit=50`;
-        if (currentBookingStatusFilter && currentBookingStatusFilter !== 'ALL') {
-          url += `&status=${encodeURIComponent(currentBookingStatusFilter)}`;
-        }
-        if (paymentFilter && paymentFilter !== 'ALL') {
-          url += `&paymentStatus=${encodeURIComponent(paymentFilter)}`;
-        }
-        if (bookingSearchQuery) {
-          url += `&search=${encodeURIComponent(bookingSearchQuery)}`;
-        }
-        const res = await fetch(url, { headers: HEADERS });
-        const json = await res.json();
-        tbody.innerHTML = "";
-        bookingsCache = json.data || [];
-
-        if (bookingsCache.length === 0) {
-          tbody.innerHTML = '<tr><td colspan="9" style="text-align:center; padding: 24px; color: var(--muted);">No bookings found for this filter.</td></tr>';
-          return;
-        }
-
-        bookingsCache.forEach(b => {
-          const tr = document.createElement("tr");
-          const totalInr = Math.round((b.totalPaise || 0) / 100);
-          const tasksText = (b.items || []).map(i => `${escapeHtml(i.serviceName)} (${escapeHtml(i.taskOptionName || '')} x${i.qty})`).join(", ");
-          
-          let statusBadgeClass = "badge-draft";
-          if (b.status === "CONFIRMED") statusBadgeClass = "badge-live";
-          if (b.status === "PARTNER_ASSIGNED") statusBadgeClass = "badge-blue";
-          if (b.status === "PARTNER_EN_ROUTE") statusBadgeClass = "badge-purple";
-          if (b.status === "IN_PROGRESS") statusBadgeClass = "badge-blue";
-          if (b.status === "COMPLETED") statusBadgeClass = "badge-model";
-          if (b.status === "CANCELLED") statusBadgeClass = "badge-rose";
-
-          const isUnassigned = !b.assignedPartner || !b.assignedPartner.partnerUid;
-
-          tr.innerHTML = `
-            <td>
-              <div style="font-weight: 700; font-family: monospace;">#${escapeHtml(b.bookingId)}</div>
-              <div style="font-size: 11px; color: var(--muted);">${new Date(b.createdAt).toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'})}</div>
-            </td>
-            <td>
-              <div style="font-weight: 600;">${escapeHtml(b.contactName || b.customerUid || 'Customer')}</div>
-              <div style="font-size: 11px; color: var(--muted);">${escapeHtml(b.contactPhone || '')}</div>
-            </td>
-            <td>
-              <div style="font-weight: 600;">${escapeHtml(b.scheduledDate || '-')}</div>
-              <div style="font-size: 11px; color: var(--muted);">${escapeHtml(b.scheduledWindowStart || '')} - ${escapeHtml(b.scheduledWindowEnd || '')}</div>
-            </td>
-            <td>
-              <div>${escapeHtml(b.address?.locality || 'Greater Noida')}</div>
-              <div style="font-size: 11px; color: var(--muted);">${escapeHtml(b.address?.societyOrBuilding || b.address?.city || 'Greater Noida')}</div>
-            </td>
-            <td style="max-width: 200px; font-size: 12px;">${tasksText}</td>
-            <td><strong>₹${totalInr}</strong></td>
-            <td><span class="badge ${statusBadgeClass}">${escapeHtml(b.status)}</span></td>
-            <td>
-              ${!isUnassigned 
-                ? `<div><strong>${escapeHtml(b.assignedPartner.name)}</strong></div><div style="font-size: 11px; color: var(--emerald);">★ ${typeof b.assignedPartner.rating === 'number' ? b.assignedPartner.rating.toFixed(1) : 'N/A'} • Verified</div>` 
-                : `<span style="color: var(--amber); font-weight: 600; font-size: 12px;">Unassigned</span>`}
-            </td>
-            <td>
-              <div style="display: flex; gap: 4px; flex-wrap: wrap;">
-                <button class="btn btn-outline btn-sm" onclick="openBookingDossier('${escapeJsAttr(b.bookingId)}')">Dossier</button>
-                ${isUnassigned ? `<button class="btn btn-primary btn-sm" onclick="executeAutoDispatch('${escapeJsAttr(b.bookingId)}')">⚡ Auto</button>` : ''}
-                <button class="btn btn-outline btn-sm" onclick="openStatusModal('${escapeJsAttr(b.bookingId)}', '${escapeJsAttr(b.status)}')">Status</button>
-              </div>
-            </td>
-          `;
-          tbody.appendChild(tr);
-        });
-      } catch (err) {
-        tbody.innerHTML = `<tr><td colspan="9" style="color: var(--rose);">Error: ${escapeHtml(err.message)}</td></tr>`;
-      }
-    }
-
-    async function openBookingDossier(bookingId) {
-      activeDossierBookingId = bookingId;
-      const modal = document.getElementById("booking-dossier-modal");
-      if (!modal) return;
-      modal.classList.add("open");
-
-      document.getElementById("dossier-booking-title").innerText = `Booking Dossier #${bookingId}`;
-      document.getElementById("dossier-created-time").innerText = "Loading dossier details...";
-      document.getElementById("dossier-items-list").innerHTML = "Loading...";
-      document.getElementById("dossier-specialist-box").innerHTML = "Loading...";
-
-      try {
-        const res = await fetch(`/v1/admin/bookings/${bookingId}`, { headers: HEADERS });
-        const json = await res.json();
-        if (!res.ok || !json.data) throw new Error(json.error || "Failed to load booking dossier.");
-
-        const { booking, assignment, payment, supportTickets } = json.data;
-        const b = booking || {};
-
-        document.getElementById("dossier-booking-title").innerText = `Booking Dossier #${b.bookingId}`;
-        document.getElementById("dossier-created-time").innerText = `Created: ${new Date(b.createdAt).toLocaleString()}`;
-
-        let statusBadgeClass = "badge-draft";
-        if (b.status === "CONFIRMED") statusBadgeClass = "badge-live";
-        if (b.status === "PARTNER_ASSIGNED") statusBadgeClass = "badge-blue";
-        if (b.status === "PARTNER_EN_ROUTE") statusBadgeClass = "badge-purple";
-        if (b.status === "IN_PROGRESS") statusBadgeClass = "badge-blue";
-        if (b.status === "COMPLETED") statusBadgeClass = "badge-model";
-        if (b.status === "CANCELLED") statusBadgeClass = "badge-rose";
-
-        document.getElementById("dossier-status-pill").innerHTML = `<span class="badge ${statusBadgeClass}">${escapeHtml(b.status)}</span>`;
-
-        let payBadgeClass = "badge-draft";
-        if (b.paymentStatus === "PAID" || b.paymentStatus === "CAPTURED") payBadgeClass = "badge-live";
-        if (b.paymentStatus === "REFUNDED") payBadgeClass = "badge-rose";
-        document.getElementById("dossier-payment-pill").innerHTML = `<span class="badge ${payBadgeClass}">${escapeHtml(b.paymentStatus || 'PENDING')}</span>`;
-
-        document.getElementById("dossier-total-amount").innerText = `₹${Math.round((b.totalPaise || 0) / 100)}`;
-        document.getElementById("dossier-customer-name").innerText = b.contactName || b.customerUid || 'Customer';
-        document.getElementById("dossier-customer-phone").innerText = b.contactPhone || '-';
-
-        const addr = b.address || {};
-        document.getElementById("dossier-full-address").innerText = `${addr.flatOrHouse || ''} ${addr.societyOrBuilding || ''}, ${addr.locality || ''}, ${addr.city || 'Greater Noida'}`;
-        document.getElementById("dossier-instructions").innerText = `Instructions: ${addr.instructions || 'None provided'}`;
-
-        const itemsHtml = (b.items || []).map(i => `
-          <div style="display: flex; justify-content: space-between; padding: 4px 0; border-bottom: 1px dashed var(--line);">
-            <span><strong>${escapeHtml(i.serviceName)}</strong> (${escapeHtml(i.taskOptionName || '')}) x${i.qty}</span>
-            <span>₹${Math.round((i.totalPricePaise || 0) / 100)}</span>
-          </div>
-        `).join("");
-        document.getElementById("dossier-items-list").innerHTML = itemsHtml || "<div>No items specified</div>";
-
-        const specBox = document.getElementById("dossier-specialist-box");
-        const btnAuto = document.getElementById("dossier-btn-auto-assign");
-        const btnUnassign = document.getElementById("dossier-btn-unassign");
-        const btnRefund = document.getElementById("dossier-btn-refund");
-
-        if (b.assignedPartner && b.assignedPartner.partnerUid) {
-          specBox.innerHTML = `
-            <div style="display: flex; justify-content: space-between; align-items: center;">
-              <div>
-                <div style="font-weight: 700; font-size: 14px;">${escapeHtml(b.assignedPartner.name || 'Assigned Specialist')}</div>
-                <div style="font-size: 12px; color: var(--muted); font-family: monospace;">UID: ${escapeHtml(b.assignedPartner.partnerUid)} • Phone: ${escapeHtml(b.assignedPartner.phone || '-')}</div>
-                <div style="font-size: 11px; color: var(--emerald); margin-top: 2px;">★ ${typeof b.assignedPartner.rating === 'number' ? b.assignedPartner.rating.toFixed(1) : 'N/A'} Rating • Verified Background Checked</div>
-              </div>
-              <span class="badge badge-live">Active Assignment</span>
-            </div>
-          `;
-          if (btnAuto) btnAuto.style.display = "none";
-          if (btnUnassign) btnUnassign.style.display = "inline-block";
-        } else {
-          specBox.innerHTML = `
-            <div style="display: flex; justify-content: space-between; align-items: center;">
-              <div style="color: var(--amber); font-weight: 600;">No specialist currently assigned. Waiting in dispatch queue.</div>
-              <span class="badge badge-draft">Unassigned</span>
-            </div>
-          `;
-          if (btnAuto) btnAuto.style.display = "inline-block";
-          if (btnUnassign) btnUnassign.style.display = "none";
-        }
-
-        const tSection = document.getElementById("dossier-tickets-section");
-        const tBox = document.getElementById("dossier-tickets-box");
-        if (supportTickets && supportTickets.length > 0) {
-          tSection.style.display = "block";
-          tBox.innerHTML = supportTickets.map(t => `
-            <div style="padding: 4px 0; border-bottom: 1px dashed #FCD34D;">
-              <strong>#${escapeHtml(t.ticketId)}</strong>: ${escapeHtml(t.subject)} 
-              <span class="badge badge-amber" style="font-size: 10px;">${escapeHtml(t.status)}</span>
-            </div>
-          `).join("");
-        } else {
-          tSection.style.display = "none";
-        }
-
-        if (btnRefund) {
-          const hasCaptured = payment && (payment.status === "CAPTURED" || b.paymentStatus === "PAID" || b.paymentStatus === "CAPTURED");
-          btnRefund.style.display = hasCaptured ? "inline-block" : "none";
-        }
-      } catch (err) {
-        alert("Failed to load booking dossier: " + err.message);
-      }
-    }
-
-    async function executeAutoDispatch(bookingId) {
-      if (!confirm(`Trigger auto-dispatch concentric expansion (<3km, 3-7km, 7-15km) for booking #${bookingId}?`)) return;
-      try {
-        const res = await fetch(`/v1/admin/bookings/${bookingId}/auto-assign`, {
-          method: "POST",
-          headers: HEADERS,
-        });
-        const json = await res.json();
-        if (!res.ok) throw new Error(json.error || "Auto-dispatch failed");
-        showToast(`Assigned booking #${bookingId} to ${json.data.assignedPartnerName}!`);
-        loadBookings();
-        loadDispatchOverview();
-        loadOverview();
-        if (activeDossierBookingId === bookingId) {
-          openBookingDossier(bookingId);
-        }
-      } catch (err) {
-        alert("Auto-dispatch error: " + err.message);
-      }
-    }
-
-    async function executeUnassign(bookingId) {
-      if (!confirm(`Release specialist from booking #${bookingId}? This resets booking to CONFIRMED for redispatch.`)) return;
-      try {
-        const res = await fetch(`/v1/admin/bookings/${bookingId}/unassign`, {
-          method: "POST",
-          headers: HEADERS,
-        });
-        const json = await res.json();
-        if (!res.ok) throw new Error(json.error || "Unassign failed");
-        showToast(`Specialist released from #${bookingId}. Ready for redispatch.`);
-        loadBookings();
-        loadDispatchOverview();
-        loadOverview();
-        if (activeDossierBookingId === bookingId) {
-          openBookingDossier(bookingId);
-        }
-      } catch (err) {
-        alert("Unassign error: " + err.message);
-      }
-    }
-
-    function executeAutoDispatchFromDossier() {
-      if (activeDossierBookingId) executeAutoDispatch(activeDossierBookingId);
-    }
-
-    function openDispatchModalFromDossier() {
-      if (activeDossierBookingId) openDispatchModal(activeDossierBookingId);
-    }
-
-    function executeUnassignFromDossier() {
-      if (activeDossierBookingId) executeUnassign(activeDossierBookingId);
-    }
-
-    function executeRefundFromDossier() {
-      if (activeDossierBookingId) {
-        executeAdminRefund(activeDossierBookingId).then(success => {
-          if (success) openBookingDossier(activeDossierBookingId);
-        });
-      }
-    }
-
-    async function openDispatchModal(bookingId) {
-      document.getElementById("dispatch-booking-id").value = bookingId;
-      const select = document.getElementById("dispatch-partner-select");
-      select.innerHTML = "<option>Loading partners...</option>";
-      document.getElementById("dispatch-modal").classList.add("open");
-
-      try {
-        const res = await fetch("/v1/admin/partners", { headers: HEADERS });
-        const json = await res.json();
-        partnersCache = json.data || [];
-        select.innerHTML = "";
-
-        partnersCache.filter(p => p.verificationStatus === "APPROVED").forEach(p => {
-          const opt = document.createElement("option");
-          opt.value = p.uid;
-          opt.innerText = `${p.fullName} (${p.primaryService}) • ${p.phone}`;
-          select.appendChild(opt);
-        });
-      } catch (err) {
-        select.innerHTML = `<option>Error loading partners</option>`;
-      }
-    }
-
-    async function executeDispatch() {
-      const bookingId = document.getElementById("dispatch-booking-id").value;
-      const partnerUid = document.getElementById("dispatch-partner-select").value;
-      if (!partnerUid) return alert("Please select a partner.");
-
-      const partner = partnersCache.find(p => p.uid === partnerUid);
-
-      try {
-        const res = await fetch(`/v1/admin/bookings/${bookingId}/assign`, {
-          method: "POST",
-          headers: HEADERS,
-          body: JSON.stringify({
-            partnerUid,
-            name: partner?.fullName || "Verified Specialist",
-            phone: partner?.phone || "+91 98765 43210",
-            rating: 4.9,
-          }),
-        });
-        const json = await res.json();
-        if (json.error) throw new Error(json.error);
-
-        closeModal("dispatch-modal");
-        showToast(`Dispatched booking #${bookingId} to ${partner?.fullName}!`);
-        await loadBookings();
-        await loadDispatchOverview();
-        await loadOverview();
-        if (activeDossierBookingId === bookingId) {
-          openBookingDossier(bookingId);
-        }
-      } catch (err) {
-        alert("Failed to dispatch: " + err.message);
-      }
-    }
-
-    function openStatusModal(bookingId, currentStatus) {
-      document.getElementById("status-booking-id").value = bookingId;
-      document.getElementById("status-new-select").value = currentStatus;
-      document.getElementById("status-note").value = "";
-      document.getElementById("status-modal").classList.add("open");
-    }
-
-    async function executeStatusChange() {
-      const bookingId = document.getElementById("status-booking-id").value;
-      const status = document.getElementById("status-new-select").value;
-      const note = document.getElementById("status-note").value;
-
-      try {
-        const res = await fetch(`/v1/admin/bookings/${bookingId}/status`, {
-          method: "POST",
-          headers: HEADERS,
-          body: JSON.stringify({ status, note }),
-        });
-        const json = await res.json();
-        if (json.error) throw new Error(json.error);
-
-        closeModal("status-modal");
-        showToast(`Updated booking #${bookingId} status to ${status}!`);
-        await loadBookings();
-        await loadDispatchOverview();
-        await loadOverview();
-        if (activeDossierBookingId === bookingId) {
-          openBookingDossier(bookingId);
-        }
-      } catch (err) {
-        alert("Failed to update status: " + err.message);
-      }
-    }
-
-    /* ── Partners Roster ── */
-    let currentPartnerDutyFilter = 'ALL';
-    let currentPartnerStatusFilter = 'ALL';
-    let partnerSearchQuery = '';
-    let partnerSearchTimeout = null;
-
-    function debouncePartnerSearch(val) {
-      clearTimeout(partnerSearchTimeout);
-      partnerSearchQuery = (val || '').trim();
-      partnerSearchTimeout = setTimeout(() => {
-        loadPartners();
-      }, 300);
-    }
-
-    function filterPartners(dutyState, btn) {
-      document.querySelectorAll("#tab-partners .filter-pill").forEach(p => p.classList.remove("active"));
-      if (btn) btn.classList.add("active");
-      currentPartnerDutyFilter = dutyState;
-      currentPartnerStatusFilter = 'ALL';
-      loadPartners();
-    }
-
-    function filterPartnersStatus(status, btn) {
-      document.querySelectorAll("#tab-partners .filter-pill").forEach(p => p.classList.remove("active"));
-      if (btn) btn.classList.add("active");
-      currentPartnerStatusFilter = status;
-      currentPartnerDutyFilter = 'ALL';
-      loadPartners();
-    }
-
-    async function loadPartners() {
-      const tbody = document.getElementById("partners-tbody");
-      tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; padding: 20px;">Fetching partners...</td></tr>';
-      try {
-        const res = await fetch("/v1/admin/partners", { headers: HEADERS });
-        const json = await res.json();
-        tbody.innerHTML = "";
-        partnersCache = json.data || [];
-
-        let filtered = partnersCache;
-        if (currentPartnerDutyFilter && currentPartnerDutyFilter !== 'ALL') {
-          filtered = filtered.filter(p => p.dutyState === currentPartnerDutyFilter);
-        }
-        if (currentPartnerStatusFilter && currentPartnerStatusFilter !== 'ALL') {
-          filtered = filtered.filter(p => p.verificationStatus === currentPartnerStatusFilter);
-        }
-        if (partnerSearchQuery) {
-          const q = partnerSearchQuery.toLowerCase();
-          filtered = filtered.filter(p => 
-            (p.fullName && p.fullName.toLowerCase().includes(q)) ||
-            (p.phone && p.phone.includes(q)) ||
-            (p.primaryService && p.primaryService.toLowerCase().includes(q)) ||
-            (p.uid && p.uid.toLowerCase().includes(q))
-          );
-        }
-
-        if (filtered.length === 0) {
-          tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; padding: 24px; color: var(--muted);">No specialists match this filter.</td></tr>';
-          return;
-        }
-
-        filtered.forEach(p => {
-          const tr = document.createElement("tr");
-          const isApproved = p.verificationStatus === "APPROVED";
-          let dutyBadge = "badge-draft";
-          let dutyLabel = "⚪ Offline";
-          if (p.dutyState === "AVAILABLE") {
-            dutyBadge = "badge-live";
-            dutyLabel = "🟢 Available";
-          } else if (p.dutyState === "BUSY") {
-            dutyBadge = "badge-blue";
-            dutyLabel = "🔵 Busy (" + (p.activeAssignment?.bookingId ? '#' + escapeHtml(p.activeAssignment.bookingId) : 'Active Job') + ")";
-          }
-
-          const pendingPayoutInr = Math.round((p.pendingPayoutPaise || 0) / 100);
-
-          tr.innerHTML = `
-            <td>
-              <div style="font-weight: 700;">${escapeHtml(p.fullName)}</div>
-              <div style="font-size: 11px; color: var(--muted); font-family: monospace;">UID: ${escapeHtml(p.uid)}</div>
-            </td>
-            <td>${escapeHtml(p.phone)}</td>
-            <td><span class="badge badge-model">${escapeHtml(p.primaryService)}</span></td>
-            <td><span class="badge ${dutyBadge}">${dutyLabel}</span></td>
-            <td><span class="badge ${isApproved ? 'badge-live' : (p.verificationStatus === 'SUSPENDED' ? 'badge-rose' : 'badge-draft')}">${escapeHtml(p.verificationStatus)}</span></td>
-            <td><strong>₹${pendingPayoutInr}</strong></td>
-            <td>
-              <div style="display: flex; gap: 4px;">
-                <button class="btn btn-outline btn-sm" onclick="openPartnerKycModal('${escapeJsAttr(p.uid)}')">KYC Dossier</button>
-                <button class="btn btn-outline btn-sm" onclick="togglePartnerVerify('${escapeJsAttr(p.uid)}', '${isApproved ? 'SUSPENDED' : 'APPROVED'}')">
-                  ${isApproved ? 'Suspend' : 'Approve'}
-                </button>
-              </div>
-            </td>
-          `;
-          tbody.appendChild(tr);
-        });
-      } catch (err) {
-        tbody.innerHTML = `<tr><td colspan="7" style="color: var(--rose);">Error: ${escapeHtml(err.message)}</td></tr>`;
-      }
-    }
-
-    async function togglePartnerVerify(uid, newStatus) {
-      await fetch(`/v1/admin/partners/${uid}/verify`, {
-        method: "PUT",
-        headers: HEADERS,
-        body: JSON.stringify({ verificationStatus: newStatus }),
-      });
-      showToast(`Partner ${uid} status changed to ${newStatus}!`);
-      loadPartners();
-      loadOverview();
-    }
-
-    function openAddPartnerModal() {
-      document.getElementById("add-partner-modal").classList.add("open");
-    }
-
-    async function saveNewPartner() {
-      const fullName = document.getElementById("partner-name").value.trim();
-      const phone = document.getElementById("partner-phone").value.trim();
-      const primaryService = document.getElementById("partner-skill").value;
-      const zones = document.getElementById("partner-zones").value.split(",").map(z => z.trim()).filter(Boolean);
-
-      if (!fullName || !phone) return alert("Please fill name and phone.");
-
-      try {
-        await fetch("/v1/admin/partners", {
-          method: "POST",
-          headers: HEADERS,
-          body: JSON.stringify({ fullName, phone, primaryService, zones, verificationStatus: "APPROVED" }),
-        });
-        closeModal("add-partner-modal");
-        showToast(`Onboarded ${fullName} successfully!`);
-        loadPartners();
-        loadOverview();
-      } catch (err) {
-        alert("Failed to onboard partner: " + err.message);
-      }
-    }
-
-    /* ── Coupons & Merchandising ── */
-    async function loadCoupons() {
-      const tbody = document.getElementById("coupons-tbody");
-      tbody.innerHTML = '<tr><td colspan="10" style="text-align:center; padding: 20px;">Fetching coupons...</td></tr>';
-      try {
-        const res = await fetch("/v1/admin/coupons", { headers: HEADERS });
-        const json = await res.json();
-        tbody.innerHTML = "";
-
-        if (!json.data || json.data.length === 0) {
-          tbody.innerHTML = '<tr><td colspan="10" style="text-align:center; padding: 24px; color: var(--muted);">No promo codes created yet. Click "+ Create Promo Code" above.</td></tr>';
-          return;
-        }
-
-        json.data.forEach(c => {
-          const tr = document.createElement("tr");
-          const discountDesc = c.discountType === "PERCENTAGE"
-            ? `${c.discountValue}% OFF${c.maxDiscountPaise ? ` (cap ₹${Math.round(c.maxDiscountPaise / 100)})` : ''}`
-            : `₹${Math.round(c.discountValue / 100)} FLAT`;
-          const minOrderDesc = c.minOrderPaise ? `₹${Math.round(c.minOrderPaise / 100)}` : "None";
-          const firstTimeBadge = c.firstTimeUserOnly
-            ? '<span class="badge badge-purple">1st Order Only</span>'
-            : '<span class="badge badge-off">All Orders</span>';
-          const totalLimitDesc = c.totalMaxRedemptions ? `${c.currentRedemptionCount || 0} / ${c.totalMaxRedemptions}` : `${c.currentRedemptionCount || 0} / ∞`;
-          const limitsDesc = `User: ${c.perUserLimit || 1} • Dev: ${c.perDeviceLimit || 1}`;
-          const expiryDesc = c.expiresAt ? new Date(c.expiresAt).toLocaleDateString() : "No Expiry";
-
-          tr.innerHTML = `
-            <td><strong style="color: var(--brand); font-family: monospace; font-size: 13px;">${escapeHtml(c.code)}</strong></td>
-            <td style="font-size: 12px; max-width: 180px;">${escapeHtml(c.description)}</td>
-            <td><span class="badge badge-model">${discountDesc}</span></td>
-            <td style="font-size: 12px;">${escapeHtml(minOrderDesc)}</td>
-            <td>${firstTimeBadge}</td>
-            <td><strong style="font-size: 12px;">${escapeHtml(totalLimitDesc)}</strong></td>
-            <td style="font-size: 11px; color: var(--muted);">${escapeHtml(limitsDesc)}</td>
-            <td style="font-size: 11px; color: var(--muted);">${escapeHtml(expiryDesc)}</td>
-            <td>
-              <button class="btn btn-sm ${c.isActive ? 'btn-outline' : 'btn-danger'}" onclick="toggleCouponActive('${escapeJsAttr(c._id)}')">
-                ${c.isActive ? '<span style="color:var(--emerald);">● Active</span>' : '● Disabled'}
-              </button>
-            </td>
-            <td>
-              <button class="btn btn-primary btn-sm" onclick="openCouponRedemptionsModal('${escapeJsAttr(c._id)}', '${escapeJsAttr(c.code)}')">
-                Audit (${c.currentRedemptionCount || 0})
-              </button>
-            </td>
-          `;
-          tbody.appendChild(tr);
-        });
-      } catch (err) {
-        tbody.innerHTML = `<tr><td colspan="10" style="color: var(--rose);">Error: ${escapeHtml(err.message)}</td></tr>`;
-      }
-      loadPromotionalEligibility();
-    }
-
-    async function toggleCouponActive(couponId) {
-      try {
-        const res = await fetch(`/v1/admin/coupons/${couponId}/toggle-active`, {
-          method: "PUT",
-          headers: HEADERS,
-        });
-        const json = await res.json();
-        if (json.error) throw new Error(json.error);
-        showToast("Coupon status updated!");
-        loadCoupons();
-      } catch (err) {
-        alert("Failed to toggle coupon: " + err.message);
-      }
-    }
-
-    async function openCouponRedemptionsModal(couponId, code) {
-      document.getElementById("redemptions-modal-title").innerText = `Coupon Redemption Audit — ${code}`;
-      const tbody = document.getElementById("redemptions-tbody");
-      tbody.innerHTML = '<tr><td colspan="8" style="text-align:center; padding: 20px;">Fetching redemptions...</td></tr>';
-      document.getElementById("coupon-redemptions-modal").classList.add("open");
-
-      try {
-        const res = await fetch(`/v1/admin/coupons/${couponId}/redemptions`, { headers: HEADERS });
-        const json = await res.json();
-        tbody.innerHTML = "";
-
-        if (!json.data || !json.data.redemptions || json.data.redemptions.length === 0) {
-          tbody.innerHTML = '<tr><td colspan="8" style="text-align:center; padding: 24px; color: var(--muted);">No redemptions recorded for this coupon yet.</td></tr>';
-          return;
-        }
-
-        json.data.redemptions.forEach(r => {
-          const tr = document.createElement("tr");
-          const date = new Date(r.redeemedAt).toLocaleDateString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
-          tr.innerHTML = `
-            <td><strong style="font-family: monospace;">#${escapeHtml(r.bookingId)}</strong></td>
-            <td style="font-size: 11px; font-family: monospace;">${escapeHtml(r.userId)}</td>
-            <td style="font-size: 12px;">${escapeHtml(r.phone)}</td>
-            <td style="font-size: 11px; font-family: monospace; color: var(--muted);">${escapeHtml(r.deviceId || 'N/A')}</td>
-            <td style="font-size: 11px; color: var(--muted);">${escapeHtml(r.ipAddress || 'N/A')}</td>
-            <td><strong style="color: var(--emerald);">₹${Math.round(r.discountPaise / 100)}</strong></td>
-            <td><span class="badge ${r.status === 'CONFIRMED' ? 'badge-live' : 'badge-draft'}">${escapeHtml(r.status)}</span></td>
-            <td style="font-size: 11px; color: var(--muted);">${escapeHtml(date)}</td>
-          `;
-          tbody.appendChild(tr);
-        });
-      } catch (err) {
-        tbody.innerHTML = `<tr><td colspan="8" style="color: var(--rose);">Error loading redemptions: ${escapeHtml(err.message)}</td></tr>`;
-      }
-    }
-
-    function openCreateCouponModal() {
-      const d = new Date();
-      d.setDate(d.getDate() + 30);
-      document.getElementById("coupon-expiry").value = d.toISOString().slice(0, 10);
-      document.getElementById("add-coupon-modal").classList.add("open");
-    }
-
-    async function saveNewCoupon() {
-      const code = document.getElementById("coupon-code").value.trim().toUpperCase();
-      const description = document.getElementById("coupon-desc").value.trim();
-      const discountType = document.getElementById("coupon-type").value;
-      const valNum = Number(document.getElementById("coupon-val").value);
-      const minNum = Number(document.getElementById("coupon-min").value || 0);
-      const capNum = document.getElementById("coupon-cap").value ? Number(document.getElementById("coupon-cap").value) : null;
-      const firstTimeUserOnly = document.getElementById("coupon-first-time").checked;
-      const totalMaxRedemptions = document.getElementById("coupon-total-limit").value ? Number(document.getElementById("coupon-total-limit").value) : null;
-      const perUserLimit = Number(document.getElementById("coupon-user-limit").value || 1);
-      const perDeviceLimit = Number(document.getElementById("coupon-device-limit").value || 1);
-      const requiresDesignatedDevice = document.getElementById("coupon-req-device").checked;
-      const eligibilityScope = document.getElementById("coupon-eligibility-scope").value;
-      const deviceSelectionPolicy = document.getElementById("coupon-device-policy").value;
-      const allowDeviceReassignment = document.getElementById("coupon-allow-reassign").checked;
-      const reassignmentCooldownDays = Number(document.getElementById("coupon-reassign-cooldown").value || 30);
-      const maxDeviceReassignments = Number(document.getElementById("coupon-max-reassign").value || 2);
-      const expiryStr = document.getElementById("coupon-expiry").value;
-
-      if (!code || !valNum) return alert("Code and discount value are required.");
-
-      const discountValue = discountType === "FIXED_AMOUNT" ? Math.round(valNum * 100) : valNum;
-      const minOrderPaise = Math.round(minNum * 100);
-      const maxDiscountPaise = capNum ? Math.round(capNum * 100) : null;
-
-      try {
-        const res = await fetch("/v1/admin/coupons", {
-          method: "POST",
-          headers: HEADERS,
-          body: JSON.stringify({
-            code,
-            description: description || `${code} discount offer`,
-            discountType,
-            discountValue,
-            minOrderPaise,
-            maxDiscountPaise,
-            firstTimeUserOnly,
-            totalMaxRedemptions,
-            perUserLimit,
-            perDeviceLimit,
-            requiresDesignatedDevice,
-            eligibilityScope,
-            deviceSelectionPolicy,
-            allowDeviceReassignment,
-            reassignmentCooldownDays,
-            maxDeviceReassignments,
-            expiresAt: expiryStr ? new Date(expiryStr).toISOString() : new Date(Date.now() + 30 * 86400000).toISOString(),
-            isActive: true,
-          }),
-        });
-        const json = await res.json();
-        if (json.error) throw new Error(json.error);
-
-        closeModal("add-coupon-modal");
-        showToast(`Created coupon ${code} successfully!`);
-        loadCoupons();
-      } catch (err) {
-        alert("Failed to create coupon: " + err.message);
-      }
-    }
-
-    async function loadPromotionalEligibility() {
-      const tbody = document.getElementById("promo-eligibility-tbody");
-      if (!tbody) return;
-      tbody.innerHTML = '<tr><td colspan="8" style="text-align:center; padding: 20px;">Fetching promotional device records...</td></tr>';
-      try {
-        const res = await fetch("/v1/admin/promotional-eligibility", { headers: HEADERS });
-        const json = await res.json();
-        tbody.innerHTML = "";
-
-        if (!json.data || json.data.length === 0) {
-          tbody.innerHTML = '<tr><td colspan="8" style="text-align:center; padding: 24px; color: var(--muted);">No promotional device eligibility records recorded yet.</td></tr>';
-          return;
-        }
-
-        json.data.forEach(r => {
-          const tr = document.createElement("tr");
-          const date = new Date(r.assignedAt).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' });
-          const statusBadge = r.status === 'ACTIVE' ? 'badge-live' : r.status === 'PENDING_APPROVAL' ? 'badge-draft' : 'badge-rose';
-
-          tr.innerHTML = `
-            <td><span class="badge badge-model">${escapeHtml(r.scope)}</span><br><span style="font-size: 11px; font-family: monospace;">${escapeHtml(r.scopeId)}</span></td>
-            <td><strong>${escapeHtml(r.campaignId || 'All Campaigns')}</strong></td>
-            <td><span style="font-family: monospace; font-size: 11px;">${escapeHtml(r.designatedDeviceId)}</span></td>
-            <td><span style="font-size: 11px;">${escapeHtml(r.policy)}</span></td>
-            <td style="font-size: 11px; color: var(--muted);">${escapeHtml(date)}</td>
-            <td><strong>${r.reassignmentCount}</strong> time${r.reassignmentCount === 1 ? '' : 's'}</td>
-            <td><span class="badge ${statusBadge}">${escapeHtml(r.status)}</span></td>
-            <td>
-              <button class="btn btn-outline btn-sm" onclick="adminReassignPromoDevice('${escapeJsAttr(r.scope)}', '${escapeJsAttr(r.scopeId)}', '${escapeJsAttr(r.campaignId || '')}')">
-                Reassign
-              </button>
-            </td>
-          `;
-          tbody.appendChild(tr);
-        });
-      } catch (err) {
-        tbody.innerHTML = `<tr><td colspan="8" style="color: var(--rose);">Error: ${escapeHtml(err.message)}</td></tr>`;
-      }
-    }
-
-    async function adminReassignPromoDevice(scope, scopeId, campaignId) {
-      const targetDeviceId = prompt("Enter new target Hardware Device ID (e.g. DEV-xxxxxxxx):");
-      if (!targetDeviceId || !targetDeviceId.trim()) return;
-      const reason = prompt("Enter audit reason for reassignment (e.g. Authorized customer device migration):") || "Admin manual reassignment";
-
-      try {
-        const res = await fetch("/v1/admin/promotional-eligibility/reassign", {
-          method: "POST",
-          headers: HEADERS,
-          body: JSON.stringify({
-            scope,
-            scopeId,
-            campaignId: campaignId || undefined,
-            targetDeviceId: targetDeviceId.trim(),
-            reason,
-          }),
-        });
-        const json = await res.json();
-        if (json.error) throw new Error(json.error);
-
-        showToast("Promotional device reassigned successfully!");
-        loadPromotionalEligibility();
-      } catch (err) {
-        alert("Failed to reassign device: " + err.message);
-      }
-    }
-
-    /* ── Device Sessions & Anti-Abuse ── */
-    let currentSessionFilter = 'ALL';
-
-    function filterDeviceSessions(status, btn) {
-      currentSessionFilter = status;
-      btn.parentElement.querySelectorAll('.filter-pill').forEach(b => b.classList.remove('active'));
-      btn.classList.add('active');
-      loadDeviceSessions(status);
-    }
-
-    async function loadDeviceSessions(statusFilter = currentSessionFilter) {
-      const tbody = document.getElementById("sessions-tbody");
-      tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; padding: 20px;">Fetching device sessions...</td></tr>';
-      try {
-        const query = statusFilter && statusFilter !== 'ALL' ? `?status=${statusFilter}` : '';
-        const res = await fetch(`/v1/admin/sessions${query}`, { headers: HEADERS });
-        const json = await res.json();
-        tbody.innerHTML = "";
-
-        if (!json.data || !json.data.sessions || json.data.sessions.length === 0) {
-          tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; padding: 24px; color: var(--muted);">No device sessions matching filter.</td></tr>';
-          return;
-        }
-
-        json.data.sessions.forEach(s => {
-          const tr = document.createElement("tr");
-          const lastActive = new Date(s.lastActiveAt).toLocaleDateString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
-          const platformBadge = s.platform === 'android' ? 'badge-live' : s.platform === 'ios' ? 'badge-blue' : 'badge-purple';
-          const statusBadge = s.isActive ? 'badge-live' : 'badge-draft';
-          const reasonText = s.revocationReason ? `<br><span style="font-size:10px; color:var(--muted);">${escapeHtml(s.revocationReason)}</span>` : '';
-
-          tr.innerHTML = `
-            <td>
-              <strong>${escapeHtml(s.phone || 'Phone N/A')}</strong>
-              <div style="font-size:11px; font-family:monospace; color:var(--muted);">${escapeHtml(s.userId)}</div>
-            </td>
-            <td>
-              <strong>${escapeHtml(s.deviceModel || 'Unknown Device')}</strong>
-              <div><span class="badge ${platformBadge}" style="text-transform:uppercase; font-size:10px;">${escapeHtml(s.platform)}</span> <span style="font-size:11px; color:var(--muted);">v${escapeHtml(s.appVersion)}</span></div>
-            </td>
-            <td><span style="font-family:monospace; font-size:11px; color:var(--ink);">${escapeHtml(s.deviceId)}</span></td>
-            <td>
-              <span style="font-size:12px; font-family:monospace;">${escapeHtml(s.ipAddress)}</span>
-              <div style="font-size:10px; color:var(--muted); max-width:140px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(s.userAgent)}</div>
-            </td>
-            <td style="font-size:11px; color:var(--muted);">${escapeHtml(lastActive)}</td>
-            <td>
-              <span class="badge ${statusBadge}">${s.isActive ? 'Active' : 'Revoked'}</span>
-              ${reasonText}
-            </td>
-            <td>
-              ${s.isActive ? `
-                <button class="btn btn-danger btn-sm" onclick="forceRevokeSession('${escapeJsAttr(s.sessionId)}')">
-                  Force Revoke
-                </button>
-              ` : '<span style="color:var(--muted); font-size:11px;">Terminated</span>'}
-            </td>
-          `;
-          tbody.appendChild(tr);
-        });
-      } catch (err) {
-        tbody.innerHTML = `<tr><td colspan="7" style="color: var(--rose);">Error loading sessions: ${escapeHtml(err.message)}</td></tr>`;
-      }
-    }
-
-    async function forceRevokeSession(sessionId) {
-      if (!confirm("Are you sure you want to forcefully terminate this device session? The user will be immediately logged out on that device.")) {
-        return;
-      }
-
-      try {
-        const res = await fetch(`/v1/admin/sessions/${sessionId}/revoke`, {
-          method: "POST",
-          headers: HEADERS,
-        });
-        const json = await res.json();
-        if (json.error) throw new Error(json.error);
-        showToast("Session forcefully revoked!");
-        loadDeviceSessions();
-      } catch (err) {
-        alert("Failed to revoke session: " + err.message);
-      }
-    }
-
-    /* ── Plans & Subscriptions ── */
-    async function loadPlans() {
-      const tbody = document.getElementById("plans-tbody");
-      tbody.innerHTML = '<tr><td colspan="8" style="text-align:center; padding: 20px;">Fetching service plans...</td></tr>';
-      try {
-        const res = await fetch("/v1/admin/plans", { headers: HEADERS });
-        const json = await res.json();
-        tbody.innerHTML = "";
-
-        (json.data || []).forEach(p => {
-          const tr = document.createElement("tr");
-          tr.innerHTML = `
-            <td><strong>${escapeHtml(p.name)}</strong><div style="font-size:11px;color:var(--muted);">${escapeHtml(p.description)}</div></td>
-            <td><span class="badge badge-model">${escapeHtml(p.serviceId)}</span></td>
-            <td><strong>${escapeHtml(p.billingFrequency)}</strong></td>
-            <td>${p.totalVisits} visits</td>
-            <td>${p.visitDurationMinutes} mins/visit</td>
-            <td><strong>₹${Math.round(p.pricePaise / 100)}</strong></td>
-            <td><span class="badge badge-live">Save ${p.savingsPercent || 15}%</span></td>
-            <td><span class="badge ${p.isActive ? 'badge-live' : 'badge-draft'}">${p.isActive ? 'Active' : 'Disabled'}</span></td>
-          `;
-          tbody.appendChild(tr);
-        });
-      } catch (err) {
-        tbody.innerHTML = `<tr><td colspan="8" style="color: var(--rose);">Error: ${escapeHtml(err.message)}</td></tr>`;
-      }
-    }
-
-    async function loadSubscriptions() {
-      const tbody = document.getElementById("subscriptions-tbody");
-      tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; padding: 20px;">Fetching subscriptions...</td></tr>';
-      try {
-        const res = await fetch("/v1/admin/subscriptions", { headers: HEADERS });
-        const json = await res.json();
-        tbody.innerHTML = "";
-
-        if (!json.data || json.data.length === 0) {
-          tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; padding: 20px; color: var(--muted);">No active subscriptions yet.</td></tr>';
-          return;
-        }
-
-        json.data.forEach(s => {
-          const tr = document.createElement("tr");
-          tr.innerHTML = `
-            <td><span style="font-family:monospace; font-weight:700;">#${escapeHtml(s.subscriptionId || s._id)}</span></td>
-            <td>${escapeHtml(s.userId)}</td>
-            <td><strong>${escapeHtml(s.planName)}</strong></td>
-            <td>${escapeHtml(s.startDate)} to ${escapeHtml(s.endDate)}</td>
-            <td>${escapeHtml(s.preferredSlot)}</td>
-            <td><span class="badge badge-live">${escapeHtml(s.status)}</span></td>
-          `;
-          tbody.appendChild(tr);
-        });
-      } catch (err) {
-        tbody.innerHTML = `<tr><td colspan="6" style="color: var(--rose);">Error: ${escapeHtml(err.message)}</td></tr>`;
-      }
-    }
-
-    async function loadBanners() {
-      const tbody = document.getElementById("banners-tbody");
-      tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; padding: 20px;">Fetching banners...</td></tr>';
-      try {
-        const res = await fetch("/v1/admin/banners", { headers: HEADERS });
-        const json = await res.json();
-        tbody.innerHTML = "";
-
-        (json.data || []).forEach(b => {
-          const tr = document.createElement("tr");
-          tr.innerHTML = `
-            <td>
-              <div style="font-weight: 700;">${escapeHtml(b.title)}</div>
-              <div style="font-size: 11px; color: var(--muted);">${escapeHtml(b.subtitle || '')}</div>
-            </td>
-            <td><span class="badge badge-model">${escapeHtml(b.tagText || 'OFFER')}</span></td>
-            <td>${escapeHtml(b.actionType)}</td>
-            <td>${escapeHtml(b.targetId || 'Home')}</td>
-            <td>${b.sortOrder ?? 0}</td>
-            <td><span class="badge ${b.isActive ? 'badge-live' : 'badge-draft'}">${b.isActive ? 'Active' : 'Draft'}</span></td>
-          `;
-          tbody.appendChild(tr);
-        });
-      } catch (err) {
-        tbody.innerHTML = `<tr><td colspan="6" style="color: var(--rose);">Error: ${escapeHtml(err.message)}</td></tr>`;
-      }
-    }
-
-    /* ── Existing Catalogue & Areas ── */
-    async function loadCatalogue() {
-      const tbody = document.getElementById("services-tbody");
-      tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; padding: 20px;">Fetching catalogue...</td></tr>';
-      try {
-        const res = await fetch("/v1/admin/services", { headers: HEADERS });
-        const json = await res.json();
-        tbody.innerHTML = "";
-        servicesCache = json.data || [];
-
-        servicesCache.forEach(s => {
-          const tr = document.createElement("tr");
-          const defaultOpt = (s.taskOptions && s.taskOptions[0]) || {};
-          const rateInr = Math.round((defaultOpt.unitPaise || s.baseFeePaise || 14900) / 100);
-          const isLive = s.isActive && !s.isDraftOnly;
-
-          tr.innerHTML = `
-            <td>
-              <div style="font-weight: 700; display: flex; align-items: center; gap: 6px;">
-                <span>${escapeHtml(s.badgeEmoji || "🧹")}</span>
-                <span>${escapeHtml(s.name)}</span>
-              </div>
-              <div style="font-size: 11px; color: var(--muted); font-family: monospace;">slug: ${escapeHtml(s.slug)}</div>
-            </td>
-            <td><span class="badge badge-model">${escapeHtml(s.categoryId)}</span></td>
-            <td><span class="badge badge-draft">${escapeHtml(s.pricingModel)}</span></td>
-            <td><strong>₹${rateInr}</strong> <span style="font-size: 11px; color: var(--muted);">/ ${escapeHtml(s.unitLabel || "task")}</span></td>
-            <td style="max-width: 240px; font-size: 12px; color: var(--muted);">${escapeHtml(s.scope || s.description)}</td>
-            <td><span class="badge ${isLive ? 'badge-live' : 'badge-draft'}">${isLive ? '● Live' : '○ Draft'}</span></td>
-            <td><button class="btn btn-outline" onclick="openEditModal('${escapeJsAttr(s.slug)}')">Configure</button></td>
-          `;
-          tbody.appendChild(tr);
-        });
-      } catch (err) {
-        tbody.innerHTML = `<tr><td colspan="7" style="color: var(--rose);">Error: ${escapeHtml(err.message)}</td></tr>`;
-      }
-    }
-
-    function openEditModal(slug) {
-      const s = servicesCache.find(x => x.slug === slug);
-      if (!s) return;
-      const opt = (s.taskOptions && s.taskOptions[0]) || {};
-      const rateInr = Math.round((opt.unitPaise || s.baseFeePaise || 14900) / 100);
-
-      document.getElementById("edit-service-slug").value = s.slug;
-      document.getElementById("edit-option-id").value = opt._id || "";
-      document.getElementById("modal-service-name").innerText = `Configure: ${s.name}`;
-      document.getElementById("edit-name").value = s.name;
-      document.getElementById("edit-pricing-model").value = s.pricingModel;
-      document.getElementById("edit-rate").value = rateInr;
-      document.getElementById("edit-unit-label").value = s.unitLabel || "task";
-      document.getElementById("edit-scope").value = s.scope || "";
-      document.getElementById("edit-is-live").checked = s.isActive && !s.isDraftOnly;
-
-      document.getElementById("edit-modal").classList.add("open");
-    }
-
-    async function saveServiceChanges() {
-      const slug = document.getElementById("edit-service-slug").value;
-      const optionId = document.getElementById("edit-option-id").value;
-      const name = document.getElementById("edit-name").value;
-      const pricingModel = document.getElementById("edit-pricing-model").value;
-      const rateInr = Number(document.getElementById("edit-rate").value);
-      const unitLabel = document.getElementById("edit-unit-label").value;
-      const scope = document.getElementById("edit-scope").value;
-      const isLive = document.getElementById("edit-is-live").checked;
-
-      try {
-        await fetch(`/v1/admin/services/${slug}`, {
-          method: "PUT",
-          headers: HEADERS,
-          body: JSON.stringify({
-            name,
-            pricingModel,
-            unitLabel,
-            scope,
-            isActive: isLive,
-            isDraftOnly: !isLive,
-            baseFeePaise: Math.round(rateInr * 100),
-          }),
-        });
-
-        if (optionId) {
-          await fetch(`/v1/admin/services/${slug}/options/${optionId}`, {
-            method: "PUT",
-            headers: HEADERS,
-            body: JSON.stringify({ unitPaise: Math.round(rateInr * 100) }),
-          });
-        }
-
-        closeModal("edit-modal");
-        showToast(`Updated ${name} price to ₹${rateInr} (${pricingModel})!`);
-        await loadCatalogue();
-        await loadOverview();
-      } catch (err) {
-        alert("Failed to save: " + err.message);
-      }
-    }
-
-    async function loadStatesAndAreas() {
-      await Promise.all([loadStates(), loadAreas()]);
-    }
-
-    async function loadStates() {
-      const container = document.getElementById("states-regions-container");
-      try {
-        const res = await fetch("/v1/admin/service-areas/states", { headers: HEADERS });
-        const json = await res.json();
-        const states = json.data || [];
-        if (states.length === 0) {
-          container.innerHTML = '<div style="color: var(--muted); font-size: 13px;">No states configured yet. Add a service area below.</div>';
-          return;
-        }
-
-        container.innerHTML = "";
-        states.forEach(s => {
-          const card = document.createElement("div");
-          card.style.cssText = "background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 14px;";
-          
-          let regionsHtml = "";
-          (s.regions || []).forEach(r => {
-            regionsHtml += `
-              <div style="display: flex; justify-content: space-between; align-items: center; padding: 6px 0; border-top: 1px solid var(--border);">
-                <div>
-                  <span style="font-size: 13px; font-weight: 600;">${escapeHtml(r.region)}</span>
-                  <span style="font-size: 11px; color: var(--muted); margin-left: 6px;">(${r.areaCount} areas)</span>
-                </div>
-                <button class="btn btn-sm ${r.regionActive ? 'btn-primary' : 'btn-outline'}" onclick="toggleRegionActive('${encodeURIComponent(r.region)}', ${!r.regionActive})">
-                  ${r.regionActive ? 'Active' : 'Disabled'}
-                </button>
-              </div>
-            `;
-          });
-
-          card.innerHTML = `
-            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
-              <div>
-                <strong style="font-size: 15px;">${escapeHtml(s.state)}</strong>
-                <div style="font-size: 11px; color: var(--muted);">State-wide Switch</div>
-              </div>
-              <button class="btn btn-sm ${s.stateActive ? 'btn-primary' : 'btn-outline'}" onclick="toggleStateActive('${encodeURIComponent(s.state)}', ${!s.stateActive})">
-                ${s.stateActive ? 'State Live' : 'State Disabled'}
-              </button>
-            </div>
-            <div style="font-size: 11px; font-weight: 700; color: var(--muted); text-transform: uppercase; margin-bottom: 4px;">Regions in this State</div>
-            ${regionsHtml}
-          `;
-          container.appendChild(card);
-        });
-      } catch (err) {
-        container.innerHTML = `<div style="color: var(--rose);">Error loading states: ${escapeHtml(err.message)}</div>`;
-      }
-    }
-
-    async function toggleStateActive(encodedState, active) {
-      try {
-        const res = await fetch(`/v1/admin/service-areas/state/${encodedState}`, {
-          method: "PATCH",
-          headers: HEADERS,
-          body: JSON.stringify({ active }),
-        });
-        const json = await res.json();
-        if (json.error) throw new Error(json.error);
-        showToast(`State ${decodeURIComponent(encodedState)} set to ${active ? 'Live' : 'Coming Soon'}!`);
-        await loadStatesAndAreas();
-      } catch (err) {
-        alert("Failed to toggle state: " + err.message);
-      }
-    }
-
-    async function toggleRegionActive(encodedRegion, active) {
-      try {
-        const res = await fetch(`/v1/admin/service-areas/region/${encodedRegion}`, {
-          method: "PATCH",
-          headers: HEADERS,
-          body: JSON.stringify({ active }),
-        });
-        const json = await res.json();
-        if (json.error) throw new Error(json.error);
-        showToast(`Region ${decodeURIComponent(encodedRegion)} set to ${active ? 'Live' : 'Coming Soon'}!`);
-        await loadStatesAndAreas();
-      } catch (err) {
-        alert("Failed to toggle region: " + err.message);
-      }
-    }
-
-    async function loadAreas() {
-      const tbody = document.getElementById("areas-tbody");
-      tbody.innerHTML = '<tr><td colspan="8" style="text-align:center; padding: 20px;">Fetching areas...</td></tr>';
-      try {
-        const res = await fetch("/v1/admin/service-areas", { headers: HEADERS });
-        const json = await res.json();
-        tbody.innerHTML = "";
-
-        (json.data || []).forEach(a => {
-          const tr = document.createElement("tr");
-          const localitiesCount = (a.localities && a.localities.length) || 0;
-
-          const stateActive = a.stateActive !== false;
-          const regionActive = a.regionActive !== false;
-
-          tr.innerHTML = `
-            <td>
-              <div style="font-weight: 700;">${escapeHtml(a.state || 'Default State')}</div>
-              <div style="font-size: 12px; color: var(--muted);">${escapeHtml(a.region || 'Default Region')}</div>
-            </td>
-            <td>
-              <div style="font-weight: 700;">${escapeHtml(a.displayName)}</div>
-              <div style="font-size: 11px; color: var(--muted); font-family: monospace;">${escapeHtml(a.cityId)}</div>
-            </td>
-            <td><span class="badge ${stateActive ? 'badge-live' : 'badge-draft'}">${stateActive ? 'Active' : 'Disabled'}</span></td>
-            <td><span class="badge ${regionActive ? 'badge-live' : 'badge-draft'}">${regionActive ? 'Active' : 'Disabled'}</span></td>
-            <td><span class="badge ${a.isActive ? 'badge-live' : 'badge-draft'}">${a.isActive ? 'Active' : 'Coming Soon'}</span></td>
-            <td><span class="badge ${a.isPaused ? 'badge-draft' : 'badge-live'}">${a.isPaused ? 'Paused' : 'Open'}</span></td>
-            <td>${localitiesCount > 0 ? localitiesCount + ' configured' : 'Bounding Box'}</td>
-            <td>
-              <div style="display: flex; gap: 6px;">
-                <button class="btn btn-sm ${a.isActive ? 'btn-outline' : 'btn-primary'}" onclick="toggleAreaActive('${escapeJsAttr(a.cityId)}', ${!a.isActive})">
-                  ${a.isActive ? 'Disable' : 'Enable'}
-                </button>
-                <button class="btn btn-outline btn-sm" onclick="toggleAreaPause('${escapeJsAttr(a.cityId)}', ${!a.isPaused})">
-                  ${a.isPaused ? 'Resume' : 'Pause'}
-                </button>
-                <button class="btn btn-outline btn-sm" style="color: var(--rose);" onclick="deleteArea('${escapeJsAttr(a.cityId)}')">
-                  ✕
-                </button>
-              </div>
-            </td>
-          `;
-          tbody.appendChild(tr);
-        });
-      } catch (err) {
-        tbody.innerHTML = `<tr><td colspan="8" style="color: var(--rose);">Error: ${escapeHtml(err.message)}</td></tr>`;
-      }
-    }
-
-    async function toggleAreaActive(cityId, isActive) {
-      try {
-        await fetch(`/v1/admin/service-areas/${cityId}`, {
-          method: "PUT",
-          headers: HEADERS,
-          body: JSON.stringify({ isActive }),
-        });
-        showToast(`Area ${cityId} market status updated to ${isActive ? 'Active' : 'Coming Soon'}!`);
-        await loadStatesAndAreas();
-      } catch (err) {
-        alert("Failed to toggle area active: " + err.message);
-      }
-    }
-
-    async function toggleAreaPause(cityId, isPaused) {
-      try {
-        await fetch(`/v1/admin/service-areas/${cityId}`, {
-          method: "PUT",
-          headers: HEADERS,
-          body: JSON.stringify({ isPaused }),
-        });
-        showToast(`Area ${cityId} bookings ${isPaused ? 'paused' : 'resumed'}!`);
-        await loadStatesAndAreas();
-      } catch (err) {
-        alert("Failed to pause area: " + err.message);
-      }
-    }
-
-    async function deleteArea(cityId) {
-      if (!confirm(`Are you sure you want to delete service area ${cityId}?`)) return;
-      try {
-        await fetch(`/v1/admin/service-areas/${cityId}`, {
-          method: "DELETE",
-          headers: HEADERS,
-        });
-        showToast(`Deleted area ${cityId}!`);
-        await loadStatesAndAreas();
-        await loadOverview();
-      } catch (err) {
-        alert("Failed to delete area: " + err.message);
-      }
-    }
-
-    function openAddAreaModal() {
-      document.getElementById("add-area-modal").classList.add("open");
-    }
-
-    async function saveNewArea() {
-      const state = document.getElementById("new-area-state").value.trim();
-      const region = document.getElementById("new-area-region").value.trim();
-      const displayName = document.getElementById("new-area-name").value.trim();
-      const cityId = document.getElementById("new-area-cityid").value.trim().toLowerCase().replace(/[^a-z0-9-]/g, '-');
-      const swLat = parseFloat(document.getElementById("new-area-swlat").value);
-      const swLng = parseFloat(document.getElementById("new-area-swlng").value);
-      const neLat = parseFloat(document.getElementById("new-area-nelat").value);
-      const neLng = parseFloat(document.getElementById("new-area-nelng").value);
-      const isActive = document.getElementById("new-area-active").checked;
-
-      if (!state || !region || !displayName || !cityId || isNaN(swLat) || isNaN(swLng) || isNaN(neLat) || isNaN(neLng)) {
-        return alert("Please fill in State, Region, City Name, City ID, and all 4 GPS bounding box coordinates.");
-      }
-
-      try {
-        const res = await fetch("/v1/admin/service-areas", {
-          method: "POST",
-          headers: HEADERS,
-          body: JSON.stringify({
-            state,
-            region,
-            displayName,
-            cityId,
-            isActive,
-            isPaused: false,
-            boundingBox: { swLat, swLng, neLat, neLng },
-          }),
-        });
-        const json = await res.json();
-        if (json.error) throw new Error(json.error);
-
-        closeModal("add-area-modal");
-        showToast(`Created service area ${displayName} successfully!`);
-        await loadStatesAndAreas();
-        await loadOverview();
-      } catch (err) {
-        alert("Failed to create service area: " + err.message);
-      }
-    }
-
-    async function loadBundles() {
-      const tbody = document.getElementById("bundles-tbody");
-      tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; padding: 20px;">Fetching bundles...</td></tr>';
-      try {
-        const res = await fetch("/v1/admin/bundles", { headers: HEADERS });
-        const json = await res.json();
-        tbody.innerHTML = "";
-
-        (json.data || []).forEach(b => {
-          const tr = document.createElement("tr");
-          const serviceNames = (b.serviceIds || []).map(s => escapeHtml(s)).join(", ");
-          tr.innerHTML = `
-            <td><strong>${escapeHtml(b.name)}</strong><div style="font-size: 12px; color: var(--muted);">${escapeHtml(b.description)}</div></td>
-            <td><span style="font-size: 12px;">${serviceNames}</span></td>
-            <td><strong>₹${Math.round((b.pricePaise || 24900) / 100)}</strong></td>
-            <td><span class="badge badge-model">${escapeHtml(b.badgeText || 'Save Offer')}</span></td>
-            <td><span class="badge ${b.isActive ? 'badge-live' : 'badge-draft'}">${b.isActive ? '● Live' : '○ Inactive'}</span></td>
-            <td>
-              <button class="btn btn-outline btn-sm" onclick="toggleBundleActive('${escapeJsAttr(b._id)}', ${!b.isActive})">
-                ${b.isActive ? 'Deactivate' : 'Activate'}
-              </button>
-            </td>
-          `;
-          tbody.appendChild(tr);
-        });
-      } catch (err) {
-        tbody.innerHTML = `<tr><td colspan="6" style="color: var(--rose);">Error: ${escapeHtml(err.message)}</td></tr>`;
-      }
-    }
-
-    async function toggleBundleActive(bundleId, isActive) {
-      await fetch(`/v1/admin/bundles/${bundleId}`, {
-        method: "PUT",
-        headers: HEADERS,
-        body: JSON.stringify({ isActive }),
-      });
-      showToast(`Bundle status updated!`);
-      loadBundles();
-    }
-
-    async function loadAuditLogs() {
-      const tbody = document.getElementById("audit-tbody");
-      tbody.innerHTML = '<tr><td colspan="5" style="text-align:center; padding: 20px;">Fetching logs...</td></tr>';
-      try {
-        const res = await fetch("/v1/admin/audit-logs", { headers: HEADERS });
-        const json = await res.json();
-        tbody.innerHTML = "";
-
-        (json.data || []).forEach(l => {
-          const tr = document.createElement("tr");
-          const date = new Date(l.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-          tr.innerHTML = `
-            <td style="font-size: 11px; color: var(--muted);">${escapeHtml(date)}</td>
-            <td><span class="badge badge-model">${escapeHtml(l.action)}</span></td>
-            <td><strong>${escapeHtml(l.entityType)}</strong>: ${escapeHtml(l.entityId)}</td>
-            <td style="font-size: 11px; font-family: monospace;">${escapeHtml(l.adminEmail || l.adminUid)}</td>
-            <td style="font-size: 11px; color: var(--muted);">${escapeHtml(JSON.stringify(l.after || l.details || {}))}</td>
-          `;
-          tbody.appendChild(tr);
-        });
-      } catch (err) {
-        tbody.innerHTML = `<tr><td colspan="5" style="color: var(--rose);">Error: ${escapeHtml(err.message)}</td></tr>`;
-      }
-    }
-
-    /* ── Support & Reviews ── */
-    let currentTicketFilter = "ALL";
-
-    function filterTickets(status, el) {
-      currentTicketFilter = status;
-      document.querySelectorAll("#tab-support .filter-pill").forEach(p => p.classList.remove("active"));
-      el.classList.add("active");
-      loadSupportTickets(status);
-    }
-
-    async function loadSupportTickets(statusFilter) {
-      const tbody = document.getElementById("tickets-tbody");
-      tbody.innerHTML = '<tr><td colspan="8" style="text-align:center; padding: 24px; color: var(--muted);">Loading tickets...</td></tr>';
-      const status = statusFilter ?? currentTicketFilter;
-      const url = status && status !== "ALL" ? `/v1/admin/support/tickets?status=${status}` : "/v1/admin/support/tickets";
-
-      try {
-        const res = await fetch(url, { headers: HEADERS });
-        const json = await res.json();
-        tbody.innerHTML = "";
-
-        if (!json.data || json.data.length === 0) {
-          tbody.innerHTML = '<tr><td colspan="8" style="text-align:center; padding: 24px; color: var(--muted);">No support tickets found for this filter.</td></tr>';
-          return;
-        }
-
-        json.data.forEach(t => {
-          const tr = document.createElement("tr");
-          let priorityBadge = "badge-gray";
-          if (t.priority === "URGENT") priorityBadge = "badge-rose";
-          else if (t.priority === "HIGH") priorityBadge = "badge-amber";
-          else if (t.priority === "MEDIUM") priorityBadge = "badge-blue";
-
-          let statusBadge = "badge-amber";
-          if (t.status === "RESOLVED") statusBadge = "badge-green";
-          else if (t.status === "IN_PROGRESS") statusBadge = "badge-blue";
-          else if (t.status === "CLOSED") statusBadge = "badge-gray";
-
-          const date = new Date(t.createdAt).toLocaleDateString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
-
-          const linkedBookingHtml = t.linkedBooking
-            ? `<br><span style="font-size: 11px; color: var(--brand); font-weight: 600;">Booking #${escapeHtml(t.linkedBooking.bookingId)} (${escapeHtml(t.linkedBooking.status)} • ₹${Math.round((t.linkedBooking.totalPaise || 0) / 100)})</span>`
-            : (t.bookingId ? `<br><span style="font-size: 11px; color: var(--muted);">Ref: #${escapeHtml(t.bookingId)}</span>` : "");
-
-          tr.innerHTML = `
-            <td><strong>#${escapeHtml(t.ticketId)}</strong>${linkedBookingHtml}</td>
-            <td><strong>${escapeHtml(t.customerName || "Customer")}</strong><br><span style="font-size: 11px; color: var(--muted);">${escapeHtml(t.customerPhone || t.customerUid)}</span></td>
-            <td><span class="badge badge-model">${escapeHtml(t.category)}</span></td>
-            <td><strong>${escapeHtml(t.subject)}</strong><br><span style="font-size: 12px; color: var(--muted);">${escapeHtml(t.description)}</span>${t.resolutionNote ? `<br><span style="font-size: 11px; color: var(--teal); font-weight: 600;">Note: ${escapeHtml(t.resolutionNote)}</span>` : ""}</td>
-            <td><span class="badge ${priorityBadge}">${escapeHtml(t.priority)}</span></td>
-            <td><span class="badge ${statusBadge}">${escapeHtml(t.status)}</span></td>
-            <td style="font-size: 11px; color: var(--muted);">${date}</td>
-            <td>
-              <button class="btn btn-outline" style="padding: 4px 8px; font-size: 11px;" onclick="openResolveTicketModal('${escapeJsAttr(t.ticketId)}', '${escapeJsAttr(t.status)}', '${escapeJsAttr(t.resolutionNote || '')}', '${escapeJsAttr(t.bookingId || '')}')">Triage</button>
-            </td>
-          `;
-          tbody.appendChild(tr);
-        });
-      } catch (err) {
-        tbody.innerHTML = `<tr><td colspan="8" style="color: var(--rose);">Error loading tickets: ${escapeHtml(err.message)}</td></tr>`;
-      }
-    }
-
-    function openResolveTicketModal(ticketId, status, note, bookingId) {
-      document.getElementById("resolve-ticket-id").value = ticketId;
-      document.getElementById("resolve-ticket-status").value = status || "IN_PROGRESS";
-      document.getElementById("resolve-ticket-note").value = note || "";
-      document.getElementById("resolve-ticket-booking-id").value = bookingId || "";
-
-      const bookingBox = document.getElementById("resolve-ticket-booking-box");
-      const bookingLabel = document.getElementById("resolve-ticket-booking-label");
-      if (bookingId) {
-        bookingBox.style.display = "block";
-        bookingLabel.innerText = "#" + bookingId;
-      } else {
-        bookingBox.style.display = "none";
-      }
-
-      document.getElementById("resolve-ticket-modal").classList.add("open");
-    }
-
-    async function issueRefundForLinkedTicketBooking() {
-      const bookingId = document.getElementById("resolve-ticket-booking-id").value;
-      if (!bookingId) return;
-      const success = await executeAdminRefund(bookingId);
-      if (success) {
-        const noteEl = document.getElementById("resolve-ticket-note");
-        noteEl.value = (noteEl.value ? noteEl.value + " | " : "") + `Full refund processed for linked booking #${bookingId}`;
-        document.getElementById("resolve-ticket-status").value = "RESOLVED";
-      }
-    }
-
-    async function executeResolveTicket() {
-      const ticketId = document.getElementById("resolve-ticket-id").value;
-      const status = document.getElementById("resolve-ticket-status").value;
-      const resolutionNote = document.getElementById("resolve-ticket-note").value;
-
-      try {
-        const res = await fetch(`/v1/admin/support/tickets/${ticketId}/status`, {
-          method: "POST",
-          headers: HEADERS,
-          body: JSON.stringify({ status, resolutionNote })
-        });
-        const json = await res.json();
-        if (json.error) throw new Error(json.error);
-        showToast(`Ticket #${ticketId} status updated to ${status}`);
-        closeModal("resolve-ticket-modal");
-        loadSupportTickets();
-      } catch (err) {
-        alert("Failed to update ticket: " + err.message);
-      }
-    }
-
-    async function loadCustomerReviews() {
-      const tbody = document.getElementById("reviews-tbody");
-      tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; padding: 24px; color: var(--muted);">Loading reviews...</td></tr>';
-
-      try {
-        const res = await fetch("/v1/admin/reviews", { headers: HEADERS });
-        const json = await res.json();
-        tbody.innerHTML = "";
-
-        if (!json.data || json.data.length === 0) {
-          tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; padding: 24px; color: var(--muted);">No customer reviews submitted yet.</td></tr>';
-          return;
-        }
-
-        json.data.forEach(r => {
-          const tr = document.createElement("tr");
-          const safeRating = Math.max(0, Math.min(5, Math.round(r.rating || 0)));
-          const stars = "★".repeat(safeRating) + "☆".repeat(5 - safeRating);
-          const date = new Date(r.createdAt).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' });
-          const issueTags = (r.issueCategories && r.issueCategories.length > 0)
-            ? r.issueCategories.map(c => `<span class="badge badge-amber" style="margin-right: 4px;">${escapeHtml(c)}</span>`).join("")
-            : '<span style="color: var(--muted); font-size: 11px;">None</span>';
-
-          tr.innerHTML = `
-            <td><strong>#${escapeHtml(r.bookingId)}</strong></td>
-            <td style="font-size: 11px; font-family: monospace;">${escapeHtml(r.customerUid)}</td>
-            <td><strong style="color: #F59E0B; font-size: 14px;">${stars}</strong> <span style="font-size: 12px; font-weight: 600;">(${safeRating}/5)</span></td>
-            <td>${r.text ? `"${escapeHtml(r.text)}"` : '<span style="color: var(--muted); font-style: italic;">No written text</span>'}</td>
-            <td>${issueTags}</td>
-            <td style="font-size: 11px; color: var(--muted);">${escapeHtml(date)}</td>
-          `;
-          tbody.appendChild(tr);
-        });
-      } catch (err) {
-        tbody.innerHTML = `<tr><td colspan="6" style="color: var(--rose);">Error loading reviews: ${escapeHtml(err.message)}</td></tr>`;
-      }
-    }
-
-    /* ── Finance & Payments Operations (TSK-064) ── */
-    let currentPaymentFilter = "ALL";
-    function filterPayments(status, btn) {
-      document.querySelectorAll("#tab-finance .filter-pill").forEach(p => p.classList.remove("active"));
-      btn.classList.add("active");
-      currentPaymentFilter = status;
-      loadPayments(status);
-    }
-
-    async function loadFinanceSummary() {
-      try {
-        const res = await fetch("/v1/admin/finance/summary", { headers: HEADERS });
-        const json = await res.json();
-        if (json.data) {
-          const { grossCapturedPaise, capturedCount, refundedPaise, refundedCount, netRevenuePaise } = json.data;
-          document.getElementById("finance-gross-volume").innerText = "₹" + ((grossCapturedPaise || 0) / 100).toLocaleString('en-IN', { minimumFractionDigits: 2 });
-          document.getElementById("finance-captured-count").innerText = (capturedCount || 0) + " payments";
-          document.getElementById("finance-total-refunds").innerText = "₹" + ((refundedPaise || 0) / 100).toLocaleString('en-IN', { minimumFractionDigits: 2 });
-          document.getElementById("finance-refunded-count").innerText = (refundedCount || 0) + " refunds";
-          document.getElementById("finance-net-revenue").innerText = "₹" + ((netRevenuePaise || 0) / 100).toLocaleString('en-IN', { minimumFractionDigits: 2 });
-        }
-      } catch (err) {
-        console.error("Failed to load finance summary:", err);
-      }
-    }
-
-    async function loadPayments(statusFilter) {
-      const tbody = document.getElementById("payments-tbody");
-      tbody.innerHTML = '<tr><td colspan="9" style="text-align:center; padding: 24px; color: var(--muted);">Loading payment transactions...</td></tr>';
-      const status = statusFilter ?? currentPaymentFilter;
-      const url = status && status !== "ALL" ? `/v1/admin/payments?status=${status}&limit=50` : "/v1/admin/payments?limit=50";
-
-      try {
-        const res = await fetch(url, { headers: HEADERS });
-        const json = await res.json();
-        tbody.innerHTML = "";
-
-        if (!json.data || json.data.length === 0) {
-          tbody.innerHTML = '<tr><td colspan="9" style="text-align:center; padding: 24px; color: var(--muted);">No payment records found for this filter.</td></tr>';
-          return;
-        }
-
-        json.data.forEach(p => {
-          const tr = document.createElement("tr");
-          let statusBadge = "badge-amber";
-          if (p.status === "CAPTURED") statusBadge = "badge-live";
-          else if (p.status === "REFUNDED") statusBadge = "badge-rose";
-          else if (p.status === "FAILED") statusBadge = "badge-off";
-
-          const amountFormatted = "₹" + ((p.amountPaise || 0) / 100).toLocaleString('en-IN', { minimumFractionDigits: 2 });
-          const dateFormatted = new Date(p.createdAt).toLocaleDateString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
-
-          const refundBtn = p.status === "CAPTURED"
-            ? `<button class="btn btn-danger btn-sm" onclick="executeAdminRefund('${escapeJsAttr(p.bookingId)}')">Refund</button>`
-            : `<span style="color: var(--muted); font-size: 11px;">${p.status === "REFUNDED" ? "Refunded" : "-"}</span>`;
-
-          tr.innerHTML = `
-            <td><strong>#${escapeHtml(p.bookingId)}</strong></td>
-            <td><span style="font-size: 11px; font-family: monospace;">${escapeHtml(p.customerUid)}</span></td>
-            <td style="font-size: 11px; font-family: monospace;">${escapeHtml(p.providerPaymentId || p._id || "-")}</td>
-            <td style="font-size: 11px; font-family: monospace;">${escapeHtml(p.gatewayPaymentId || p.providerOrderId || "-")}</td>
-            <td><strong>${amountFormatted}</strong></td>
-            <td><span class="badge badge-model">${escapeHtml(p.method || "card/upi")}</span></td>
-            <td><span class="badge ${statusBadge}">${escapeHtml(p.status)}</span></td>
-            <td style="font-size: 11px; color: var(--muted);">${dateFormatted}</td>
-            <td>${refundBtn}</td>
-          `;
-          tbody.appendChild(tr);
-        });
-      } catch (err) {
-        tbody.innerHTML = `<tr><td colspan="9" style="color: var(--rose);">Error loading payments: ${escapeHtml(err.message)}</td></tr>`;
-      }
-    }
-
-    async function executeAdminRefund(bookingId) {
-      if (!bookingId) return false;
-      if (!confirm(`Are you sure you want to issue a full refund for booking #${bookingId}? This will trigger an automatic refund on Razorpay and mark the booking/payment as REFUNDED.`)) {
-        return false;
-      }
-      const reason = prompt("Enter refund reason:", "Customer Support resolution") || "Customer Support resolution";
-
-      try {
-        const res = await fetch(`/v1/admin/payments/${bookingId}/refund`, {
-          method: "POST",
-          headers: HEADERS,
-          body: JSON.stringify({ reason }),
-        });
-        const json = await res.json();
-        if (res.status === 409) {
-          alert("Cannot refund: " + (json.error || "No captured payment found to refund."));
-          return false;
-        }
-        if (!res.ok) {
-          throw new Error(json.error || "Refund request failed.");
-        }
-        showToast(`Refund processed successfully for booking #${bookingId}! (Refund ID: ${json.data.refundId})`);
-        loadFinanceSummary();
-        loadPayments();
-        return true;
-      } catch (err) {
-        alert("Refund failed: " + err.message);
-        return false;
-      }
-    }
-
-    /* ── Specialist Payouts Ledger & Settlement (TSK-065) ── */
-    let currentPayoutStatusFilter = 'ALL';
-
-    function filterPayouts(status, btn) {
-      document.querySelectorAll("#tab-finance .filter-bar button").forEach(p => p.classList.remove("active"));
-      if (btn) btn.classList.add("active");
-      currentPayoutStatusFilter = status;
-      loadPayouts(status);
-    }
-
-    async function loadPayouts(statusFilter) {
-      const tbody = document.getElementById("payouts-tbody");
-      if (!tbody) return;
-      tbody.innerHTML = '<tr><td colspan="10" style="text-align:center; padding: 24px; color: var(--muted);">Loading specialist payouts...</td></tr>';
-      const status = statusFilter ?? currentPayoutStatusFilter;
-      let url = `/v1/admin/payouts?limit=50`;
-      if (status && status !== 'ALL') {
-        url += `&status=${encodeURIComponent(status)}`;
-      }
-      try {
-        const res = await fetch(url, { headers: HEADERS });
-        const json = await res.json();
-        tbody.innerHTML = "";
-        const payouts = json.data || [];
-
-        if (payouts.length === 0) {
-          tbody.innerHTML = '<tr><td colspan="10" style="text-align:center; padding: 24px; color: var(--muted);">No payout records found for this filter.</td></tr>';
-          return;
-        }
-
-        payouts.forEach(po => {
-          const tr = document.createElement("tr");
-          const grossInr = ((po.grossAmountPaise || 0) / 100).toFixed(2);
-          const tdsInr = ((po.tdsPaise || 0) / 100).toFixed(2);
-          const netInr = ((po.netAmountPaise || 0) / 100).toFixed(2);
-          const isPaid = po.status === "PAID";
-          const statusBadge = isPaid ? "badge-live" : "badge-amber";
-
-          const bankInfo = po.bankDetails 
-            ? `${escapeHtml(po.bankDetails.bankName || 'Bank')} (A/C: ...${escapeHtml(po.bankDetails.accountNumberMasked || po.bankDetails.maskedAccountNumber || 'XXXX')})<br><span style="font-size:11px;color:var(--muted);font-family:monospace;">IFSC: ${escapeHtml(po.bankDetails.ifsc || '-')}</span>`
-            : `<span style="color:var(--muted);">No bank KYC</span>`;
-
-          const settleAction = isPaid
-            ? `<span style="color: var(--emerald); font-size: 12px; font-weight: 600;">✓ Settled</span>`
-            : `<button class="btn btn-primary btn-sm" onclick="openSettlePayoutModal('${escapeJsAttr(po.payoutId)}', '${escapeJsAttr(po.partnerName || po.partnerUid || '')}', '${escapeJsAttr(po.bankDetails?.bankName || 'Bank')}', '${escapeJsAttr(po.bankDetails?.ifsc || '-')}', '${escapeJsAttr(netInr)}')">Settle Bank UTR</button>`;
-
-          tr.innerHTML = `
-            <td><strong style="font-family: monospace;">#${escapeHtml(po.payoutId)}</strong></td>
-            <td>
-              <div><strong>${escapeHtml(po.partnerName || po.partnerUid)}</strong></div>
-              <div style="font-size: 11px; color: var(--muted); font-family: monospace;">${escapeHtml(po.partnerUid)}</div>
-            </td>
-            <td style="text-align: center;"><strong>${(po.bookingIds || []).length}</strong></td>
-            <td>₹${grossInr}</td>
-            <td style="color: var(--rose);">₹${tdsInr}</td>
-            <td><strong style="color: var(--emerald);">₹${netInr}</strong></td>
-            <td style="font-size: 12px;">${bankInfo}</td>
-            <td><span class="badge ${statusBadge}">${escapeHtml(po.status)}</span></td>
-            <td style="font-family: monospace; font-size: 11px;">${escapeHtml(po.settlementRef || '-')}</td>
-            <td>${settleAction}</td>
-          `;
-          tbody.appendChild(tr);
-        });
-      } catch (err) {
-        tbody.innerHTML = `<tr><td colspan="10" style="color: var(--rose);">Error loading payouts: ${escapeHtml(err.message)}</td></tr>`;
-      }
-    }
-
-    async function generatePayoutsBatch() {
-      if (!confirm("Generate payouts for all eligible completed bookings without prior payouts? This calculates 80% specialist earnings with 1% TDS.")) return;
-      try {
-        const res = await fetch("/v1/admin/payouts/generate", {
-          method: "POST",
-          headers: HEADERS,
-        });
-        const json = await res.json();
-        if (!res.ok) throw new Error(json.error || "Batch generation failed");
-        showToast(`Generated ${json.count || 0} specialist payouts (Total: ₹${Math.round((json.totalNetPaise || 0) / 100)})`);
-        loadPayouts();
-        loadOverview();
-      } catch (err) {
-        alert("Failed to generate payouts: " + err.message);
-      }
-    }
-
-    function openSettlePayoutModal(payoutId, partnerName, bank, ifsc, netAmount) {
-      document.getElementById("settle-payout-id").value = payoutId;
-      document.getElementById("settle-payout-partner-label").innerText = partnerName;
-      document.getElementById("settle-payout-bank-label").innerText = `Bank: ${bank} • IFSC: ${ifsc}`;
-      document.getElementById("settle-payout-amount-label").innerText = `₹${netAmount}`;
-      document.getElementById("settle-payout-utr-input").value = "";
-      document.getElementById("settle-payout-modal").classList.add("open");
-    }
-
-    async function confirmSettlePayout() {
-      const payoutId = document.getElementById("settle-payout-id").value;
-      const utr = document.getElementById("settle-payout-utr-input").value.trim();
-      if (!utr) return alert("Please enter the bank UTR reference number.");
-
-      try {
-        const res = await fetch(`/v1/admin/payouts/${payoutId}/settle`, {
-          method: "POST",
-          headers: HEADERS,
-          body: JSON.stringify({ settlementRef: utr }),
-        });
-        const json = await res.json();
-        if (!res.ok) throw new Error(json.error || "Failed to settle payout");
-        closeModal("settle-payout-modal");
-        showToast(`Payout #${payoutId} settled with UTR: ${utr}!`);
-        loadPayouts();
-        loadOverview();
-      } catch (err) {
-        alert("Settlement error: " + err.message);
-      }
-    }
-
-    /* ── Partner KYC Console (TSK-064) ── */
-    async function openPartnerKycModal(uid) {
-      const modal = document.getElementById("partner-kyc-modal");
-      const modalBody = document.getElementById("kyc-modal-body");
-      const modalTitle = document.getElementById("kyc-modal-partner-name");
-      const modalSub = document.getElementById("kyc-modal-partner-sub");
-
-      modalTitle.innerText = "Partner KYC Dossier";
-      modalSub.innerText = "UID: " + uid;
-      modalBody.innerHTML = '<div style="text-align: center; padding: 24px; color: var(--muted);">Loading KYC record...</div>';
-      modal.classList.add("open");
-
-      try {
-        const res = await fetch(`/v1/admin/partners/${uid}/kyc`, { headers: HEADERS });
-        const json = await res.json();
-        if (!res.ok || !json.data) {
-          throw new Error(json.error || "Failed to load partner KYC dossier.");
-        }
-
-        const { partner, kyc } = json.data;
-        const p = partner || {};
-        const k = kyc || {};
-        const bank = k.bankAccount || {};
-        const docs = k.documents || [];
-        const bg = k.backgroundCheck || {};
-
-        modalTitle.innerText = `${p.fullName || 'Partner'} — KYC Dossier`;
-        modalSub.innerText = `UID: ${p.uid} | Phone: ${p.phone || '-'} | Service: ${p.primaryService || '-'}`;
-
-        const isApproved = p.verificationStatus === "APPROVED";
-        const statusBadgeClass = isApproved ? 'badge-live' : (p.verificationStatus === 'SUSPENDED' ? 'badge-rose' : 'badge-draft');
-
-        const allowedTransitionsMap = {
-          DRAFT: ["UNDER_REVIEW", "SUBMITTED"],
-          SUBMITTED: ["UNDER_REVIEW", "APPROVED", "REJECTED", "ADDITIONAL_INFO_REQUIRED"],
-          UNDER_REVIEW: ["APPROVED", "REJECTED", "ADDITIONAL_INFO_REQUIRED"],
-          ADDITIONAL_INFO_REQUIRED: ["SUBMITTED", "UNDER_REVIEW"],
-          APPROVED: ["SUSPENDED"],
-          SUSPENDED: ["APPROVED"],
-          REJECTED: [],
-        };
-        const validNextStates = allowedTransitionsMap[p.verificationStatus] || [];
-        let transitionOptions = validNextStates.map(s => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join("");
-        if (!transitionOptions) {
-          transitionOptions = `<option value="">No transitions allowed (${escapeHtml(p.verificationStatus)})</option>`;
-        }
-
-        let docsHtml = "";
-        if (docs.length === 0) {
-          docsHtml = '<div style="color: var(--muted); font-size: 12px; font-style: italic;">No identity documents submitted yet.</div>';
-        } else {
-          docsHtml = `
-            <table style="width: 100%; margin-top: 8px;">
-              <thead>
-                <tr>
-                  <th style="padding: 6px 10px;">Type</th>
-                  <th style="padding: 6px 10px;">Number</th>
-                  <th style="padding: 6px 10px;">Link</th>
-                  <th style="padding: 6px 10px;">Status</th>
-                  <th style="padding: 6px 10px;">Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                ${docs.map(d => `
-                  <tr>
-                    <td style="padding: 8px 10px;"><span class="badge badge-model">${escapeHtml(d.documentType)}</span></td>
-                    <td style="padding: 8px 10px; font-family: monospace;">${escapeHtml(d.documentNumber)}</td>
-                    <td style="padding: 8px 10px;"><a href="${safeUrl(d.documentUrl)}" target="_blank" rel="noopener noreferrer" style="color: var(--brand); font-weight: 600;">View ↗</a></td>
-                    <td style="padding: 8px 10px;"><span class="badge ${d.verificationStatus === 'VERIFIED' ? 'badge-live' : (d.verificationStatus === 'REJECTED' ? 'badge-rose' : 'badge-draft')}">${escapeHtml(d.verificationStatus)}</span></td>
-                    <td style="padding: 8px 10px;">
-                      <button class="btn btn-sm btn-primary" onclick="verifyPartnerDoc('${escapeJsAttr(p.uid)}', '${escapeJsAttr(d.documentType)}', 'VERIFIED')" style="padding: 2px 6px; font-size: 10px;">Verify</button>
-                      <button class="btn btn-sm btn-danger" onclick="verifyPartnerDoc('${escapeJsAttr(p.uid)}', '${escapeJsAttr(d.documentType)}', 'REJECTED')" style="padding: 2px 6px; font-size: 10px;">Reject</button>
-                    </td>
-                  </tr>
-                `).join("")}
-              </tbody>
-            </table>
-          `;
-        }
-
-        modalBody.innerHTML = `
-          <!-- Lifecycle Status Card -->
-          <div style="background: #F8FAFC; border: 1px solid var(--line); border-radius: 10px; padding: 14px; margin-bottom: 16px;">
-            <div style="display: flex; justify-content: space-between; align-items: center;">
-              <div>
-                <div style="font-size: 11px; text-transform: uppercase; color: var(--muted); font-weight: 700;">Account Lifecycle Status</div>
-                <div style="font-size: 16px; font-weight: 800; margin-top: 2px;">
-                  <span class="badge ${statusBadgeClass}" style="font-size: 13px; padding: 4px 10px;">${escapeHtml(p.verificationStatus || 'DRAFT')}</span>
-                </div>
-              </div>
-              <div>
-                <div style="font-size: 11px; color: var(--muted);">Onboarding Step</div>
-                <div style="font-size: 12px; font-weight: 600;">${escapeHtml(k.onboardingStep || 'PROFILE_DETAILS')}</div>
-              </div>
-            </div>
-          </div>
-
-          <!-- Bank Details Box -->
-          <div style="border: 1px solid var(--line); border-radius: 10px; padding: 14px; margin-bottom: 16px;">
-            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
-              <div style="font-weight: 700;">Bank Account Details (Payouts)</div>
-              <span class="badge ${bank.verificationStatus === 'VERIFIED' ? 'badge-live' : (bank.verificationStatus === 'REJECTED' ? 'badge-rose' : 'badge-draft')}">${escapeHtml(bank.verificationStatus || 'NOT_SUBMITTED')}</span>
-            </div>
-            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; font-size: 13px;">
-              <div><span style="color: var(--muted);">Account:</span> <strong>${escapeHtml(bank.maskedAccountNumber || 'Not provided')}</strong></div>
-              <div><span style="color: var(--muted);">IFSC:</span> <strong style="font-family: monospace;">${escapeHtml(bank.ifscCode || '-')}</strong></div>
-              <div><span style="color: var(--muted);">Holder:</span> ${escapeHtml(bank.accountHolderName || '-')}</div>
-              <div><span style="color: var(--muted);">Bank:</span> ${escapeHtml(bank.bankName || '-')} ${bank.branchName ? `(${escapeHtml(bank.branchName)})` : ''}</div>
-            </div>
-            <div style="margin-top: 12px; display: flex; gap: 8px;">
-              <button class="btn btn-sm btn-primary" onclick="verifyPartnerBank('${escapeJsAttr(p.uid)}', 'VERIFIED')">Verify Bank Account</button>
-              <button class="btn btn-sm btn-danger" onclick="verifyPartnerBank('${escapeJsAttr(p.uid)}', 'REJECTED')">Reject Bank Account</button>
-            </div>
-          </div>
-
-          <!-- Identity Documents Box -->
-          <div style="border: 1px solid var(--line); border-radius: 10px; padding: 14px; margin-bottom: 16px;">
-            <div style="font-weight: 700; margin-bottom: 6px;">Submitted Identity Documents</div>
-            ${docsHtml}
-          </div>
-
-          <!-- Background Verification Box -->
-          <div style="border: 1px solid var(--line); border-radius: 10px; padding: 14px; margin-bottom: 16px;">
-            <div style="font-weight: 700; margin-bottom: 8px;">Police & Background Verification</div>
-            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; font-size: 13px;">
-              <div><span style="color: var(--muted);">BG Status:</span> <span class="badge ${bg.status === 'CLEARED' ? 'badge-live' : 'badge-draft'}">${escapeHtml(bg.status || 'NOT_SUBMITTED')}</span></div>
-              <div><span style="color: var(--muted);">Police Check:</span> <span class="badge ${bg.policeVerificationStatus === 'CLEARED' ? 'badge-live' : 'badge-draft'}">${escapeHtml(bg.policeVerificationStatus || 'NOT_SUBMITTED')}</span></div>
-              <div><span style="color: var(--muted);">Agency:</span> ${escapeHtml(bg.agencyName || 'In-House Verifier')}</div>
-              <div><span style="color: var(--muted);">Report:</span> ${bg.reportUrl ? `<a href="${safeUrl(bg.reportUrl)}" target="_blank" rel="noopener noreferrer" style="color: var(--brand); font-weight: 600;">View Report ↗</a>` : 'None'}</div>
-            </div>
-          </div>
-
-          <!-- Lifecycle Transition Console -->
-          <div style="background: #F8FAFC; border: 1px solid var(--line); border-radius: 10px; padding: 14px;">
-            <div style="font-weight: 700; margin-bottom: 8px;">Execute Lifecycle State Machine Transition</div>
-            <div style="display: flex; gap: 8px; align-items: center; margin-bottom: 8px;">
-              <select id="kyc-transition-select" class="form-select" style="flex: 1;">
-                ${transitionOptions}
-              </select>
-              <button class="btn btn-primary" onclick="updatePartnerLifecycleStatus('${escapeJsAttr(p.uid)}')" ${validNextStates.length === 0 ? 'disabled' : ''}>
-                Update Status
-              </button>
-            </div>
-            <input type="text" id="kyc-transition-note" class="form-input" placeholder="Optional audit remark (e.g. KYC approved after document check)">
-          </div>
-        `;
-      } catch (err) {
-        modalBody.innerHTML = `<div style="color: var(--rose); padding: 16px;">Error loading dossier: ${escapeHtml(err.message)}</div>`;
-      }
-    }
-
-    async function verifyPartnerDoc(uid, docType, status) {
-      try {
-        const res = await fetch(`/v1/admin/partners/${uid}/kyc/verify-document`, {
-          method: "POST",
-          headers: HEADERS,
-          body: JSON.stringify({ documentType: docType, status, notes: `Admin marked ${docType} as ${status}` }),
-        });
-        const json = await res.json();
-        if (!res.ok) throw new Error(json.error || "Failed to update document.");
-        showToast(`Document ${docType} marked as ${status}`);
-        openPartnerKycModal(uid);
-      } catch (err) {
-        alert("Document verification failed: " + err.message);
-      }
-    }
-
-    async function verifyPartnerBank(uid, status) {
-      try {
-        const res = await fetch(`/v1/admin/partners/${uid}/kyc/verify-bank`, {
-          method: "POST",
-          headers: HEADERS,
-          body: JSON.stringify({ status, notes: `Admin marked bank account as ${status}` }),
-        });
-        const json = await res.json();
-        if (!res.ok) throw new Error(json.error || "Failed to update bank account.");
-        showToast(`Bank account marked as ${status}`);
-        openPartnerKycModal(uid);
-      } catch (err) {
-        alert("Bank verification failed: " + err.message);
-      }
-    }
-
-    async function updatePartnerLifecycleStatus(uid) {
-      const select = document.getElementById("kyc-transition-select");
-      const noteInput = document.getElementById("kyc-transition-note");
-      const targetStatus = select ? select.value : "";
-      const notes = noteInput ? noteInput.value.trim() : "";
-
-      if (!targetStatus) {
-        return alert("Please select a target verification status.");
-      }
-
-      try {
-        const res = await fetch(`/v1/admin/partners/${uid}/verification-status`, {
-          method: "POST",
-          headers: HEADERS,
-          body: JSON.stringify({ status: targetStatus, notes }),
-        });
-        const json = await res.json();
-        if (!res.ok) {
-          throw new Error(json.error || "Failed to update status.");
-        }
-        showToast(`Partner status transitioned to ${targetStatus}!`);
-        loadPartners();
-        loadOverview();
-        openPartnerKycModal(uid);
-      } catch (err) {
-        alert("Status transition failed: " + err.message);
-      }
-    }
-
-    // Initial load
-    loadOverview();
-    loadCatalogue();
-  </script>
+  <script src="/admin/admin.js" defer></script>
 </body>
 </html>

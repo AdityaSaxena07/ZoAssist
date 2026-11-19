@@ -29,7 +29,7 @@ Effective immediately, to ensure zero collisions, zero accidental rollbacks, and
 
 | Subsystem / Path Pattern | Owner | Status | Notes |
 |---|---|---|---|
-| `apps/backend/src/admin/**` (`index.html`) | **Antigravity** | ACTIVE (Security Remediation) | Sole accountable writer for admin HTML/JS and stored-XSS remediation. |
+| `apps/backend/src/admin/**` (`index.html`, `admin.js`) | **Claude Code (temporary)** | ACTIVE | Transferred 2026-11-19 by the Product Owner while Antigravity's quota is exhausted. See §5. |
 | `apps/backend/src/routes/**` | **Antigravity** | ACTIVE | Partner APIs, dispatch, bookings, payments, refunds, admin endpoints. |
 | `apps/backend/src/models/**` | **Antigravity** | ACTIVE | Mongoose schemas and invariants. |
 | `apps/backend/src/seed/**` | **Antigravity** | ACTIVE | Clean demo data seeder, referential integrity. |
@@ -42,6 +42,9 @@ Effective immediately, to ensure zero collisions, zero accidental rollbacks, and
 | `docs/engineering/claude-code-engineering-log.md` | **Claude Code** | ACTIVE | Claude's dedicated engineering log and findings. |
 
 ---
+
+| `apps/backend/src/app.ts` (CSP), `apps/backend/src/routes/admin*.ts` | **Claude Code (temporary)** | ACTIVE | Only the admin integration and authorization changes the admin recovery needs. See §5. |
+| `apps/backend/src/tests/admin-*.test.ts` | **Claude Code (temporary)** | ACTIVE | Admin CSP, RBAC and XSS regression suites. |
 
 ## 3. Active Tasks Register & Status
 
@@ -64,3 +67,22 @@ Effective immediately, to ensure zero collisions, zero accidental rollbacks, and
 1. If Claude Code requires backend contract additions or modifications, Claude documents the requirement in `docs/engineering/claude-code-engineering-log.md` under "Handoff to Antigravity".
 2. Antigravity reviews the specification, implements the backend change in `apps/backend/src/**`, runs typecheck and unit tests, and commits solely the backend paths.
 3. Once committed, Antigravity records the commit hash and updated schema in this file so Claude Code can consume it safely.
+
+---
+
+## 5. Temporary Ownership Transfer — 2026-11-19
+
+- **Authority:** Product Owner instruction "ZoAssist — Admin Recovery, Enterprise Redesign & Full-Stack Synchronization". Antigravity is unavailable because its quota is exhausted.
+- **Transferred to Claude Code:**
+  - Admin console frontend (`apps/backend/src/admin/**`).
+  - Admin API integration and authorization (`apps/backend/src/routes/admin*.ts`).
+  - CSP configuration in `apps/backend/src/app.ts`.
+  - Admin regression tests (`apps/backend/src/tests/admin-*.test.ts`).
+- **TSK-SEC-01** (Admin stored-XSS remediation) continues under Claude Code. The escaping helpers and sink coverage are preserved. Their tests now read `admin/admin.js`.
+- **Not transferred:** mobile customer screens, any other backend route, models, seed, `.zoassist-orchestration/**`.
+- **Uncommitted work found at transfer and left untouched:**
+  - `apps/backend/src/routes/partner.ts`
+  - root `package.json`
+  - `scripts/dev.mjs`
+- **Warning:** the `partner.ts` working-tree edit removes `serverNow`, `dataIncomplete` and the earnings breakdown, and returns the unmasked booking before arrival. With that edit, `cancelled-assignment-reconciliation.test.ts` test 7 fails, while it passes at `d8822ce`. The owner must reconcile it before committing.
+- **Return:** when Antigravity resumes, these paths revert to Antigravity after a handover note in `docs/engineering/claude-code-engineering-log.md`.

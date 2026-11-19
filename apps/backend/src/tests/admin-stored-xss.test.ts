@@ -17,7 +17,8 @@ describe("Admin Stored-XSS Security Remediation & Sink Defense", () => {
   const originalEnv = { ...process.env };
   const app = createApp();
   const TEST_ADMIN_KEY = "zoassist-super-admin-api-key-test-32chars!";
-  const htmlPath = path.resolve(__dirname, "../admin/index.html");
+  // The admin runtime lives in an external script (CSP: script-src 'self', script-src-attr 'none').
+  const scriptPath = path.resolve(__dirname, "../admin/admin.js");
 
   beforeAll(async () => {
     const mongoUri = process.env["MONGODB_URI"] || "mongodb://127.0.0.1:27017/zoassist_test";
@@ -42,8 +43,8 @@ describe("Admin Stored-XSS Security Remediation & Sink Defense", () => {
       expect(res.headers["x-frame-options"] || res.headers["content-security-policy"]).toBeTruthy();
     });
 
-    it("verifies index.html defines both escapeHtml and safeUrl helpers", () => {
-      const html = fs.readFileSync(htmlPath, "utf-8");
+    it("verifies the admin runtime defines both escapeHtml and safeUrl helpers", () => {
+      const html = fs.readFileSync(scriptPath, "utf-8");
       expect(html).toContain("function escapeHtml(str)");
       expect(html).toContain(".replace(/&/g, '&amp;')");
       expect(html).toContain(".replace(/</g, '&lt;')");
@@ -53,8 +54,8 @@ describe("Admin Stored-XSS Security Remediation & Sink Defense", () => {
       expect(html).toContain("function safeUrl(url)");
     });
 
-    it("verifies dangerous sinks in index.html use proper escaping wrappers", () => {
-      const html = fs.readFileSync(htmlPath, "utf-8");
+    it("verifies dangerous sinks in the admin runtime use proper escaping wrappers", () => {
+      const html = fs.readFileSync(scriptPath, "utf-8");
 
       // Verify partner duty label escaping
       expect(html).toContain("escapeHtml(p.activeAssignment.bookingId)");
@@ -84,11 +85,8 @@ describe("Admin Stored-XSS Security Remediation & Sink Defense", () => {
 
   // ─── 2. Sanitization Behavior on Malicious Payloads ────────────────────────
   describe("2. Sanitization Function Behavior", () => {
-    // Extract script functions from index.html into a test harness
-    const html = fs.readFileSync(htmlPath, "utf-8");
-    const scriptStart = html.indexOf("<script>");
-    const scriptEnd = html.indexOf("</script>", scriptStart);
-    const scriptContent = html.slice(scriptStart + 8, scriptEnd);
+    // Extract the sanitizer functions from the external admin runtime into a test harness
+    const scriptContent = fs.readFileSync(scriptPath, "utf-8");
 
     // Create sandbox functions directly executing the script's functions
     const fnCode = scriptContent.slice(

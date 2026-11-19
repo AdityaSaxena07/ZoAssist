@@ -648,3 +648,90 @@ Its files are not in the ownership register, and `sign-in.tsx` and `checkout/rev
 - **"Confirmed Subtotal"** is an invoice price label shown for every status. It is harmless, but could read "Subtotal".
 - **Untested live states:** no booking in the dev data has live partner coordinates or a server ETA. The en-route map and ETA paths are covered by Jest only.
 - **Reuse:** `customer-booking.ts` imports `useIsScreenFocused` from `partner-focus.ts`. The hook is generic; consider moving it to a shared name when ownership allows.
+
+---
+
+# Admin Recovery — Phase A: admin console works under a strict CSP (19 Nov)
+
+**Ownership:** temporary transfer from Antigravity (quota exhausted), recorded in `TASK_OWNERSHIP.md` §5.
+
+## Preflight
+- **HEAD:** `d8822ce`.
+- **Uncommitted, not mine, left untouched:**
+  - `apps/backend/src/routes/partner.ts`
+  - root `package.json`
+  - `scripts/dev.mjs`
+- **`partner.ts` warning:** the working-tree edit breaks TSK-B1 address masking (`cancelled-assignment-reconciliation` test 7). The test passes at `d8822ce` in a clean worktree.
+- **Environment:**
+  - Backend: `NODE_ENV=development`, `ZOASSIST_TEST_MODE=true`.
+  - Database: `mongodb://127.0.0.1:27017`, db `zoassist`, the local Docker container `zoassist-mongo`, no credentials.
+  - No Razorpay keys are configured.
+  - Mobile app: `EXPO_PUBLIC_API_URL` points at the LAN backend on `:4000`.
+  - **Nothing points at Atlas.** The header text "Connected • MongoDB Atlas Live Cluster" was hard-coded.
+- **QA isolation:**
+  - Browser QA used a dedicated local db, `zoassist_e2e`, cloned read-only from `zoassist` with `mongodump | mongorestore` inside the container.
+  - The backends ran on `:4100` (HEAD) and `:4200` (working tree) with throwaway secrets.
+  - `src/seed/index.ts` was **not** run. It hard-codes `dbName: "zoassist"` and ignores the URI.
+
+## Root cause
+1. **Blocked handlers:** Helmet 8 sends `script-src-attr 'none'` by default. The page bound all 125 controls with `onclick=`, `oninput=` and `onchange=` attributes. `script-src 'unsafe-inline'` let the inline `<script>` run, but every handler attribute was blocked. Reproduced in headless Chrome on HEAD: 111 `script-src-attr` violations, and 0 of 11 tabs switch.
+2. **Missing closing tag:** `add-partner-modal` had no closing `</div>`. Seven later modals were nested inside a `display:none` overlay and could never appear: ticket, KYC, dossier, payout, coupon, redemptions and area.
+3. **Fake success:** seven mutations called `fetch` without checking `res.ok`, so a 4xx or 5xx still showed a success toast:
+   - partner verify
+   - bundle toggle
+   - service save
+   - area active, pause and delete
+   - partner onboarding
+4. **Insecure key handling:** the admin key fell back to a hard-coded `"zoassist-admin-secret"` and was persisted in `localStorage`.
+5. **Fabricated dispatch values:** the manual-dispatch modal sent a fabricated `rating: 4.9` and a fallback phone `+91 98765 43210`.
+
+## Fix
+- **Script:** `admin/admin.js` is now an external script. The markup declares `data-action`, `data-input-action` or `data-change-action`, and one delegated listener per event type dispatches through frozen allowlists (`ACTIONS`, `INPUT_ACTIONS`, `CHANGE_ACTIONS`).
+- **Row controls:** rows rendered at runtime use `act(name, ...args)`, which writes HTML-escaped JSON args. IDs are data, never code. Unknown actions are refused.
+- **Requests:** every request goes through `apiFetch`: a 15 s timeout, throws on non-2xx, and readable 401, 403, 429 and 5xx messages.
+- **Connection badge:** shows the result of polling `/v1/ready` (database ping): ok, degraded or offline. Polling skips hidden tabs and resumes when the tab becomes visible.
+- **Key handling:** `?key=` is moved to `sessionStorage` and stripped from the URL. Old `localStorage` copies are removed. There is no fallback key.
+- **Dispatch:** sends only `partnerUid`. The server-side defaults are a Phase C item.
+- **CSP is stricter, not weaker:**
+  - `script-src 'self' https://checkout.razorpay.com`: `'unsafe-inline'` removed, and `cdn.jsdelivr.net` removed because it is an open-CDN bypass.
+  - `script-src-attr 'none'`, `object-src 'none'`, `frame-ancestors 'none'`, `base-uri 'self'` and `form-action 'self'`.
+- **Not fixed yet:** `style-src` still has `'unsafe-inline'` because of inline style attributes. Phase B removes them.
+- **Dead button:** "+ Create Plan" was wired to a function that did not exist. It now says the feature is unavailable. Phase B builds the form.
+
+## Tests
+- **New:** `admin-csp-event-delegation.test.ts`, 16 tests. It checks the CSP header and that there are no inline handlers, inline scripts, eval or `new Function`. It also checks:
+  - action and registry parity
+  - jsdom tab switching
+  - a hostile booking ID stays data, with no injected element
+  - unknown actions are refused
+  - modals sit at the top level
+  - a 403 mutation shows an error and no success toast
+  - the connection badge's ok, degraded and offline states
+- **Red/green:** 15 of 16 fail at HEAD and 16 of 16 pass on this change. The test that passes at HEAD ("no eval") was already true.
+- **Updated:** `admin-stored-xss.test.ts` now reads its sink and sanitizer assertions from `admin/admin.js`. 11 of 11 pass.
+- **Full backend suite:** 363 passed, 1 failed. The failure is the `partner.ts` working-tree issue above. `tsc --noEmit` exit 0.
+- **Lint and format:** not run. ESLint and Prettier are not installed and have no configs.
+
+## Browser check (headless Chrome over CDP, `zoassist_e2e`)
+- All 11 tabs switch and load: 0 stuck "Loading…" rows and 0 error rows.
+- All 46 refresh and filter controls run, and filter pills activate.
+- These modals open, with a box size above 0, and close by button or Escape:
+  - add partner
+  - coupon
+  - area
+  - configure service
+  - booking dossier
+  - status
+  - KYC
+- **Console:** 0 CSP violations, 0 exceptions, 0 console errors, 0 failed or 4xx requests. The favicon 404 was fixed.
+
+## SHA-256 (first 16 hex)
+
+| Hash | File |
+|---|---|
+| `c5c0e3baf7c20fee` | `src/admin/index.html` |
+| `895ad83f17199034` | `src/admin/admin.js` |
+| `abf6831f742f158f` | `src/admin/favicon.svg` |
+| `5ded6683acedc2df` | `src/app.ts` |
+| `0d5d36e4aa0d435b` | `src/tests/admin-csp-event-delegation.test.ts` |
+| `f91dcef63b251bf1` | `src/tests/admin-stored-xss.test.ts` |
