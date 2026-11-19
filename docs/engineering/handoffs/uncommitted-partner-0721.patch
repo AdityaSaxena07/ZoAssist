@@ -1,0 +1,77 @@
+diff --git a/apps/backend/src/routes/partner.ts b/apps/backend/src/routes/partner.ts
+index fc08560..1acad4c 100644
+--- a/apps/backend/src/routes/partner.ts
++++ b/apps/backend/src/routes/partner.ts
+@@ -894,7 +894,6 @@ router.get("/dashboard", requirePartnerAuth, async (req: AuthRequest, res: Respo
+ 
+     res.json({
+       data: {
+-        serverNow: now.toISOString(),
+         partner: {
+           uid: partner.uid,
+           fullName: partner.fullName,
+@@ -1002,7 +1001,6 @@ router.get("/jobs", requirePartnerAuth, async (req: AuthRequest, res: Response):
+       const b = bookingMap.get(a.bookingId);
+       const isCompleted = a.status === "COMPLETED" || b?.status === "COMPLETED";
+       const partnerEarnings = b && isCompleted ? calculatePartnerJobEarnings(b) : null;
+-      const dataIncomplete = Boolean(!b || !b.scheduledDate || !b.address);
+       return {
+         assignmentId: a.assignmentId,
+         bookingId: a.bookingId,
+@@ -1018,7 +1016,6 @@ router.get("/jobs", requirePartnerAuth, async (req: AuthRequest, res: Response):
+         createdAt: a.createdAt,
+         completedAt: b?.completedAt || a.updatedAt,
+         partnerEarnings: partnerEarnings || undefined,
+-        dataIncomplete,
+       };
+     });
+ 
+@@ -1087,10 +1084,9 @@ router.get("/jobs/:bookingId", requirePartnerAuth, async (req: AuthRequest, res:
+ 
+     res.json({
+       data: {
+-        ...payload,
+-        booking: payload,
++        ...sanitizedBooking,
++        booking: sanitizedBooking,
+         assignment,
+-        serverNow: payload.serverNow,
+       },
+     });
+   } catch (err) {
+@@ -1821,8 +1817,6 @@ export interface PartnerJobEarnings {
+ export interface PartnerEarningsSummary {
+   partnerUid: string;
+   totalEarningsPaise: number;
+-  baseTotalPaise?: number;
+-  extensionsTotalPaise?: number;
+   todayEarningsPaise: number;
+   weeklyEarningsPaise: number;
+   monthlyEarningsPaise: number;
+@@ -1899,8 +1893,6 @@ export function computePartnerEarningsSummary(
+   const currentMonthStr = now.toISOString().slice(0, 7);
+ 
+   let totalEarningsPaise = 0;
+-  let baseTotalPaise = 0;
+-  let extensionsTotalPaise = 0;
+   let todayEarningsPaise = 0;
+   let weeklyEarningsPaise = 0;
+   let monthlyEarningsPaise = 0;
+@@ -1915,8 +1907,6 @@ export function computePartnerEarningsSummary(
+     const job = calculatePartnerJobEarnings(b);
+     jobEarningsList.push(job);
+     totalEarningsPaise += job.netEarningsPaise;
+-    baseTotalPaise += job.baseFarePaise;
+-    extensionsTotalPaise += job.extensionsFarePaise;
+     incentivesTotalPaise += job.incentivesPaise;
+     deductionsTotalPaise += job.deductionsPaise;
+ 
+@@ -1991,8 +1981,6 @@ export function computePartnerEarningsSummary(
+   return {
+     partnerUid,
+     totalEarningsPaise,
+-    baseTotalPaise,
+-    extensionsTotalPaise,
+     todayEarningsPaise,
+     weeklyEarningsPaise,
+     monthlyEarningsPaise,

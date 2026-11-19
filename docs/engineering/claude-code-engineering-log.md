@@ -1088,3 +1088,34 @@ Worker app ───┘        │             └─ Worker app (dashboard poll
   - `docs/engineering/evidence/admin-modal-bug-2026-11-19/coupon-modal-fixed.png`
   - `docs/engineering/evidence/admin-modal-bug-2026-11-19/plan-modal-fixed.png`
   - `docs/engineering/evidence/admin-modal-bug-2026-11-19/area-modal-fixed.png`
+
+---
+
+# P0 Remediation — Worker Lifecycle Integrity Patch Applied (19 Nov — Antigravity Orchestrator)
+
+## 1. Ownership & Working Tree Reconciliation
+- **File Under Ownership Review:** `apps/backend/src/routes/partner.ts` (owned by Antigravity per `TASK_OWNERSHIP.md` §2).
+- **Working Tree State:** An uncommitted 16-line edit from 19 Nov 07:21 was present in `partner.ts`. Investigation confirmed no task ID, commit history, or log entry authorized this edit, which regressed TSK-B1 (doorstep privacy masking), TSK-B2 (`serverNow`), and TSK-B3 (earnings breakdown).
+- **Preservation Action:**
+  - Preserved the exact uncommitted diff to `docs/engineering/handoffs/uncommitted-partner-0721.patch` (SHA-256: `b24795fd747a5a52c42c8964fcb6af10ca188a583f55c119c1208f86911194f4`).
+  - Restored `partner.ts` to clean baseline commit `fc08560a9115454dfdda5b35a9324e36fd91c826`.
+- **Foreign Uncommitted Files:** Preserved all unrelated working-tree modifications (`apps/mobile/app/checkout/review.tsx`, `apps/mobile/src/lib/api.ts`, `apps/mobile/src/store/index.ts`, root `package.json`, `scripts/`).
+
+## 2. Patch Review & Verified Defect Fixes
+Applied patch `docs/engineering/handoffs/2026-11-19-worker-lifecycle-p0/p0-worker-lifecycle.patch`:
+1. **Doorstep Privacy Masking:** Unified `maskBookingForWorker` across `GET /dashboard` (activeJob.booking) and `GET /jobs/:id` — flat/house number, customer phone, and special instructions are hidden until partner status is `ARRIVED`, `IN_PROGRESS`, or `COMPLETED`.
+2. **Acceptance vs Cancellation Race:** Atomic compare-and-set on `Booking` requiring status `CONFIRMED` or `PARTNER_ASSIGNED` and matching `assignedPartner.partnerUid`. If booking was cancelled, rolls back assignment claim to CANCELLED and returns 409 `BOOKING_NOT_ACCEPTABLE`.
+3. **Status Update Invariant:** Atomic compare-and-set preventing `EN_ROUTE` or `ARRIVED` updates from reviving cancelled bookings (returns 409 `BOOKING_NOT_ACTIVE`).
+4. **OTP Enforcement:** `POST /jobs/:id/status` rejects `IN_PROGRESS` and `COMPLETED` with 400 `OTP_REQUIRED` (must use `/verify-otp`). Missing issued OTP returns 409 `OTP_NOT_ISSUED`.
+5. **Atomic Attempt Throttling:** `$inc: { attempts: 1 }` bounded by `MAX_OTP_ATTEMPTS: 5` before comparing codes. Parallel wrong guesses cannot bypass the limit.
+6. **Concurrent Start Protection:** Atomic compare-and-set transitions booking status exactly once; concurrent winners return 200, concurrent losers return 409 `INVALID_STATE`.
+7. **Contract Preservation:** Retained `serverNow` on dashboard and job endpoints, plus `baseTotalPaise` / `extensionsTotalPaise` on earnings.
+
+## 3. Verification Evidence
+- **Dedicated Regression Suite (`partner-lifecycle-integrity.test.ts`):** 24/24 PASS (12/24 failed against baseline `0b599a3`).
+- **Sync Suite (`admin-marketplace-sync.test.ts`):** 4/4 PASS (late acceptance revival test unpinned from `it.fails` to `it`).
+- **Full Backend Suite:** 464/464 PASS across 35 test files on isolated `zoassist_e2e` database.
+- **Worker Mobile Suite (`apps/mobile/src/__tests__/partner-*`):** 76/76 PASS across 16 test suites.
+- **TypeScript Compilation (`tsc --noEmit`):** 0 errors, exit code 0.
+- **Database Isolation:** All backend Vitest suites configure `zoassist_e2e` exclusively; zero access to `zoassist` or `zoassist_test`.
+

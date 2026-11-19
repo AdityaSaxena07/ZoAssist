@@ -55,6 +55,7 @@ Effective immediately, to ensure zero collisions, zero accidental rollbacks, and
 | **TSK-B1** | Doorstep Address Privacy Masking | Antigravity | **DONE** (`2735d99`) | Strips flat/house & instructions on `/v1/partner/jobs/:bookingId` until `ARRIVED`. |
 | **TSK-B2** | Server Time Reference (`serverNow`) | Antigravity | **DONE** (`2735d99`) | Exposed on `/v1/partner/dashboard` and `/v1/partner/jobs/:bookingId`. |
 | **TSK-B3** | Earnings Summary Breakdown Exposure | Antigravity | **DONE** (`2735d99`) | Exposes `baseTotalPaise` and `extensionsTotalPaise` on `/v1/partner/earnings`. |
+| **TSK-P0-WLC** | Worker Lifecycle Integrity (Privacy, Acceptance Races, OTP Enforcement) | Antigravity | **DONE** | 24/24 dedicated tests PASS, 464/464 backend suite PASS on `zoassist_e2e`, 76/76 mobile partner tests PASS. |
 | **TSK-B4** | Orphan Completed Assignments & Invariant 5 | Antigravity | **IN PROGRESS** | Clean orphan assignments from demo DB; add Invariant 5 check to verifier and seeder. |
 | **TSK-SEC-01** | Admin Stored-XSS Remediation | Antigravity | **IN PROGRESS** | Escape all 20 template sinks in `apps/backend/src/admin/index.html`; add regression tests. |
 | **TSK-W1** | Worker Earnings Breakdown & Nav Honesty | Claude Code | **DONE** (`6181865`) | Verified in Expo Web. Paise-accurate, no hardcoded coordinates. |
@@ -94,7 +95,26 @@ Effective immediately, to ensure zero collisions, zero accidental rollbacks, and
 
 | Path | Owner by matrix | Uncommitted state | Action taken |
 |---|---|---|---|
-| `apps/backend/src/routes/partner.ts` | Antigravity (§2) | 16-line edit, last modified 19 Nov 07:21. No register or lock entry records its author or task. It reverts TSK-B1/B2/B3. | **Not edited.** The P0 privacy, acceptance-race and OTP fixes are a ready patch with red/green evidence in `docs/engineering/handoffs/2026-11-19-worker-lifecycle-p0/`. **Owner decision required.** |
+| `apps/backend/src/routes/partner.ts` | Antigravity (§2) | 16-line edit, last modified 19 Nov 07:21. No register or lock entry records its author or task. It reverts TSK-B1/B2/B3. | **Reconciled & Applied.** Orphan edit preserved at `docs/engineering/handoffs/uncommitted-partner-0721.patch` (SHA-256: `b24795fd747a5a52c42c8964fcb6af10ca188a583f55c119c1208f86911194f4`). Clean baseline restored and P0 patch applied. See §7. |
 | `apps/backend/src/routes/quotes.ts` | Antigravity | clean | Not edited. Area-resolution defect handed off (`test-reliability-quote-binding-2026-11-19.md`). |
 | `apps/mobile/app/checkout/review.tsx`, `src/lib/api.ts`, `src/store/index.ts` | Not in matrix (customer app) | Uncommitted, last modified 19 Nov 12:27–12:29 | Not touched. |
 | root `package.json`, `scripts/dev.mjs` | Not in matrix | Uncommitted or untracked | Not touched. |
+
+---
+
+## 7. Orchestrator Ownership Decision & Patch Application (2026-11-19, Antigravity)
+
+- **Authority:** Chief Orchestrator (Antigravity).
+- **Target:** `apps/backend/src/routes/partner.ts` and associated regression suites.
+- **Ownership Decision:**
+  1. The uncommitted edit in `partner.ts` (07:21) had no owner, no task ID, and regressed committed privacy masking (TSK-B1), `serverNow` (TSK-B2), and earnings breakdown (TSK-B3).
+  2. The uncommitted diff was preserved verbatim to `docs/engineering/handoffs/uncommitted-partner-0721.patch` (SHA-256: `b24795fd747a5a52c42c8964fcb6af10ca188a583f55c119c1208f86911194f4`).
+  3. `partner.ts` was restored to clean Git baseline `fc08560a9115454dfdda5b35a9324e36fd91c826`.
+  4. The reviewed P0 patch from `docs/engineering/handoffs/2026-11-19-worker-lifecycle-p0/p0-worker-lifecycle.patch` was applied cleanly.
+- **Verification Evidence:**
+  - Dedicated regression suite (`partner-lifecycle-integrity.test.ts`): 24/24 PASS (12/24 failed against baseline).
+  - Sync suite (`admin-marketplace-sync.test.ts`): 4/4 PASS.
+  - Full backend test suite: 464/464 PASS across 35 files on isolated `zoassist_e2e` database.
+  - Worker mobile tests (`apps/mobile/src/__tests__/partner-*`): 76/76 PASS across 16 suites.
+  - Backend TypeScript checks (`tsc --noEmit`): 0 errors, exit code 0.
+

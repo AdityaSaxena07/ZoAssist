@@ -727,7 +727,7 @@ router.get("/dashboard", requirePartnerAuth, async (req: AuthRequest, res: Respo
           scheduledWindow: `${booking.scheduledWindowStart} - ${booking.scheduledWindowEnd}`,
           locality: booking.address?.locality,
           city: booking.address?.city,
-          booking,
+          booking: maskBookingForWorker(booking, activeAssignment.status),
         };
       } else if (isTerminalBooking) {
         // Self-heal: parent booking is cancelled/refunded, so auto-cancel the lingering assignment
@@ -1062,26 +1062,8 @@ router.get("/jobs/:bookingId", requirePartnerAuth, async (req: AuthRequest, res:
       return;
     }
 
-    const { startOtp, endOtp, startOtpAttempts, endOtpAttempts, ...sanitizedBooking } = booking as any;
-
-    const isArrivedOrLater =
-      ["ARRIVED", "IN_PROGRESS", "COMPLETED"].includes(assignment?.status || "") ||
-      ["PARTNER_ARRIVED", "IN_PROGRESS", "COMPLETED"].includes(booking.status || "");
-
-    const address = sanitizedBooking.address ? { ...sanitizedBooking.address } : undefined;
-    if (!isArrivedOrLater) {
-      if (address) {
-        delete address.flatOrHouse;
-        delete address.serviceInstructions;
-        delete address.gateInstructions;
-        delete address.contactPhone;
-      }
-      delete sanitizedBooking.contactPhone;
-    }
-
     const payload = {
-      ...sanitizedBooking,
-      ...(address ? { address } : {}),
+      ...maskBookingForWorker(booking, assignment?.status),
       serverNow: new Date().toISOString(),
     };
 
@@ -1097,6 +1079,33 @@ router.get("/jobs/:bookingId", requirePartnerAuth, async (req: AuthRequest, res:
     res.status(500).json({ error: "Failed to fetch job details." });
   }
 });
+
+// ─── Doorstep privacy (single policy for every worker response carrying a booking) ──
+// Before the worker is at the door they see where to go (society, locality, city, pin) but not
+// the flat/house number, the customer's phone or any instructions.
+const DOORSTEP_REVEAL_ASSIGNMENT = ["ARRIVED", "IN_PROGRESS", "COMPLETION_REQUESTED", "COMPLETED"];
+const DOORSTEP_REVEAL_BOOKING = ["PARTNER_ARRIVED", "IN_PROGRESS", "COMPLETED"];
+
+export function isDoorstepRevealed(assignmentStatus?: string | null, bookingStatus?: string | null): boolean {
+  return DOORSTEP_REVEAL_ASSIGNMENT.includes(String(assignmentStatus || "")) || DOORSTEP_REVEAL_BOOKING.includes(String(bookingStatus || ""));
+}
+
+/** Strips OTP material always, and doorstep-private fields until arrival. Returns a new object. */
+export function maskBookingForWorker(booking: any, assignmentStatus?: string | null): any {
+  if (!booking) return booking;
+  const { startOtp, endOtp, startOtpAttempts, endOtpAttempts, ...rest } = booking;
+  void startOtp; void endOtp; void startOtpAttempts; void endOtpAttempts;
+  if (isDoorstepRevealed(assignmentStatus, booking.status)) return rest;
+  const out: any = { ...rest };
+  if (rest.address) {
+    const { flatOrHouse, serviceInstructions, gateInstructions, contactPhone, ...address } = rest.address;
+    void flatOrHouse; void serviceInstructions; void gateInstructions; void contactPhone;
+    out.address = address;
+  }
+  delete out.contactPhone;
+  delete out.specialInstructions;
+  return out;
+}
 
 // POST /v1/partner/jobs/:bookingId/accept — partner accepts 45-second dispatch offer (Atomic CAS)
 router.post("/jobs/:bookingId/accept", requirePartnerAuth, async (req: AuthRequest, res: Response): Promise<void> => {
@@ -1191,16 +1200,34 @@ router.post("/jobs/:bookingId/accept", requirePartnerAuth, async (req: AuthReque
       return;
     }
 
-    // Atomic update of booking status and winning partner assignment
-    await Booking.findOneAndUpdate(
-      { bookingId },
-      {
-        $set: {
-          status: "PARTNER_ASSIGNED",
-          "assignedPartner.partnerUid": partnerUid,
+    // The offer is claimed; now confirm against the booking. The booking must still be dispatchable
+    // and still name this worker as the offered candidate (dispatch writes assignedPartner at offer
+    // time). Cancellation writes the booking before closing assignments, so any cancellation that
+    // commits before this check is seen here; one that commits after it closes this ACCEPTED
+    // assignment itself.
+    const confirmed = await Booking.findOneAndUpdate(
+      { bookingId, status: { $in: ["CONFIRMED", "PARTNER_ASSIGNED"] }, "assignedPartner.partnerUid": partnerUid },
+      { $set: { status: "PARTNER_ASSIGNED" } },
+      { returnDocument: "after" },
+    ).lean();
+    if (!confirmed) {
+      await Assignment.updateOne(
+        { _id: assignment._id, status: "ACCEPTED" },
+        {
+          $set: { status: "CANCELLED" },
+          $push: {
+            statusHistory: {
+              status: "CANCELLED",
+              changedBy: "system:accept-guard",
+              changedAt: new Date(),
+              note: "Acceptance withdrawn: the booking was cancelled or is held by another specialist",
+            },
+          },
         },
-      },
-    );
+      );
+      res.status(409).json({ error: "This booking is no longer available.", code: "BOOKING_NOT_ACCEPTABLE" });
+      return;
+    }
 
     res.json({
       data: {
@@ -1313,6 +1340,14 @@ async function handleVerifyOtp(req: AuthRequest, res: Response): Promise<void> {
       return;
     }
 
+    // Both checks below are race-safe: an attempt is claimed atomically (bounded by
+    // MAX_OTP_ATTEMPTS) before the code is compared, and the lifecycle transition is a
+    // compare-and-set on the expected status, so parallel requests transition at most once and
+    // parallel guesses cannot exceed the attempt limit.
+    const step = type === "START"
+      ? { from: "PARTNER_ARRIVED", to: "IN_PROGRESS", otpField: "startOtp", attemptsField: "startOtpAttempts", stampField: "startedAt", label: "check-in" }
+      : { from: "IN_PROGRESS", to: "COMPLETED", otpField: "endOtp", attemptsField: "endOtpAttempts", stampField: "completedAt", label: "completion" };
+
     if (type === "START") {
       if (booking.status === "IN_PROGRESS") {
         res.status(400).json({ error: "Service is already in progress." });
@@ -1329,94 +1364,81 @@ async function handleVerifyOtp(req: AuthRequest, res: Response): Promise<void> {
         });
         return;
       }
-      if ((booking.startOtpAttempts || 0) >= MAX_OTP_ATTEMPTS) {
-        res.status(429).json({ error: "Too many failed check-in attempts. Verification is locked. Please contact support." });
-        return;
-      }
+    } else if (booking.status !== "IN_PROGRESS") {
+      res.status(400).json({ error: "Service must be in progress before check-out verification." });
+      return;
+    }
 
-      if (!secureOtpCompare(otp, booking.startOtp)) {
-        booking.startOtpAttempts = (booking.startOtpAttempts || 0) + 1;
-        await booking.save();
-        res.status(400).json({
-          error: "Invalid check-in verification code. Please confirm with customer.",
-          remainingAttempts: Math.max(0, MAX_OTP_ATTEMPTS - booking.startOtpAttempts),
-        });
-        return;
-      }
-
-      booking.status = "IN_PROGRESS";
-      booking.startedAt = new Date();
-      booking.startOtpAttempts = 0;
-      await booking.save();
-
-      if (assignment) {
-        assignment.status = "IN_PROGRESS";
-        assignment.statusHistory.push({
-          status: "IN_PROGRESS",
-          changedBy: partnerUid,
-          changedAt: new Date(),
-          note: "Customer Start OTP verified successfully at doorstep",
-        });
-        await assignment.save();
-      }
-
-      res.json({
-        success: true,
-        newStatus: "IN_PROGRESS",
-        startedAt: booking.startedAt.toISOString(),
-        serverNow: new Date().toISOString(),
+    // Fail closed: a booking without an issued OTP can never be started or completed by a worker.
+    if (!(booking as any)[step.otpField]) {
+      res.status(409).json({
+        error: `No ${step.label} code was issued for this booking. Contact operations support.`,
+        code: "OTP_NOT_ISSUED",
       });
       return;
     }
 
-    if (type === "END") {
-      if (booking.status !== "IN_PROGRESS") {
-        res.status(400).json({ error: "Service must be in progress before check-out verification." });
-        return;
+    const claimed: any = await Booking.findOneAndUpdate(
+      { bookingId, status: step.from as any, [step.attemptsField]: { $not: { $gte: MAX_OTP_ATTEMPTS } } },
+      { $inc: { [step.attemptsField]: 1 } },
+      { returnDocument: "after" },
+    ).lean();
+    if (!claimed) {
+      const now = await Booking.findOne({ bookingId }).lean();
+      if (now && now.status === step.from) {
+        res.status(429).json({ error: `Too many failed ${step.label} attempts. Verification is locked. Please contact support.` });
+      } else {
+        res.status(409).json({ error: "The job changed while verifying. Reload and try again.", code: "BOOKING_STATE_CONFLICT" });
       }
-      if ((booking.endOtpAttempts || 0) >= MAX_OTP_ATTEMPTS) {
-        res.status(429).json({ error: "Too many failed check-out attempts. Verification is locked. Please contact support." });
-        return;
-      }
+      return;
+    }
 
-      if (!secureOtpCompare(otp, booking.endOtp)) {
-        booking.endOtpAttempts = (booking.endOtpAttempts || 0) + 1;
-        await booking.save();
-        res.status(400).json({
-          error: "Invalid completion verification code. Please confirm with customer.",
-          remainingAttempts: Math.max(0, MAX_OTP_ATTEMPTS - booking.endOtpAttempts),
-        });
-        return;
-      }
-
-      booking.status = "COMPLETED";
-      booking.completedAt = new Date();
-      booking.endOtpAttempts = 0;
-      await booking.save();
-
-      if (assignment) {
-        assignment.status = "COMPLETED";
-        assignment.statusHistory.push({
-          status: "COMPLETED",
-          changedBy: partnerUid,
-          changedAt: new Date(),
-          note: "Customer End OTP verified successfully. Job completed.",
-        });
-        await assignment.save();
-      }
-
-      await LocationSession.updateMany(
-        { bookingId, partnerUid },
-        { $set: { status: "STOPPED" } },
-      ).catch(() => {});
-
-      res.json({
-        success: true,
-        newStatus: "COMPLETED",
-        completedAt: booking.completedAt.toISOString(),
+    if (!secureOtpCompare(otp, claimed[step.otpField])) {
+      res.status(400).json({
+        error: type === "START"
+          ? "Invalid check-in verification code. Please confirm with customer."
+          : "Invalid completion verification code. Please confirm with customer.",
+        remainingAttempts: Math.max(0, MAX_OTP_ATTEMPTS - (claimed[step.attemptsField] || 0)),
       });
       return;
     }
+
+    const stamp = new Date();
+    const transitioned: any = await Booking.findOneAndUpdate(
+      { bookingId, status: step.from as any },
+      { $set: { status: step.to, [step.stampField]: stamp, [step.attemptsField]: 0 } },
+      { returnDocument: "after" },
+    ).lean();
+    if (!transitioned) {
+      res.status(409).json({ error: "This step was already recorded or the job changed. Reload the job.", code: "BOOKING_STATE_CONFLICT" });
+      return;
+    }
+
+    if (assignment) {
+      await Assignment.updateOne(
+        { _id: assignment._id, status: { $nin: ["REJECTED", "CANCELLED", "COMPLETED", "EXPIRED"] } },
+        {
+          $set: { status: step.to },
+          $push: {
+            statusHistory: {
+              status: step.to,
+              changedBy: partnerUid,
+              changedAt: stamp,
+              note: type === "START" ? "Customer Start OTP verified successfully at doorstep" : "Customer End OTP verified successfully. Job completed.",
+            },
+          },
+        },
+      );
+    }
+
+    if (type === "START") {
+      res.json({ success: true, newStatus: "IN_PROGRESS", startedAt: stamp.toISOString(), serverNow: new Date().toISOString() });
+      return;
+    }
+
+    await LocationSession.updateMany({ bookingId, partnerUid }, { $set: { status: "STOPPED" } }).catch(() => {});
+    res.json({ success: true, newStatus: "COMPLETED", completedAt: stamp.toISOString() });
+    return;
   } catch (err) {
     res.status(500).json({ error: "Failed to verify OTP." });
   }
@@ -1469,43 +1491,42 @@ router.post("/jobs/:bookingId/status", requirePartnerAuth, async (req: AuthReque
       return;
     }
 
-    if (status === "IN_PROGRESS" && booking.startOtp) {
-      res.status(400).json({ error: "Customer Start OTP verification is required to start service. Please call /verify-otp." });
-      return;
-    }
-    if (status === "COMPLETED" && booking.endOtp) {
-      res.status(400).json({ error: "Customer End OTP verification is required to complete service. Please call /verify-otp." });
+    // Start and completion are only ever reached through the customer's OTP (/verify-otp), whether
+    // or not an OTP is stored — a missing OTP must never open a bypass.
+    if (status === "IN_PROGRESS" || status === "COMPLETED") {
+      res.status(400).json({
+        error: `${status === "IN_PROGRESS" ? "Starting" : "Completing"} a service requires the customer's ${status === "IN_PROGRESS" ? "Start" : "End"} OTP. Use /verify-otp.`,
+        code: "OTP_REQUIRED",
+      });
       return;
     }
 
-    assignment.status = status;
-    assignment.statusHistory.push({
-      status,
-      changedBy: partnerUid,
-      changedAt: new Date(),
-      note: note ?? `Status transitioned to ${status}`,
-    });
-    await assignment.save();
-
-    const bookingStatusMap: Record<string, string> = {
-      EN_ROUTE: "PARTNER_EN_ROUTE",
-      ARRIVED: "PARTNER_ARRIVED",
-      IN_PROGRESS: "IN_PROGRESS",
-      COMPLETED: "COMPLETED",
+    const bookingStatusMap: Record<string, string> = { EN_ROUTE: "PARTNER_EN_ROUTE", ARRIVED: "PARTNER_ARRIVED" };
+    const allowedFrom: Record<string, string[]> = {
+      EN_ROUTE: ["PARTNER_ASSIGNED", "PARTNER_EN_ROUTE"],
+      ARRIVED: ["PARTNER_ASSIGNED", "PARTNER_EN_ROUTE", "PARTNER_ARRIVED"],
     };
+    const newBookingStatus = bookingStatusMap[status]!;
 
-    const newBookingStatus = bookingStatusMap[status] ?? status;
-    await Booking.findOneAndUpdate(
-      { bookingId },
+    // Compare-and-set on the booking first: a cancelled/refunded/completed booking, or one held by
+    // another specialist, is never moved by a worker status update.
+    const moved = await Booking.findOneAndUpdate(
+      { bookingId, status: { $in: allowedFrom[status]! as any[] }, "assignedPartner.partnerUid": partnerUid },
       { $set: { status: newBookingStatus } },
-    );
-
-    if (status === "COMPLETED") {
-      await LocationSession.updateMany(
-        { bookingId, partnerUid },
-        { $set: { status: "STOPPED" } },
-      );
+      { returnDocument: "after" },
+    ).lean();
+    if (!moved) {
+      res.status(409).json({ error: `This job can no longer be marked ${status} (booking is ${booking.status}).`, code: "BOOKING_NOT_ACTIVE" });
+      return;
     }
+
+    await Assignment.updateOne(
+      { _id: assignment._id, status: { $nin: ["REJECTED", "CANCELLED", "COMPLETED", "EXPIRED"] } },
+      {
+        $set: { status },
+        $push: { statusHistory: { status, changedBy: partnerUid, changedAt: new Date(), note: note ?? `Status transitioned to ${status}` } },
+      },
+    );
 
     res.json({ data: { bookingId, status: newBookingStatus } });
   } catch (err) {

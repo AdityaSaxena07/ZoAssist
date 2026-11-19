@@ -131,7 +131,7 @@ function boot(routeHandler?: (url: string, init: any) => FakeResponse | undefine
     if (cleanUrl === "/v1/admin/bundles") {
       return new FakeResponse(200, { data: [] });
     }
-    if (cleanUrl.endsWith("/impact")) {
+    if (cleanUrl?.endsWith("/impact")) {
       return new FakeResponse(200, {
         data: {
           activeBookingsCount: 3,
@@ -334,7 +334,7 @@ describe("Admin Service Catalogue — Full UI/UX Operations Acceptance", () => {
     // Attempt submit without reason -> should fail with error message
     dialog.querySelector<HTMLButtonElement>("#dialog-submit")!.click();
     await flush();
-    const errNotice = dialog.querySelector("#dialog-error")!;
+    const errNotice = dialog.querySelector<HTMLElement>("#dialog-error")!;
     expect(errNotice.hidden).toBe(false);
     expect(errNotice.textContent).toContain("Retirement reason is required");
 

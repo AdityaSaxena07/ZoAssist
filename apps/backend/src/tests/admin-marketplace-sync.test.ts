@@ -210,11 +210,8 @@ describe("Admin ↔ worker ↔ customer synchronization (canonical booking IDs)"
     expect((await Overview()).staleOfferCount).toBeGreaterThanOrEqual(1);
   });
 
-  // KNOWN DEFECT (handoff, routes/partner.ts — not in this ownership transfer): acceptance updates the
-  // booking without a status guard. If a cancellation lands between the booking update and the
-  // assignment update, a late acceptance revives the cancelled booking. `it.fails` pins the current
-  // behaviour; it turns red when the accept handler is fixed, and should then become a normal `it`.
-  it.fails("a late acceptance must not revive a cancelled booking (KNOWN DEFECT — handoff)", async () => {
+  // Regression for the late-acceptance revival defect (fixed by the accept guard in routes/partner.ts).
+  it("a late acceptance must not revive a cancelled booking", async () => {
     const id = await seedPaidBooking();
     await offerTo(id, WORKER_A, "Asha Worker");
     await Booking.updateOne({ bookingId: id }, { $set: { status: "CANCELLED" } }); // cancellation committed, offer not yet closed
