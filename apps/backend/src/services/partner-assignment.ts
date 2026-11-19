@@ -34,7 +34,7 @@ export interface AutoAssignResult {
     partnerUid: string;
     name: string;
     phone: string;
-    rating: number;
+    rating: number | null;
     assignedAt: Date;
     distanceKm: number;
     searchRing: string;
@@ -76,7 +76,7 @@ export async function autoAssignPartner(
         partnerUid: booking.assignedPartner.partnerUid,
         name: booking.assignedPartner.name || "Verified Specialist",
         phone: booking.assignedPartner.phone || "",
-        rating: booking.assignedPartner.rating || 4.9,
+        rating: booking.assignedPartner.rating ?? null,
         assignedAt: new Date(),
         distanceKm: 1.2,
         searchRing: "Immediate Area (< 3km)",
@@ -160,7 +160,7 @@ export async function autoAssignPartner(
     return {
       partner: p,
       distanceKm: Math.round(distanceKm * 10) / 10,
-      rating: p.rating ?? 4.9,
+      rating: p.rating ?? null,
     };
   });
 
@@ -174,15 +174,15 @@ export async function autoAssignPartner(
 
   if (ring1.length > 0) {
     // Sort by rating descending, then distance ascending
-    ring1.sort((a, b) => b.rating - a.rating || a.distanceKm - b.distanceKm);
+    ring1.sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0) || a.distanceKm - b.distanceKm);
     selectedCandidate = ring1[0]!;
     searchRing = "Immediate Area (< 3km)";
   } else if (ring2.length > 0) {
-    ring2.sort((a, b) => b.rating - a.rating || a.distanceKm - b.distanceKm);
+    ring2.sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0) || a.distanceKm - b.distanceKm);
     selectedCandidate = ring2[0]!;
     searchRing = "Neighborhood Cluster (3 - 7km)";
   } else if (ring3.length > 0) {
-    ring3.sort((a, b) => b.rating - a.rating || a.distanceKm - b.distanceKm);
+    ring3.sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0) || a.distanceKm - b.distanceKm);
     selectedCandidate = ring3[0]!;
     searchRing = "Expanded Service Range (7 - 15km)";
   } else if (scoredCandidates.length > 0) {
@@ -202,7 +202,7 @@ export async function autoAssignPartner(
     partnerUid: p.uid,
     name: p.fullName,
     phone: p.phone,
-    rating: p.rating ?? 4.9,
+    rating: p.rating ?? null,
     verificationStatus: "APPROVED",
   };
 

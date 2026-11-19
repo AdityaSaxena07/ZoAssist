@@ -109,7 +109,7 @@ const bookingSchema = new Schema(
       partnerUid: { type: String, default: null },
       name: { type: String, default: null },
       phone: { type: String, default: null },
-      rating: { type: Number, default: 4.9 },
+      rating: { type: Number, default: null },
       avatarUrl: { type: String, default: null },
       verificationStatus: { type: String, default: "VERIFIED" },
     },

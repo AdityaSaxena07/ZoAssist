@@ -24,6 +24,7 @@ import { requireAuth, requireRole, requirePartnerAuth, type AuthRequest } from "
 import { getParam } from "../lib/params.js";
 import { addMinutesToTimeString, calculateExtensionPricing, checkPartnerAvailability } from "./bookings.js";
 import { reassignBooking, sweepExpiredOffers } from "../services/partner-assignment.js";
+import { partnerReviewStats } from "../services/partner-metrics.js";
 
 const router = Router();
 
@@ -235,7 +236,7 @@ router.post("/auth/verify-otp", async (req: AuthRequest, res: Response): Promise
           role: "PARTNER",
           verificationStatus: partner.verificationStatus,
           isOnline: partner.isOnline ?? true,
-          rating: partner.rating ?? 4.9,
+          rating: partner.rating ?? null,
           primaryService: partner.primaryService,
         },
         expiresAt: sessionExpiresAt.getTime(),
@@ -892,6 +893,13 @@ router.get("/dashboard", requirePartnerAuth, async (req: AuthRequest, res: Respo
       });
     }
 
+    const reviewStatsMap = await partnerReviewStats([partnerUid]);
+    const revStats = reviewStatsMap.get(partnerUid);
+    const realReviewCount = revStats ? revStats.count : (partner.reviewCount || 0);
+    const realRating = revStats ? revStats.average : (realReviewCount > 0 ? (partner.rating ?? null) : null);
+    const hasEstablishedRating = Boolean(realRating !== null && realReviewCount > 0);
+    const completedBookingsCount = allCompleted.length > 0 ? allCompleted.length : (partner.completedBookings ?? 0);
+
     res.json({
       data: {
         serverNow: now.toISOString(),
@@ -905,9 +913,9 @@ router.get("/dashboard", requirePartnerAuth, async (req: AuthRequest, res: Respo
           skills: partner.skills || [],
           verificationStatus: partner.verificationStatus,
           isOnline,
-          rating: partner.rating ?? 4.9,
-          reviewCount: partner.reviewCount ?? 48,
-          completedBookings: partner.completedBookings ?? allCompleted.length,
+          rating: realRating,
+          reviewCount: realReviewCount,
+          completedBookings: completedBookingsCount,
           lastOnlineAt: partner.lastOnlineAt,
         },
         shift: {
@@ -934,11 +942,12 @@ router.get("/dashboard", requirePartnerAuth, async (req: AuthRequest, res: Respo
           earningsPaise: monthlyEarningsPaise,
         },
         performance: {
-          rating: partner.rating ?? 4.9,
-          reviewCount: partner.reviewCount ?? 48,
-          completedBookings: partner.completedBookings ?? allCompleted.length,
-          completionRate: 98,
-          onTimeRate: 99,
+          rating: realRating,
+          reviewCount: realReviewCount,
+          completedBookings: completedBookingsCount,
+          completionRate: null,
+          onTimeRate: null,
+          hasEstablishedRating,
         },
         recentActivity,
         alerts,

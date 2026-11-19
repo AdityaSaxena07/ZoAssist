@@ -17,6 +17,7 @@ import { autoAssignPartner } from "../services/partner-assignment.js";
 import { PoolCommitment } from "../models/DemandPool.js";
 import { Assignment } from "../models/Assignment.js";
 import { recordCouponRedemption, revertCouponRedemption } from "../services/coupon-engine.js";
+import { syncPartnerReviewMetrics } from "../services/partner-metrics.js";
 
 const router = Router();
 
@@ -978,6 +979,11 @@ router.post("/:bookingId/review", requireAuth, async (req: AuthRequest, res: Res
     },
     { upsert: true, returnDocument: "after" }
   );
+
+  const partnerUid = booking.assignedPartner?.partnerUid;
+  if (partnerUid) {
+    await syncPartnerReviewMetrics(partnerUid).catch(() => {});
+  }
 
   res.status(201).json({ data: review });
 });

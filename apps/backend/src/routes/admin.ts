@@ -27,6 +27,7 @@ import { PartnerPayout } from "../models/Payout.js";
 import { UserProfile } from "../models/UserProfile.js";
 import { SafetyIncident } from "../models/SafetyIncident.js";
 import { autoAssignPartner } from "../services/partner-assignment.js";
+import { partnerReviewStats } from "../services/partner-metrics.js";
 import { DemandPool, PoolCommitment } from "../models/DemandPool.js";
 import { verifyBearerToken } from "../lib/firebase-admin.js";
 import { invalidateSessionCache } from "../middleware/auth.js";
@@ -345,20 +346,6 @@ export function requireAdminPermission(permission: AdminPermission) {
 router.use(requireAdminAuth as any);
 // Fail-closed permission floor for every admin route (see admin-route-policy.ts).
 router.use(enforceAdminRoutePolicy);
-
-/** Real partner ratings, derived from submitted reviews (reviews are keyed by booking). */
-async function partnerReviewStats(partnerUids: string[]): Promise<Map<string, { average: number; count: number }>> {
-  const out = new Map<string, { average: number; count: number }>();
-  if (partnerUids.length === 0) return out;
-  const rows = await Review.aggregate([
-    { $lookup: { from: "bookings", localField: "bookingId", foreignField: "bookingId", as: "b" } },
-    { $unwind: "$b" },
-    { $match: { "b.assignedPartner.partnerUid": { $in: partnerUids } } },
-    { $group: { _id: "$b.assignedPartner.partnerUid", average: { $avg: "$rating" }, count: { $sum: 1 } } },
-  ]);
-  for (const r of rows) out.set(String(r._id), { average: Math.round(r.average * 10) / 10, count: r.count });
-  return out;
-}
 
 /** Start of the current calendar day in India (IST, UTC+05:30) — the marketplace's business day. */
 function startOfIstDay(now = new Date()): Date {
