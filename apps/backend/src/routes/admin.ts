@@ -611,26 +611,567 @@ router.get("/overview", requireAdminPermission("overview:read"), async (_req: Re
   });
 });
 
-// GET /v1/admin/services
-router.get("/services", async (_req: Request, res: Response): Promise<void> => {
+// GET /v1/admin/categories
+router.get("/categories", async (_req: Request, res: Response): Promise<void> => {
   await connectMongo();
-  const services = await ServiceDefinition.find({}).sort({ sortOrder: 1, name: 1 }).lean();
+  const categories = await ServiceCategory.find({}).sort({ sortOrder: 1, displayName: 1 }).lean();
+  res.json({
+    data: categories.map((c) => ({
+      ...c,
+      id: c.slug,
+    })),
+  });
+});
+
+// GET /v1/admin/services
+router.get("/services", async (req: Request, res: Response): Promise<void> => {
+  await connectMongo();
+  const { status, categoryId, search } = req.query as { status?: string; categoryId?: string; search?: string };
+
+  const query: Record<string, unknown> = {};
+  if (categoryId && categoryId !== "ALL") {
+    query["categoryId"] = categoryId;
+  }
+  if (search && typeof search === "string" && search.trim().length > 0) {
+    const term = search.trim();
+    const safeRegex = new RegExp(term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
+    query["$or"] = [{ name: safeRegex }, { slug: safeRegex }, { description: safeRegex }, { categoryId: safeRegex }];
+  }
+
+  const services = await ServiceDefinition.find(query).sort({ sortOrder: 1, name: 1 }).lean();
   const serviceIds = services.map((s) => s.slug);
 
-  const [options, addOns] = await Promise.all([
-    TaskOption.find({ serviceId: { $in: serviceIds } }).lean(),
-    AddOn.find({ serviceId: { $in: serviceIds } }).lean(),
+  const [options, addOns, bookingStats] = await Promise.all([
+    TaskOption.find({ serviceId: { $in: serviceIds } }).sort({ sortOrder: 1, name: 1 }).lean(),
+    AddOn.find({ serviceId: { $in: serviceIds } }).sort({ name: 1 }).lean(),
+    Booking.aggregate([
+      { $unwind: "$items" },
+      { $match: { "items.serviceId": { $in: serviceIds } } },
+      {
+        $group: {
+          _id: "$items.serviceId",
+          totalBookings: { $sum: 1 },
+          activeBookings: {
+            $sum: {
+              $cond: [
+                {
+                  $in: [
+                    "$status",
+                    [
+                      "PENDING_PAYMENT",
+                      "CONFIRMED",
+                      "PARTNER_ASSIGNED",
+                      "PARTNER_EN_ROUTE",
+                      "PARTNER_ARRIVED",
+                      "IN_PROGRESS",
+                    ],
+                  ],
+                },
+                1,
+                0,
+              ],
+            },
+          },
+        },
+      },
+    ]),
   ]);
 
-  const data = services.map((s) => ({
-    ...s,
-    id: s.slug,
-    taskOptions: options.filter((o) => o.serviceId === s.slug),
-    addOns: addOns.filter((a) => a.serviceId === s.slug),
-  }));
+  const statsMap = new Map<string, { totalBookings: number; activeBookings: number }>(
+    bookingStats.map((b) => [String(b._id), { totalBookings: Number(b.totalBookings) || 0, activeBookings: Number(b.activeBookings) || 0 }])
+  );
+
+  let data = services.map((s) => {
+    let opStatus = (s as any).operationalStatus;
+    if (!opStatus) {
+      if ((s as any).isRetired) opStatus = "RETIRED";
+      else if (s.isActive && !s.isDraftOnly) opStatus = "ACTIVE";
+      else if (s.isActive && s.isDraftOnly) opStatus = "DRAFT";
+      else opStatus = "DRAFT";
+    }
+
+    const stats = statsMap.get(s.slug) || { totalBookings: 0, activeBookings: 0 };
+
+    return {
+      ...s,
+      id: s.slug,
+      operationalStatus: opStatus,
+      isCustomerVisible: Boolean(s.isActive),
+      isBookingAvailable: Boolean(s.isActive && !s.isDraftOnly && !(s as any).isRetired),
+      totalBookingsCount: stats.totalBookings,
+      activeBookingsCount: stats.activeBookings,
+      taskOptions: options.filter((o) => o.serviceId === s.slug),
+      addOns: addOns.filter((a) => a.serviceId === s.slug),
+    };
+  });
+
+  if (status && status !== "ALL") {
+    data = data.filter((s) => s.operationalStatus === status.toUpperCase());
+  }
 
   res.json({ data });
 });
+
+// GET /v1/admin/services/:slug/impact
+router.get("/services/:slug/impact", async (req: Request, res: Response): Promise<void> => {
+  await connectMongo();
+  const slug = getParam(req, "slug");
+  const service = await ServiceDefinition.findOne({ slug }).lean();
+  if (!service) {
+    res.status(404).json({ error: "Service not found.", code: "SERVICE_NOT_FOUND" });
+    return;
+  }
+
+  const activeStatuses = [
+    "PENDING_PAYMENT",
+    "CONFIRMED",
+    "PARTNER_ASSIGNED",
+    "PARTNER_EN_ROUTE",
+    "PARTNER_ARRIVED",
+    "IN_PROGRESS",
+  ] as const;
+
+  const [totalBookings, activeBookingsList] = await Promise.all([
+    Booking.countDocuments({ "items.serviceId": slug }),
+    Booking.find({ "items.serviceId": slug, status: { $in: activeStatuses as any } }, { bookingId: 1, status: 1 }).lean(),
+  ]);
+
+  res.json({
+    data: {
+      serviceSlug: slug,
+      serviceName: service.name,
+      totalBookings,
+      activeBookings: activeBookingsList.length,
+      activeBookingIds: activeBookingsList.map((b) => b.bookingId),
+      hasActiveBookings: activeBookingsList.length > 0,
+      canSafelyRetire: true,
+      canHardDelete: totalBookings === 0,
+    },
+  });
+});
+
+// POST /v1/admin/services
+router.post("/services", async (req: Request & { adminUser?: any }, res: Response): Promise<void> => {
+  await connectMongo();
+  const {
+    name,
+    slug: rawSlug,
+    categoryId,
+    description = "",
+    inclusions = [],
+    exclusions = [],
+    imageUrl = null,
+    pricingModel = "FIXED_TASK",
+    unitLabel = "task",
+    badgeEmoji = "✨",
+    scope = "",
+    minUnits = 1,
+    billingIncrementMinutes = 60,
+    baseFeePaise = 0,
+    durationMinutes = 60,
+    sortOrder = 0,
+    supplyInfo = "",
+    cancellationPolicy = "",
+    operationalStatus = "DRAFT",
+  } = req.body;
+
+  if (!name || typeof name !== "string" || !name.trim()) {
+    res.status(400).json({ error: "Service name is required.", code: "INVALID_SERVICE_NAME" });
+    return;
+  }
+  if (!categoryId || typeof categoryId !== "string" || !categoryId.trim()) {
+    res.status(400).json({ error: "Category ID is required.", code: "INVALID_CATEGORY" });
+    return;
+  }
+
+  const generatedSlug = (rawSlug && typeof rawSlug === "string" ? rawSlug.trim() : name.trim())
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+
+  if (!generatedSlug) {
+    res.status(400).json({ error: "Valid service slug could not be determined.", code: "INVALID_SLUG" });
+    return;
+  }
+
+  const existing = await ServiceDefinition.findOne({ slug: generatedSlug }).lean();
+  if (existing) {
+    res.status(409).json({ error: `A service with slug "${generatedSlug}" already exists.`, code: "SLUG_EXISTS" });
+    return;
+  }
+
+  const validStatus = ["DRAFT", "ACTIVE", "PAUSED", "UNAVAILABLE", "RETIRED"].includes(operationalStatus)
+    ? operationalStatus
+    : "DRAFT";
+
+  const isLive = validStatus === "ACTIVE";
+  const isRetired = validStatus === "RETIRED";
+
+  const newService = await ServiceDefinition.create({
+    slug: generatedSlug,
+    categoryId: categoryId.trim(),
+    name: name.trim(),
+    description: typeof description === "string" ? description.trim() : "",
+    inclusions: Array.isArray(inclusions) ? inclusions : [],
+    exclusions: Array.isArray(exclusions) ? exclusions : [],
+    imageUrl: typeof imageUrl === "string" ? imageUrl : null,
+    pricingModel,
+    unitLabel: typeof unitLabel === "string" ? unitLabel.trim() : "task",
+    badgeEmoji: typeof badgeEmoji === "string" ? badgeEmoji : "✨",
+    scope: typeof scope === "string" ? scope.trim() : "",
+    minUnits: typeof minUnits === "number" && minUnits >= 1 ? minUnits : 1,
+    billingIncrementMinutes: typeof billingIncrementMinutes === "number" ? billingIncrementMinutes : 60,
+    baseFeePaise: typeof baseFeePaise === "number" && baseFeePaise >= 0 ? baseFeePaise : 0,
+    durationMinutes: typeof durationMinutes === "number" && durationMinutes > 0 ? durationMinutes : 60,
+    isActive: isLive || validStatus === "DRAFT" || validStatus === "PAUSED" || validStatus === "UNAVAILABLE",
+    isDraftOnly: !isLive,
+    operationalStatus: validStatus,
+    isRetired,
+    retiredAt: isRetired ? new Date() : null,
+    sortOrder: typeof sortOrder === "number" ? sortOrder : 0,
+    supplyInfo: typeof supplyInfo === "string" ? supplyInfo.trim() : "",
+    cancellationPolicy: typeof cancellationPolicy === "string" ? cancellationPolicy.trim() : "",
+  });
+
+  await AuditLog.create({
+    adminUid: req.adminUser?.uid ?? "unknown",
+    adminEmail: req.adminUser?.email ?? null,
+    action: "SERVICE_CREATED",
+    entityType: "SERVICE",
+    entityId: generatedSlug,
+    after: newService.toObject(),
+    ip: req.ip ? String(req.ip) : null,
+  });
+
+  res.status(201).json({
+    data: {
+      ...newService.toObject(),
+      id: generatedSlug,
+      operationalStatus: validStatus,
+      isCustomerVisible: Boolean(newService.isActive),
+      isBookingAvailable: Boolean(newService.isActive && !newService.isDraftOnly && !isRetired),
+      totalBookingsCount: 0,
+      activeBookingsCount: 0,
+      taskOptions: [],
+      addOns: [],
+    },
+  });
+});
+
+// POST /v1/admin/services/:slug/duplicate
+router.post(
+  "/services/:slug/duplicate",
+  async (req: Request & { adminUser?: any }, res: Response): Promise<void> => {
+    await connectMongo();
+    const sourceSlug = getParam(req, "slug");
+    const source = await ServiceDefinition.findOne({ slug: sourceSlug }).lean();
+    if (!source) {
+      res.status(404).json({ error: "Source service not found.", code: "SERVICE_NOT_FOUND" });
+      return;
+    }
+
+    const requestedSlug = req.body.newSlug && typeof req.body.newSlug === "string"
+      ? req.body.newSlug.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "")
+      : "";
+    const newName = req.body.newName && typeof req.body.newName === "string" && req.body.newName.trim()
+      ? req.body.newName.trim()
+      : `${source.name} (Copy)`;
+
+    let targetSlug = requestedSlug;
+    if (!targetSlug) {
+      let candidate = `${sourceSlug}-copy`;
+      let counter = 1;
+      while (await ServiceDefinition.findOne({ slug: candidate }).lean()) {
+        candidate = `${sourceSlug}-copy-${counter++}`;
+      }
+      targetSlug = candidate;
+    } else {
+      const exists = await ServiceDefinition.findOne({ slug: targetSlug }).lean();
+      if (exists) {
+        res.status(409).json({ error: `Service slug "${targetSlug}" already exists.`, code: "SLUG_EXISTS" });
+        return;
+      }
+    }
+
+    const { _id, createdAt, updatedAt, ...rest } = source;
+    const duplicatedService = await ServiceDefinition.create({
+      ...rest,
+      slug: targetSlug,
+      name: newName,
+      isActive: true,
+      isDraftOnly: true,
+      operationalStatus: "DRAFT",
+      isRetired: false,
+      retiredAt: null,
+      retiredReason: null,
+    });
+
+    const [sourceOptions, sourceAddOns] = await Promise.all([
+      TaskOption.find({ serviceId: sourceSlug }).lean(),
+      AddOn.find({ serviceId: sourceSlug }).lean(),
+    ]);
+
+    const clonedOptions = [];
+    for (const opt of sourceOptions) {
+      const { _id: optId, createdAt: c, updatedAt: u, ...optRest } = opt;
+      const createdOpt = await TaskOption.create({
+        ...optRest,
+        serviceId: targetSlug,
+      });
+      clonedOptions.push(createdOpt.toObject());
+    }
+
+    const clonedAddOns = [];
+    for (const add of sourceAddOns) {
+      const { _id: addId, createdAt: c, updatedAt: u, ...addRest } = add;
+      const createdAdd = await AddOn.create({
+        ...addRest,
+        serviceId: targetSlug,
+      });
+      clonedAddOns.push(createdAdd.toObject());
+    }
+
+    await AuditLog.create({
+      adminUid: req.adminUser?.uid ?? "unknown",
+      adminEmail: req.adminUser?.email ?? null,
+      action: "SERVICE_CREATED",
+      entityType: "SERVICE",
+      entityId: targetSlug,
+      details: { sourceSlug, optionsCloned: clonedOptions.length, addOnsCloned: clonedAddOns.length },
+      after: duplicatedService.toObject(),
+      ip: req.ip ? String(req.ip) : null,
+    });
+
+    res.status(201).json({
+      data: {
+        ...duplicatedService.toObject(),
+        id: targetSlug,
+        operationalStatus: "DRAFT",
+        isCustomerVisible: true,
+        isBookingAvailable: false,
+        totalBookingsCount: 0,
+        activeBookingsCount: 0,
+        taskOptions: clonedOptions,
+        addOns: clonedAddOns,
+      },
+    });
+  },
+);
+
+// POST /v1/admin/services/:slug/status
+router.post(
+  "/services/:slug/status",
+  async (req: Request & { adminUser?: any }, res: Response): Promise<void> => {
+    await connectMongo();
+    const slug = getParam(req, "slug");
+    const before = await ServiceDefinition.findOne({ slug }).lean();
+    if (!before) {
+      res.status(404).json({ error: "Service not found.", code: "SERVICE_NOT_FOUND" });
+      return;
+    }
+
+    const { status, reason } = req.body;
+    const allowed = ["DRAFT", "ACTIVE", "PAUSED", "UNAVAILABLE", "RETIRED"];
+    if (!status || !allowed.includes(status)) {
+      res.status(400).json({ error: `Status must be one of: ${allowed.join(", ")}`, code: "INVALID_STATUS" });
+      return;
+    }
+
+    const updateSet: Record<string, unknown> = { operationalStatus: status };
+    if (status === "ACTIVE") {
+      updateSet["isActive"] = true;
+      updateSet["isDraftOnly"] = false;
+      updateSet["isRetired"] = false;
+      updateSet["retiredAt"] = null;
+    } else if (status === "DRAFT" || status === "PAUSED" || status === "UNAVAILABLE") {
+      updateSet["isActive"] = true;
+      updateSet["isDraftOnly"] = true;
+      updateSet["isRetired"] = false;
+      updateSet["retiredAt"] = null;
+    } else if (status === "RETIRED") {
+      updateSet["isActive"] = false;
+      updateSet["isDraftOnly"] = true;
+      updateSet["isRetired"] = true;
+      updateSet["retiredAt"] = new Date();
+      if (reason) updateSet["retiredReason"] = String(reason).trim();
+    }
+
+    const updated = await ServiceDefinition.findOneAndUpdate(
+      { slug },
+      { $set: updateSet },
+      { returnDocument: "after" },
+    ).lean();
+
+    await AuditLog.create({
+      adminUid: req.adminUser?.uid ?? "unknown",
+      adminEmail: req.adminUser?.email ?? null,
+      action: "SERVICE_UPDATED",
+      entityType: "SERVICE",
+      entityId: slug,
+      details: { fromStatus: (before as any).operationalStatus, toStatus: status, reason },
+      before,
+      after: updated,
+      ip: req.ip ? String(req.ip) : null,
+    });
+
+    res.json({
+      data: {
+        ...updated,
+        id: slug,
+        isCustomerVisible: Boolean(updated?.isActive),
+        isBookingAvailable: Boolean(updated?.isActive && !updated?.isDraftOnly && !(updated as any)?.isRetired),
+      },
+    });
+  },
+);
+
+// POST /v1/admin/services/:slug/visibility
+router.post(
+  "/services/:slug/visibility",
+  async (req: Request & { adminUser?: any }, res: Response): Promise<void> => {
+    await connectMongo();
+    const slug = getParam(req, "slug");
+    const before = await ServiceDefinition.findOne({ slug }).lean();
+    if (!before) {
+      res.status(404).json({ error: "Service not found.", code: "SERVICE_NOT_FOUND" });
+      return;
+    }
+
+    const { isVisible } = req.body;
+    if (typeof isVisible !== "boolean") {
+      res.status(400).json({ error: "isVisible must be a boolean.", code: "INVALID_VISIBILITY" });
+      return;
+    }
+
+    const updated = await ServiceDefinition.findOneAndUpdate(
+      { slug },
+      { $set: { isActive: isVisible } },
+      { returnDocument: "after" },
+    ).lean();
+
+    await AuditLog.create({
+      adminUid: req.adminUser?.uid ?? "unknown",
+      adminEmail: req.adminUser?.email ?? null,
+      action: "SERVICE_UPDATED",
+      entityType: "SERVICE",
+      entityId: slug,
+      details: { isVisible },
+      before,
+      after: updated,
+      ip: req.ip ? String(req.ip) : null,
+    });
+
+    res.json({
+      data: {
+        ...updated,
+        id: slug,
+        isCustomerVisible: isVisible,
+        isBookingAvailable: Boolean(isVisible && !updated?.isDraftOnly && !(updated as any)?.isRetired),
+      },
+    });
+  },
+);
+
+// POST /v1/admin/services/:slug/retire
+router.post(
+  "/services/:slug/retire",
+  async (req: Request & { adminUser?: any }, res: Response): Promise<void> => {
+    await connectMongo();
+    const slug = getParam(req, "slug");
+    const before = await ServiceDefinition.findOne({ slug }).lean();
+    if (!before) {
+      res.status(404).json({ error: "Service not found.", code: "SERVICE_NOT_FOUND" });
+      return;
+    }
+
+    const reason = typeof req.body.reason === "string" ? req.body.reason.trim() : "Retired by administrator";
+
+    const updated = await ServiceDefinition.findOneAndUpdate(
+      { slug },
+      {
+        $set: {
+          operationalStatus: "RETIRED",
+          isRetired: true,
+          retiredAt: new Date(),
+          retiredReason: reason,
+          isActive: false,
+          isDraftOnly: true,
+        },
+      },
+      { returnDocument: "after" },
+    ).lean();
+
+    await AuditLog.create({
+      adminUid: req.adminUser?.uid ?? "unknown",
+      adminEmail: req.adminUser?.email ?? null,
+      action: "SERVICE_DEACTIVATED",
+      entityType: "SERVICE",
+      entityId: slug,
+      details: { reason },
+      before,
+      after: updated,
+      ip: req.ip ? String(req.ip) : null,
+    });
+
+    res.json({
+      data: {
+        ...updated,
+        id: slug,
+        isCustomerVisible: false,
+        isBookingAvailable: false,
+      },
+    });
+  },
+);
+
+// POST /v1/admin/services/:slug/restore
+router.post(
+  "/services/:slug/restore",
+  async (req: Request & { adminUser?: any }, res: Response): Promise<void> => {
+    await connectMongo();
+    const slug = getParam(req, "slug");
+    const before = await ServiceDefinition.findOne({ slug }).lean();
+    if (!before) {
+      res.status(404).json({ error: "Service not found.", code: "SERVICE_NOT_FOUND" });
+      return;
+    }
+
+    const updated = await ServiceDefinition.findOneAndUpdate(
+      { slug },
+      {
+        $set: {
+          operationalStatus: "DRAFT",
+          isRetired: false,
+          retiredAt: null,
+          retiredReason: null,
+          isActive: true,
+          isDraftOnly: true,
+        },
+      },
+      { returnDocument: "after" },
+    ).lean();
+
+    await AuditLog.create({
+      adminUid: req.adminUser?.uid ?? "unknown",
+      adminEmail: req.adminUser?.email ?? null,
+      action: "SERVICE_ACTIVATED",
+      entityType: "SERVICE",
+      entityId: slug,
+      before,
+      after: updated,
+      ip: req.ip ? String(req.ip) : null,
+    });
+
+    res.json({
+      data: {
+        ...updated,
+        id: slug,
+        isCustomerVisible: true,
+        isBookingAvailable: false,
+      },
+    });
+  },
+);
 
 // PUT /v1/admin/services/:slug
 router.put("/services/:slug", async (req: Request & { adminUser?: any }, res: Response): Promise<void> => {
@@ -638,7 +1179,7 @@ router.put("/services/:slug", async (req: Request & { adminUser?: any }, res: Re
   const slug = getParam(req, "slug");
   const before = await ServiceDefinition.findOne({ slug }).lean();
   if (!before) {
-    res.status(404).json({ error: "Service not found." });
+    res.status(404).json({ error: "Service not found.", code: "SERVICE_NOT_FOUND" });
     return;
   }
 
@@ -655,8 +1196,13 @@ router.put("/services/:slug", async (req: Request & { adminUser?: any }, res: Re
     "minUnits",
     "billingIncrementMinutes",
     "baseFeePaise",
+    "durationMinutes",
+    "imageUrl",
     "isActive",
     "isDraftOnly",
+    "operationalStatus",
+    "isRetired",
+    "retiredReason",
     "sortOrder",
     "supplyInfo",
     "cancellationPolicy",
@@ -666,6 +1212,37 @@ router.put("/services/:slug", async (req: Request & { adminUser?: any }, res: Re
   for (const field of allowedUpdates) {
     if (field in req.body) {
       updateData[field] = req.body[field];
+    }
+  }
+
+  if (updateData["operationalStatus"]) {
+    const st = String(updateData["operationalStatus"]);
+    if (st === "ACTIVE") {
+      updateData["isActive"] = true;
+      updateData["isDraftOnly"] = false;
+      updateData["isRetired"] = false;
+      updateData["retiredAt"] = null;
+    } else if (st === "DRAFT" || st === "PAUSED" || st === "UNAVAILABLE") {
+      updateData["isActive"] = true;
+      updateData["isDraftOnly"] = true;
+      updateData["isRetired"] = false;
+      updateData["retiredAt"] = null;
+    } else if (st === "RETIRED") {
+      updateData["isActive"] = false;
+      updateData["isDraftOnly"] = true;
+      updateData["isRetired"] = true;
+      updateData["retiredAt"] = new Date();
+    }
+  } else if (updateData["isActive"] !== undefined || updateData["isDraftOnly"] !== undefined) {
+    const nextActive = updateData["isActive"] !== undefined ? Boolean(updateData["isActive"]) : before.isActive;
+    const nextDraft = updateData["isDraftOnly"] !== undefined ? Boolean(updateData["isDraftOnly"]) : before.isDraftOnly;
+    const nextRetired = updateData["isRetired"] !== undefined ? Boolean(updateData["isRetired"]) : (before as any).isRetired;
+    if (nextRetired) {
+      updateData["operationalStatus"] = "RETIRED";
+    } else if (nextActive && !nextDraft) {
+      updateData["operationalStatus"] = "ACTIVE";
+    } else {
+      updateData["operationalStatus"] = "DRAFT";
     }
   }
 
@@ -686,8 +1263,189 @@ router.put("/services/:slug", async (req: Request & { adminUser?: any }, res: Re
     ip: req.ip ? String(req.ip) : null,
   });
 
-  res.json({ data: updated });
+  res.json({
+    data: {
+      ...updated,
+      id: slug,
+      isCustomerVisible: Boolean(updated?.isActive),
+      isBookingAvailable: Boolean(updated?.isActive && !updated?.isDraftOnly && !(updated as any)?.isRetired),
+    },
+  });
 });
+
+// POST /v1/admin/services/:slug/options
+router.post(
+  "/services/:slug/options",
+  async (req: Request & { adminUser?: any }, res: Response): Promise<void> => {
+    await connectMongo();
+    const slug = getParam(req, "slug");
+    const service = await ServiceDefinition.findOne({ slug }).lean();
+    if (!service) {
+      res.status(404).json({ error: "Service not found.", code: "SERVICE_NOT_FOUND" });
+      return;
+    }
+
+    const {
+      name,
+      description = "",
+      unitPaise,
+      optionType = "quantity",
+      minQty = 1,
+      maxQty = 1,
+      durationMinutes = 60,
+      sortOrder = 0,
+      isActive = true,
+    } = req.body;
+
+    if (!name || typeof name !== "string" || !name.trim()) {
+      res.status(400).json({ error: "Option name is required.", code: "INVALID_NAME" });
+      return;
+    }
+    if (typeof unitPaise !== "number" || unitPaise < 0 || !Number.isInteger(unitPaise)) {
+      res.status(400).json({ error: "unitPaise must be a non-negative integer.", code: "INVALID_UNIT_PAISE" });
+      return;
+    }
+
+    const option = await TaskOption.create({
+      serviceId: slug,
+      name: name.trim(),
+      description: typeof description === "string" ? description.trim() : "",
+      unitPaise,
+      optionType: ["size", "quantity", "boolean"].includes(optionType) ? optionType : "quantity",
+      minQty: typeof minQty === "number" && minQty >= 1 ? minQty : 1,
+      maxQty: typeof maxQty === "number" && maxQty >= 1 ? maxQty : 1,
+      durationMinutes: typeof durationMinutes === "number" ? durationMinutes : 60,
+      sortOrder: typeof sortOrder === "number" ? sortOrder : 0,
+      isActive: Boolean(isActive),
+    });
+
+    await AuditLog.create({
+      adminUid: req.adminUser?.uid ?? "unknown",
+      adminEmail: req.adminUser?.email ?? null,
+      action: "SERVICE_PRICING_UPDATED",
+      entityType: "TASK_OPTION",
+      entityId: String(option._id),
+      details: { serviceId: slug },
+      after: option.toObject(),
+      ip: req.ip ? String(req.ip) : null,
+    });
+
+    res.status(201).json({ data: option.toObject() });
+  },
+);
+
+// DELETE /v1/admin/services/:slug/options/:optionId
+router.delete(
+  "/services/:slug/options/:optionId",
+  async (req: Request & { adminUser?: any }, res: Response): Promise<void> => {
+    await connectMongo();
+    const slug = String(req.params["slug"] || "");
+    const optionId = String(req.params["optionId"] || "");
+    const option = await TaskOption.findOne({ _id: optionId, serviceId: slug } as any).lean();
+    if (!option) {
+      res.status(404).json({ error: "Option not found.", code: "OPTION_NOT_FOUND" });
+      return;
+    }
+
+    const bookingCount = await Booking.countDocuments({ "items.taskOptionId": optionId });
+    if (bookingCount > 0) {
+      await TaskOption.findByIdAndUpdate(optionId, { $set: { isActive: false } });
+    } else {
+      await TaskOption.findByIdAndDelete(optionId);
+    }
+
+    await AuditLog.create({
+      adminUid: req.adminUser?.uid ?? "unknown",
+      adminEmail: req.adminUser?.email ?? null,
+      action: "SERVICE_PRICING_UPDATED",
+      entityType: "TASK_OPTION",
+      entityId: String(optionId),
+      details: { serviceId: slug, softDeactivated: bookingCount > 0 },
+      ip: req.ip ? String(req.ip) : null,
+    });
+
+    res.json({ data: { success: true, optionId, softDeactivated: bookingCount > 0 } });
+  },
+);
+
+// POST /v1/admin/services/:slug/addons
+router.post(
+  "/services/:slug/addons",
+  async (req: Request & { adminUser?: any }, res: Response): Promise<void> => {
+    await connectMongo();
+    const slug = getParam(req, "slug");
+    const service = await ServiceDefinition.findOne({ slug }).lean();
+    if (!service) {
+      res.status(404).json({ error: "Service not found.", code: "SERVICE_NOT_FOUND" });
+      return;
+    }
+
+    const { name, description = "", unitPaise, isActive = true } = req.body;
+    if (!name || typeof name !== "string" || !name.trim()) {
+      res.status(400).json({ error: "Add-on name is required.", code: "INVALID_NAME" });
+      return;
+    }
+    if (typeof unitPaise !== "number" || unitPaise < 0 || !Number.isInteger(unitPaise)) {
+      res.status(400).json({ error: "unitPaise must be a non-negative integer.", code: "INVALID_UNIT_PAISE" });
+      return;
+    }
+
+    const addOn = await AddOn.create({
+      serviceId: slug,
+      name: name.trim(),
+      description: typeof description === "string" ? description.trim() : "",
+      unitPaise,
+      isActive: Boolean(isActive),
+    });
+
+    await AuditLog.create({
+      adminUid: req.adminUser?.uid ?? "unknown",
+      adminEmail: req.adminUser?.email ?? null,
+      action: "SERVICE_PRICING_UPDATED",
+      entityType: "TASK_OPTION",
+      entityId: String(addOn._id),
+      details: { serviceId: slug },
+      after: addOn.toObject(),
+      ip: req.ip ? String(req.ip) : null,
+    });
+
+    res.status(201).json({ data: addOn.toObject() });
+  },
+);
+
+// DELETE /v1/admin/services/:slug/addons/:addonId
+router.delete(
+  "/services/:slug/addons/:addonId",
+  async (req: Request & { adminUser?: any }, res: Response): Promise<void> => {
+    await connectMongo();
+    const slug = String(req.params["slug"] || "");
+    const addonId = String(req.params["addonId"] || "");
+    const addOn = await AddOn.findOne({ _id: addonId, serviceId: slug } as any).lean();
+    if (!addOn) {
+      res.status(404).json({ error: "Add-on not found.", code: "ADDON_NOT_FOUND" });
+      return;
+    }
+
+    const bookingCount = await Booking.countDocuments({ "items.addOns.id": addonId });
+    if (bookingCount > 0) {
+      await AddOn.findByIdAndUpdate(addonId, { $set: { isActive: false } });
+    } else {
+      await AddOn.findByIdAndDelete(addonId);
+    }
+
+    await AuditLog.create({
+      adminUid: req.adminUser?.uid ?? "unknown",
+      adminEmail: req.adminUser?.email ?? null,
+      action: "SERVICE_PRICING_UPDATED",
+      entityType: "TASK_OPTION",
+      entityId: String(addonId),
+      details: { serviceId: slug, softDeactivated: bookingCount > 0 },
+      ip: req.ip ? String(req.ip) : null,
+    });
+
+    res.json({ data: { success: true, addonId, softDeactivated: bookingCount > 0 } });
+  },
+);
 
 // PUT /v1/admin/services/:slug/options/:optionId
 router.put(

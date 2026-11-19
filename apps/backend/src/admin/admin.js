@@ -469,7 +469,7 @@ function updateDrawer(token, bodyFrag, footFrag, subtitle) {
  * Form dialog layered above any open drawer. onSubmit(values) may throw; the dialog then stays
  * open and shows the message. Submission is guarded against double submission.
  */
-function openDialog({ title, body, submitLabel = "Save", tone = "primary", wide = false, onSubmit }) {
+function openDialog({ title, body, submitLabel = "Save", tone = "primary", wide = false, tabs = null, onSubmit }) {
   const root = document.getElementById("overlay-root");
   const existing = document.getElementById("dialog-layer");
   if (existing) existing.remove();
@@ -479,15 +479,31 @@ function openDialog({ title, body, submitLabel = "Save", tone = "primary", wide 
   const layer = document.createElement("div");
   layer.className = "dialog-layer";
   layer.id = "dialog-layer";
+  const wideClass = wide === "max-wide" ? " max-wide" : wide === "x-wide" ? " x-wide" : wide ? " wide" : "";
+  const tabsFrag = Array.isArray(tabs) && tabs.length > 0
+    ? h`<div class="dialog-tabs">${tabs.map((t, idx) => h`<button type="button" class="dialog-tab${idx === 0 ? " is-active" : ""}" ${act("dialogTab", t.id)}>${t.label}</button>`)}</div>`
+    : "";
   setHtml(layer, h`<div class="scrim" data-action="closeDialog"></div>
-    <form class="dialog${wide ? " wide" : ""}" role="dialog" aria-modal="true" aria-labelledby="dialog-title" data-submit-action="dialogSubmit" novalidate>
+    <form class="dialog${wideClass}" role="dialog" aria-modal="true" aria-labelledby="dialog-title" data-submit-action="dialogSubmit" novalidate>
       <div class="dialog-head"><h2 id="dialog-title">${title}</h2><button class="btn btn-ghost btn-icon" type="button" data-action="closeDialog" aria-label="Close">${icon("x")}</button></div>
+      ${tabsFrag}
       <div class="dialog-body">${body}<div class="notice" data-tone="bad" id="dialog-error" role="alert" hidden></div></div>
       <div class="dialog-foot"><button class="btn" type="button" data-action="closeDialog">Cancel</button><button class="btn btn-${tone}" type="submit" id="dialog-submit">${submitLabel}</button></div>
     </form>`);
   root.appendChild(layer);
   const first = layer.querySelector("input:not([type=hidden]):not([disabled]), select, textarea");
   (first || layer.querySelector("#dialog-submit")).focus();
+}
+function dialogTab(tabId) {
+  const dialog = document.querySelector(".dialog");
+  if (!dialog) return;
+  dialog.querySelectorAll(".dialog-tab").forEach((tab) => {
+    const isCurrent = tab.getAttribute("data-args") === JSON.stringify([tabId]);
+    tab.classList.toggle("is-active", isCurrent);
+  });
+  dialog.querySelectorAll(".tab-panel").forEach((panel) => {
+    panel.hidden = panel.dataset.tab !== tabId;
+  });
 }
 function closeDialog() {
   const layer = document.getElementById("dialog-layer");
@@ -502,6 +518,7 @@ async function dialogSubmit(form) {
   const errBox = form.querySelector("#dialog-error");
   const values = {};
   new FormData(form).forEach((v, k) => { values[k] = typeof v === "string" ? v.trim() : v; });
+  form.querySelectorAll("select:not([multiple])").forEach((sel) => { values[sel.name] = sel.value; });
   form.querySelectorAll("input[type=checkbox]").forEach((c) => { values[c.name] = c.checked; });
   form.dataset.busy = "true";
   submit.classList.add("is-busy");
@@ -587,6 +604,12 @@ const ROUTES = [
 ];
 const router = { current: null, view: null, seq: 0 };
 const navCounts = {};
+const collapsedNavGroups = new Set();
+function toggleNavGroup(name) {
+  if (collapsedNavGroups.has(name)) collapsedNavGroups.delete(name);
+  else collapsedNavGroups.add(name);
+  renderNav();
+}
 
 function renderNav() {
   const groups = [];
@@ -596,8 +619,24 @@ function renderNav() {
     if (!g) { g = { name: r.group, items: [] }; groups.push(g); }
     g.items.push(r);
   }
-  setHtml(document.getElementById("nav"), h`${groups.map((g) => h`<div><div class="nav-group-label">${g.name}</div>${g.items.map((r) => h`
-    <button class="nav-item" type="button" ${act("navigate", r.id)}${router.current === r.id ? raw(' aria-current="page"') : ""}>${icon(r.icon)}<span class="truncate">${r.title}</span>${navCounts[r.id] ? h`<span class="count" title="Needs attention">${num(navCounts[r.id])}</span>` : ""}</button>`)}</div>`)}`);
+  setHtml(document.getElementById("nav"), h`${groups.map((g) => {
+    if (router.current && g.items.some((x) => x.id === router.current)) {
+      collapsedNavGroups.delete(g.name);
+    }
+    const isCollapsed = collapsedNavGroups.has(g.name);
+    return h`<div class="nav-group">
+      <button class="nav-group-btn" type="button" ${act("toggleNavGroup", g.name)} aria-expanded="${String(!isCollapsed)}">
+        <span>${g.name}</span>
+        ${icon("chevron-down", "icon")}
+      </button>
+      <div class="nav-group-items"${isCollapsed ? raw(" hidden") : ""}>
+        ${g.items.map((r) => h`
+          <button class="nav-item" type="button" ${act("navigate", r.id)}${router.current === r.id ? raw(' aria-current="page"') : ""}>
+            ${icon(r.icon)}<span class="truncate">${r.title}</span>${navCounts[r.id] ? h`<span class="count" title="Needs attention">${num(navCounts[r.id])}</span>` : ""}
+          </button>`)}
+      </div>
+    </div>`;
+  })}`);
 }
 function setNavCount(id, n) {
   const next = n > 0 ? n : 0;
@@ -1301,59 +1340,713 @@ function ticketTriage(ticketId, status, note, bookingId) {
 /* Service catalogue ----------------------------------------------------------- */
 VIEWS.catalogue = {
   services: [],
+  bundles: [],
+  categories: [],
+  state: {
+    search: "",
+    categoryId: "ALL",
+    status: "ALL",
+    availability: "ALL",
+    sortBy: "name",
+    sortOrder: "asc",
+    page: 1,
+    limit: 25,
+  },
   mount(el) {
-    setHtml(el, h`<div class="view"><div class="page-head"><div><p>Bookable services and bundles. Prices per task option are edited in Pricing & Availability.</p></div><div class="page-actions"><span class="sync-note" data-sync-note>Loading…</span></div></div>
-      <div class="card">${cardHead("Services", "Live services are bookable in the customer app")}<div id="ct-services">${stateLoading(6)}</div></div>
-      <div class="card">${cardHead("Bundles", "Multi-service packages shown on the customer home screen")}<div id="ct-bundles">${stateLoading(3)}</div></div></div>`);
+    const s = this.state;
+    const catOptions = [["ALL", "All categories"], ...(this.categories || []).map((c) => [c.id || c.name, c.name || c.id])];
+    const statusOptions = [
+      ["ALL", "All statuses"],
+      ["ACTIVE", "Active"],
+      ["DRAFT", "Draft"],
+      ["PAUSED", "Paused"],
+      ["UNAVAILABLE", "Unavailable"],
+      ["RETIRED", "Retired"],
+    ];
+    const availOptions = [
+      ["ALL", "All availability"],
+      ["BOOKABLE", "Bookable now"],
+      ["COMING_SOON", "Coming soon (Draft)"],
+      ["HIDDEN", "Hidden from app"],
+    ];
+    const sortOptions = [
+      ["name:asc", "Name (A → Z)"],
+      ["name:desc", "Name (Z → A)"],
+      ["price:asc", "Starting price (low → high)"],
+      ["price:desc", "Starting price (high → low)"],
+      ["activeBookings:desc", "Active bookings (high → low)"],
+      ["totalBookings:desc", "Total bookings (high → low)"],
+    ];
+    const currentSort = `${s.sortBy}:${s.sortOrder}`;
+
+    setHtml(el, h`<div class="view">
+      <div class="page-head">
+        <div>
+          <h2>Service Catalogue</h2>
+          <p>Marketplace operations control: service lifecycle, pricing models, options, add-ons, and bundles.</p>
+        </div>
+        <div class="page-actions">
+          ${btn("Add service", "serviceCreate", [], { tone: "primary", icon: "plus", perm: "catalogue:write" })}
+          <span class="sync-note" data-sync-note>Loading…</span>
+        </div>
+      </div>
+
+      <div class="kpis" id="ct-kpis">
+        ${kpiSkeletons(4)}
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h2 class="card-title">Services</h2>
+            <p class="card-sub">Active services accept bookings; draft or paused services remain in preview or coming-soon state.</p>
+          </div>
+          <div class="page-actions">
+            ${btn("Refresh", "refreshView", [], { size: "sm" })}
+          </div>
+        </div>
+
+        <div class="toolbar">
+          ${searchBox("catalogueSearch", s.search, "Search services by name, slug or description…")}
+          ${selectEl("catalogueCategory", s.categoryId, catOptions, "Filter by category")}
+          ${selectEl("catalogueStatus", s.status, statusOptions, "Filter by status")}
+          ${selectEl("catalogueAvailability", s.availability, availOptions, "Filter by availability")}
+          ${selectEl("catalogueSort", currentSort, sortOptions, "Sort services")}
+        </div>
+
+        <div id="ct-services">${stateLoading(6)}</div>
+        <div id="ct-services-pager"></div>
+      </div>
+
+      <div class="card">
+        ${cardHead("Bundles", "Multi-service packages shown on the customer home screen")}
+        <div id="ct-bundles">${stateLoading(3)}</div>
+      </div>
+    </div>`);
   },
   showError: viewErrorHandler(["ct-services", "ct-bundles"]),
   async load({ seq }) {
-    const [s, b] = await Promise.all([GET("/v1/admin/services"), GET("/v1/admin/bundles")]);
+    const [s, b, c] = await Promise.all([
+      GET("/v1/admin/services"),
+      GET("/v1/admin/bundles"),
+      GET("/v1/admin/categories").catch(() => ({ data: [] })),
+    ]);
     if (!current(seq)) return;
     this.services = s.data || [];
+    this.bundles = b.data || [];
+    this.categories = c.data || [];
+    this.render();
+  },
+  render() {
     const fromPrice = (svc) => {
+      if (isNum(svc.basePricePaise)) return Number(svc.basePricePaise);
       const prices = (svc.taskOptions || []).map((o) => o.unitPaise).filter(isNum);
-      return prices.length ? Math.min(...prices) : null;
+      return prices.length ? Math.min(...prices) : 0;
     };
-    setHtml(document.getElementById("ct-services"), table([
-      { label: "Service", render: (x) => cell(`${x.badgeEmoji ? x.badgeEmoji + " " : ""}${x.name}`, x.slug) },
-      { label: "Category", render: (x) => h`<span class="small">${label(x.categoryId)}</span>` },
-      { label: "Pricing", render: (x) => h`<span class="small">${label(x.pricingModel)}</span>${x.unitLabel ? h`<div class="cell-sub">per ${x.unitLabel}</div>` : ""}` },
-      { label: "Options", align: "right", render: (x) => num((x.taskOptions || []).length) },
-      { label: "From", align: "right", render: (x) => h`<span class="num">${inr(fromPrice(x))}</span>` },
-      { label: "Status", render: (x) => x.isActive && !x.isDraftOnly ? h`<span class="badge" data-tone="ok">Live</span>` : h`<span class="badge">Draft</span>` },
-      { label: "", align: "right", render: (x) => btn("Configure", "serviceEdit", [x.slug], { size: "sm", perm: "catalogue:write" }) },
-    ], this.services, { empty: stateEmpty("No services configured", "") }));
-    setHtml(document.getElementById("ct-bundles"), table([
-      { label: "Bundle", render: (x) => cell(x.name, x.description) },
-      { label: "Services", render: (x) => h`<span class="small">${(x.serviceIds || []).join(", ") || DASH}</span>` },
-      { label: "Price", align: "right", render: (x) => h`<span class="num">${inr(x.pricePaise)}</span>` },
-      { label: "Badge", render: (x) => x.badgeText ? h`<span class="badge plain">${x.badgeText}</span>` : DASH },
-      { label: "Status", render: (x) => x.isActive ? h`<span class="badge" data-tone="ok">Live</span>` : h`<span class="badge">Inactive</span>` },
-      { label: "", align: "right", render: (x) => btn(x.isActive ? "Deactivate" : "Activate", "bundleToggle", [String(x._id), !x.isActive, x.name], { size: "sm", perm: "catalogue:write" }) },
-    ], b.data || [], { empty: stateEmpty("No bundles configured", "") }));
+
+    const totalCount = this.services.length;
+    const activeCount = this.services.filter((x) => (x.operationalStatus === "ACTIVE" || (!x.operationalStatus && x.isActive && !x.isDraftOnly)) && !x.isRetired).length;
+    const draftCount = this.services.filter((x) => x.operationalStatus === "DRAFT" || x.operationalStatus === "PAUSED" || (x.isDraftOnly && !x.isRetired)).length;
+    const retiredCount = this.services.filter((x) => x.operationalStatus === "RETIRED" || x.isRetired).length;
+
+    const kpiEl = document.getElementById("ct-kpis");
+    if (kpiEl) {
+      setHtml(kpiEl, h`
+        ${kpi("Total services", num(totalCount), "All configured catalogue services")}
+        ${kpi("Active & bookable", num(activeCount), "Taking customer orders", { tone: "ok" })}
+        ${kpi("Draft / paused", num(draftCount), "Offline or preview only", { tone: "warn" })}
+        ${kpi("Retired", num(retiredCount), "Historical retention only", { tone: "neutral" })}
+      `);
+    }
+
+    const catSelect = document.querySelector('select[data-change-action="catalogueCategory"]');
+    if (catSelect && catSelect.options.length <= 1 && this.categories.length > 0) {
+      const currentVal = this.state.categoryId;
+      const opts = [["ALL", "All categories"], ...this.categories.map((c) => [c.id || c.name, c.name || c.id])];
+      setHtml(catSelect, h`${opts.map(([v, t]) => h`<option value="${v}"${v === currentVal ? raw(" selected") : ""}>${t}</option>`)}`);
+    }
+
+    const q = (this.state.search || "").toLowerCase();
+    let filtered = this.services.filter((x) => {
+      if (q) {
+        const matchesName = x.name && x.name.toLowerCase().includes(q);
+        const matchesSlug = x.slug && x.slug.toLowerCase().includes(q);
+        const matchesDesc = x.description && x.description.toLowerCase().includes(q);
+        if (!matchesName && !matchesSlug && !matchesDesc) return false;
+      }
+      if (this.state.categoryId !== "ALL" && x.categoryId !== this.state.categoryId) {
+        return false;
+      }
+      const op = x.operationalStatus || (x.isRetired ? "RETIRED" : x.isActive && !x.isDraftOnly ? "ACTIVE" : "DRAFT");
+      if (this.state.status !== "ALL" && op !== this.state.status) {
+        return false;
+      }
+      if (this.state.availability === "BOOKABLE") {
+        if (!x.isActive || x.isDraftOnly || x.isRetired || op !== "ACTIVE") return false;
+      } else if (this.state.availability === "COMING_SOON") {
+        if (!x.isDraftOnly || x.isRetired) return false;
+      } else if (this.state.availability === "HIDDEN") {
+        if (x.isActive) return false;
+      }
+      return true;
+    });
+
+    filtered.sort((a, b) => {
+      let cmp = 0;
+      if (this.state.sortBy === "name") {
+        cmp = String(a.name || "").localeCompare(String(b.name || ""));
+      } else if (this.state.sortBy === "price") {
+        cmp = fromPrice(a) - fromPrice(b);
+      } else if (this.state.sortBy === "activeBookings") {
+        cmp = (a.activeBookingsCount || 0) - (b.activeBookingsCount || 0);
+      } else if (this.state.sortBy === "totalBookings") {
+        cmp = (a.totalBookingsCount || 0) - (b.totalBookingsCount || 0);
+      }
+      return this.state.sortOrder === "desc" ? -cmp : cmp;
+    });
+
+    const total = filtered.length;
+    const page = this.state.page || 1;
+    const limit = this.state.limit || 25;
+    const totalPages = Math.max(1, Math.ceil(total / limit));
+    const safePage = Math.min(page, totalPages);
+    const fromIdx = (safePage - 1) * limit;
+    const paged = filtered.slice(fromIdx, fromIdx + limit);
+
+    const ctServices = document.getElementById("ct-services");
+    if (ctServices) {
+      setHtml(ctServices, table([
+        {
+          label: "Service",
+          render: (x) => {
+            const emoji = x.badgeEmoji ? x.badgeEmoji + " " : "";
+            const dur = x.durationMinutes ? `${x.durationMinutes} min` : "60 min";
+            return h`<div>
+              <div class="strong">${emoji}${x.name}</div>
+              <div class="small muted mono">${x.slug} · ${dur}</div>
+              ${x.scope ? h`<div class="small muted">${x.scope}</div>` : ""}
+            </div>`;
+          },
+        },
+        {
+          label: "Category",
+          render: (x) => h`<span class="badge plain">${label(x.categoryId || "General")}</span>`,
+        },
+        {
+          label: "Pricing",
+          render: (x) => {
+            const model = label(x.pricingModel || "FIXED_TASK");
+            const unit = x.unitLabel ? ` / ${x.unitLabel}` : "";
+            const minP = fromPrice(x);
+            return h`<div>
+              <div class="small strong">${model}${unit}</div>
+              <div class="small muted">From <span class="num">${inr(minP)}</span></div>
+            </div>`;
+          },
+        },
+        {
+          label: "Status",
+          render: (x) => {
+            const op = x.operationalStatus || (x.isRetired ? "RETIRED" : x.isActive && !x.isDraftOnly ? "ACTIVE" : "DRAFT");
+            const tones = { ACTIVE: "ok", DRAFT: "warn", PAUSED: "warn", UNAVAILABLE: "bad", RETIRED: "neutral" };
+            return h`<span class="badge" data-tone="${tones[op] || "neutral"}">${label(op)}</span>`;
+          },
+        },
+        {
+          label: "Visibility",
+          render: (x) => {
+            if (x.isRetired) return h`<span class="badge plain">Withdrawn</span>`;
+            return x.isActive
+              ? h`<span class="badge" data-tone="ok">Visible</span>`
+              : h`<span class="badge" data-tone="neutral">Hidden</span>`;
+          },
+        },
+        {
+          label: "Booking",
+          render: (x) => {
+            if (x.isRetired) return h`<span class="small muted">Retired</span>`;
+            if (x.isDraftOnly) return h`<span class="badge" data-tone="warn">Coming Soon</span>`;
+            if (!x.isActive) return h`<span class="small muted">Unavailable</span>`;
+            return h`<span class="badge" data-tone="ok">Bookable</span>`;
+          },
+        },
+        {
+          label: "Activity",
+          align: "right",
+          render: (x) => h`<div>
+            <div class="small strong num">${num(x.activeBookingsCount || 0)} active</div>
+            <div class="small muted num">${num(x.totalBookingsCount || 0)} total</div>
+          </div>`,
+        },
+        {
+          label: "Actions",
+          align: "right",
+          render: (x) => {
+            const isRet = Boolean(x.isRetired || x.operationalStatus === "RETIRED");
+            const op = x.operationalStatus || (isRet ? "RETIRED" : x.isActive && !x.isDraftOnly ? "ACTIVE" : "DRAFT");
+            return h`<div class="btns right">
+              ${btn("Configure", "serviceEdit", [x.slug], { size: "sm", perm: "catalogue:write" })}
+              ${btn("Options", "serviceOptionsDrawer", [x.slug], { size: "sm", perm: "catalogue:read" })}
+              ${op === "ACTIVE"
+                ? btn("Pause", "serviceSetStatus", [x.slug, "PAUSED"], { size: "sm", tone: "warn", perm: "catalogue:write" })
+                : op === "PAUSED" || op === "UNAVAILABLE"
+                ? btn("Activate", "serviceSetStatus", [x.slug, "ACTIVE"], { size: "sm", tone: "ok", perm: "catalogue:write" })
+                : op === "DRAFT"
+                ? btn("Activate", "serviceSetStatus", [x.slug, "ACTIVE"], { size: "sm", tone: "primary", perm: "catalogue:write" })
+                : btn("Restore", "serviceRestore", [x.slug, x.name], { size: "sm", tone: "info", perm: "catalogue:write" })}
+              ${btn("Duplicate", "serviceDuplicateDialog", [x.slug, x.name], { size: "sm", perm: "catalogue:write" })}
+              ${!isRet ? btn("Retire", "serviceRetireDialog", [x.slug, x.name], { size: "sm", tone: "bad", perm: "catalogue:write" }) : ""}
+            </div>`;
+          },
+        },
+      ], paged, { empty: stateEmpty("No services match the criteria", "Try adjusting your search terms or filters.") }));
+    }
+
+    const pagerEl = document.getElementById("ct-services-pager");
+    if (pagerEl) {
+      setHtml(pagerEl, pager({ total, page: safePage, limit, totalPages }, "cataloguePage"));
+    }
+
+    const ctBundles = document.getElementById("ct-bundles");
+    if (ctBundles) {
+      setHtml(ctBundles, table([
+        { label: "Bundle", render: (x) => cell(x.name, x.description) },
+        { label: "Services", render: (x) => h`<span class="small">${(x.serviceIds || []).join(", ") || DASH}</span>` },
+        { label: "Price", align: "right", render: (x) => h`<span class="num">${inr(x.pricePaise)}</span>` },
+        { label: "Badge", render: (x) => x.badgeText ? h`<span class="badge plain">${x.badgeText}</span>` : DASH },
+        { label: "Status", render: (x) => x.isActive ? h`<span class="badge" data-tone="ok">Live</span>` : h`<span class="badge">Inactive</span>` },
+        { label: "", align: "right", render: (x) => btn(x.isActive ? "Deactivate" : "Activate", "bundleToggle", [String(x._id), !x.isActive, x.name], { size: "sm", perm: "catalogue:write" }) },
+      ], this.bundles, { empty: stateEmpty("No bundles configured", "") }));
+    }
   },
 };
+
+function serviceCreate() {
+  const catOptions = [
+    ["cleaning", "Cleaning"],
+    ["electrical", "Electrical"],
+    ["plumbing", "Plumbing"],
+    ["appliance", "Appliance Repair"],
+    ["painting", "Painting"],
+    ["carpentry", "Carpentry"],
+    ["pest-control", "Pest Control"],
+    ["general", "General Maintenance"],
+  ];
+  openDialog({
+    title: "Add New Service",
+    submitLabel: "Create Service",
+    tone: "primary",
+    wide: "x-wide",
+    tabs: [
+      { id: "general", label: "1. General Information" },
+      { id: "pricing", label: "2. Pricing & Units" },
+      { id: "lifecycle", label: "3. Status & Visibility" },
+    ],
+    body: h`
+      <div class="tab-panel is-active" data-tab="general">
+        <div class="form-grid">
+          ${field("Service name", inputEl("name", "", { required: true, placeholder: "e.g. Deep Home Cleaning" }), "Customer-facing service title", true)}
+          ${field("Unique identifier (slug)", inputEl("slug", "", { required: true, placeholder: "e.g. deep-home-cleaning" }), "URL-safe lowercase identifier, cannot be changed later")}
+          ${field("Category", selectField("categoryId", "cleaning", catOptions))}
+          ${field("Badge Emoji", inputEl("badgeEmoji", "✨", { placeholder: "e.g. 🧹, ⚡, 🔧" }))}
+          ${field("Duration (minutes)", inputEl("durationMinutes", "60", { type: "number", min: 15, step: 15 }), "Estimated service completion time")}
+          ${field("Scope / summary", inputEl("scope", "", { placeholder: "e.g. Complete sanitization of 2-3 BHK flats" }), "One-line summary displayed on listings", true)}
+          ${field("Detailed description", h`<textarea class="textarea" name="description" maxlength="1500" placeholder="Describe inclusions, service guarantees, and fulfillment process…"></textarea>`, "", true)}
+        </div>
+      </div>
+      <div class="tab-panel" data-tab="pricing" hidden>
+        <div class="form-grid">
+          ${field("Pricing model", selectField("pricingModel", "FIXED_TASK", [
+            ["FIXED_TASK", "Fixed price per task"],
+            ["HOURLY", "Hourly rate"],
+            ["QUANTITY_UNIT", "Per-unit quantity"],
+            ["HYBRID", "Base fee + add-on units"],
+          ]))}
+          ${field("Unit label", inputEl("unitLabel", "service", { placeholder: "e.g. task, hour, room, appliance" }), "Displayed as per <unit>")}
+          ${field("Base starting price (₹)", inputEl("basePrice", "499.00", { placeholder: "499.00" }), "Displayed starting price in customer app")}
+        </div>
+        <p class="small muted mt-3">Individual task option prices and add-ons can be customized in the service options drawer once created.</p>
+      </div>
+      <div class="tab-panel" data-tab="lifecycle" hidden>
+        <div class="form-grid">
+          ${field("Operational status", selectField("operationalStatus", "DRAFT", [
+            ["DRAFT", "Draft — Under configuration, not bookable"],
+            ["ACTIVE", "Active — Operationally ready for fulfillment"],
+            ["PAUSED", "Paused — Temporarily halted"],
+            ["UNAVAILABLE", "Unavailable — Out of worker capacity"],
+          ]))}
+          <div class="span-2">
+            ${checkField("isActive", false, "Customer Visibility", "When checked, this service appears in category listings in the customer mobile app.")}
+          </div>
+          <div class="span-2">
+            ${checkField("isDraftOnly", true, "Coming Soon / Draft-only mode", "When checked, customers see 'Coming Soon' and cannot proceed to checkout.")}
+          </div>
+        </div>
+      </div>
+    `,
+    onSubmit: async (v) => {
+      if (!v.name || !v.name.trim()) throw invalid("Service name is required.");
+      const slug = (v.slug || "").trim().toLowerCase();
+      if (!slug || !/^[a-z0-9-]+$/.test(slug)) throw invalid("Slug must contain only lowercase letters, numbers, and hyphens.");
+      const durationMinutes = intField(v.durationMinutes || 60, "Duration in minutes", { min: 1, max: 1440 });
+      const basePricePaise = rupeesToPaise(v.basePrice || "0", "Base price");
+
+      await POST("/v1/admin/services", {
+        name: v.name.trim(),
+        slug,
+        categoryId: v.categoryId || "general",
+        badgeEmoji: v.badgeEmoji || "",
+        scope: v.scope || "",
+        durationMinutes,
+        description: v.description || "",
+        pricingModel: v.pricingModel || "FIXED_TASK",
+        unitLabel: v.unitLabel || "task",
+        basePricePaise,
+        operationalStatus: v.operationalStatus || "DRAFT",
+        isActive: Boolean(v.isActive),
+        isDraftOnly: Boolean(v.isDraftOnly),
+      });
+
+      toast(`Service "${v.name}" created successfully.`);
+      load(VIEWS.catalogue, { silent: true });
+    },
+  });
+}
+
 function serviceEdit(slug) {
   const s = VIEWS.catalogue.services.find((x) => x.slug === slug);
   if (!s) return;
+
+  const catOptions = [
+    ["cleaning", "Cleaning"],
+    ["electrical", "Electrical"],
+    ["plumbing", "Plumbing"],
+    ["appliance", "Appliance Repair"],
+    ["painting", "Painting"],
+    ["carpentry", "Carpentry"],
+    ["pest-control", "Pest Control"],
+    ["general", "General Maintenance"],
+  ];
+  if (s.categoryId && !catOptions.some(([val]) => val === s.categoryId)) {
+    catOptions.unshift([s.categoryId, label(s.categoryId)]);
+  }
+
+  const isLive = Boolean(s.isActive && !s.isDraftOnly);
+  const opStatus = s.operationalStatus || (s.isRetired ? "RETIRED" : isLive ? "ACTIVE" : "DRAFT");
+
   openDialog({
     title: `Configure ${s.name}`,
     submitLabel: "Save",
-    body: h`<div class="form-grid">${field("Service name", inputEl("name", s.name, { required: true }), "", true)}
-      ${field("Pricing model", selectField("pricingModel", s.pricingModel, [["FIXED_TASK", "Fixed price per task"], ["HOURLY", "Hourly"], ["QUANTITY_UNIT", "Per unit"], ["HYBRID", "Base fee + units"]]))}
-      ${field("Unit label", inputEl("unitLabel", s.unitLabel || "", { placeholder: "task, hour, garment" }))}
-      ${field("Scope", inputEl("scope", s.scope || ""), "Short line shown under the service name", true)}
-      ${field("Description", h`<textarea class="textarea" name="description" maxlength="1000">${s.description || ""}</textarea>`, "", true)}
-      <div class="span-2">${checkField("live", s.isActive && !s.isDraftOnly, "Live and bookable", "Turn off to show the service as coming soon without accepting bookings.")}</div></div>`,
+    wide: "x-wide",
+    tabs: [
+      { id: "general", label: "1. Details & Scope" },
+      { id: "pricing", label: "2. Pricing Model" },
+      { id: "lifecycle", label: "3. Status & Visibility" },
+      { id: "options", label: "4. Options & Logistics" },
+    ],
+    body: h`
+      <div class="tab-panel is-active" data-tab="general">
+        <div class="form-grid">
+          ${field("Service name", inputEl("name", s.name, { required: true }), "Customer-facing title", true)}
+          ${s.categoryId !== undefined ? field("Category", selectField("categoryId", s.categoryId || "cleaning", catOptions)) : ""}
+          ${s.badgeEmoji !== undefined ? field("Badge Emoji", inputEl("badgeEmoji", s.badgeEmoji || "✨", { placeholder: "e.g. 🧹, ⚡, 🔧" })) : ""}
+          ${s.durationMinutes !== undefined ? field("Duration (minutes)", inputEl("durationMinutes", String(s.durationMinutes || 60), { type: "number", min: 15, step: 15 }), "Estimated fulfillment time") : ""}
+          ${field("Scope", inputEl("scope", s.scope || ""), "Short line shown under the service name", true)}
+          ${field("Description", h`<textarea class="textarea" name="description" maxlength="1500">${s.description || ""}</textarea>`, "", true)}
+        </div>
+      </div>
+      <div class="tab-panel" data-tab="pricing" hidden>
+        <div class="form-grid">
+          ${field("Pricing model", selectField("pricingModel", s.pricingModel || "FIXED_TASK", [
+            ["FIXED_TASK", "Fixed price per task"],
+            ["HOURLY", "Hourly rate"],
+            ["QUANTITY_UNIT", "Per-unit quantity"],
+            ["HYBRID", "Base fee + add-on units"],
+          ]))}
+          ${field("Unit label", inputEl("unitLabel", s.unitLabel || "", { placeholder: "task, hour, garment" }))}
+        </div>
+      </div>
+      <div class="tab-panel" data-tab="lifecycle" hidden>
+        <div class="form-grid">
+          <div class="span-2">
+            ${checkField("live", isLive, "Live and bookable", "Turn off to show the service as coming soon without accepting bookings.")}
+          </div>
+          ${s.operationalStatus !== undefined ? field("Operational status", selectField("operationalStatus", opStatus, [
+            ["DRAFT", "Draft — Under setup, not bookable"],
+            ["ACTIVE", "Active — Live and accepting customer bookings"],
+            ["PAUSED", "Paused — Temporarily halted"],
+            ["UNAVAILABLE", "Unavailable — Out of capacity"],
+            ["RETIRED", "Retired — Discontinued, historical retention only"],
+          ]), "Lifecycle status controls dispatch and operations", true) : ""}
+        </div>
+      </div>
+      <div class="tab-panel" data-tab="options" hidden>
+        <p class="small muted">This service currently has <strong>${num((s.taskOptions || []).length)}</strong> task option(s) and <strong>${num((s.addOns || []).length)}</strong> add-on(s).</p>
+        <div class="mt-3">
+          ${btn("Open Options & Add-ons Manager", "serviceOptionsDrawer", [s.slug], { tone: "primary", icon: "layers" })}
+        </div>
+      </div>
+    `,
     onSubmit: async (v) => {
       if (!v.name) throw invalid("Service name is required.");
-      await PUT(`/v1/admin/services/${enc(slug)}`, { name: v.name, pricingModel: v.pricingModel, unitLabel: v.unitLabel, scope: v.scope, description: v.description, isActive: v.live, isDraftOnly: !v.live });
+      const live = Boolean(v.live);
+      const payload = {
+        name: v.name,
+        pricingModel: v.pricingModel,
+        unitLabel: v.unitLabel,
+        scope: v.scope,
+        description: v.description,
+        isActive: live,
+        isDraftOnly: !live,
+      };
+      if (s.categoryId !== undefined && v.categoryId && v.categoryId !== s.categoryId) payload.categoryId = v.categoryId;
+      if (s.badgeEmoji !== undefined && v.badgeEmoji && v.badgeEmoji !== s.badgeEmoji) payload.badgeEmoji = v.badgeEmoji;
+      if (s.durationMinutes !== undefined && v.durationMinutes && Number(v.durationMinutes) !== s.durationMinutes) payload.durationMinutes = intField(v.durationMinutes, "Duration in minutes");
+      if (s.operationalStatus !== undefined && v.operationalStatus && v.operationalStatus !== s.operationalStatus) payload.operationalStatus = v.operationalStatus;
+
+      await PUT(`/v1/admin/services/${enc(slug)}`, payload);
       toast(`Saved ${v.name}.`);
       load(VIEWS.catalogue, { silent: true });
     },
   });
 }
+
+function serviceDuplicateDialog(slug, name) {
+  openDialog({
+    title: `Duplicate ${name}`,
+    submitLabel: "Duplicate Service",
+    body: h`
+      <div class="form-grid">
+        ${field("Source service", h`<input class="input" value="${name} (${slug})" disabled>`, "", true)}
+        ${field("New service name", inputEl("newName", `${name} (Copy)`, { required: true }), "", true)}
+        ${field("New unique slug", inputEl("newSlug", `${slug}-copy`, { required: true }), "Must be lowercase alphanumeric and dashes", true)}
+      </div>
+      <p class="small muted mt-2">All task options and add-on structures will be duplicated into a new DRAFT service.</p>
+    `,
+    onSubmit: async (v) => {
+      if (!v.newName || !v.newName.trim()) throw invalid("New service name is required.");
+      const newSlug = (v.newSlug || "").trim().toLowerCase();
+      if (!newSlug || !/^[a-z0-9-]+$/.test(newSlug)) throw invalid("New slug must contain only lowercase letters, numbers, and hyphens.");
+
+      await POST(`/v1/admin/services/${enc(slug)}/duplicate`, {
+        newName: v.newName.trim(),
+        newSlug,
+      });
+
+      toast(`Duplicated "${name}" to "${v.newName}".`);
+      load(VIEWS.catalogue, { silent: true });
+    },
+  });
+}
+
+async function serviceRetireDialog(slug, name) {
+  let impact = { activeBookingsCount: 0, historicalBookingsCount: 0, hasActiveBookings: false };
+  try {
+    const res = await GET(`/v1/admin/services/${enc(slug)}/impact`);
+    if (res && res.data) impact = res.data;
+  } catch {
+    // If endpoint is not reachable, fallback gracefully
+  }
+
+  const activeCount = impact.activeBookingsCount || 0;
+  const histCount = impact.historicalBookingsCount || 0;
+
+  openDialog({
+    title: `Retire Service · ${name}`,
+    submitLabel: "Confirm Retirement",
+    tone: "bad",
+    body: h`
+      <div>
+        ${activeCount > 0
+          ? notice("alert", `${activeCount} Active Booking${activeCount > 1 ? "s" : ""} In Progress`, `Retiring this service will withdraw it from new customer quotes and discoverability. ${histCount} historical booking record${histCount === 1 ? "" : "s"} will be permanently preserved. Ongoing and dispatch bookings will continue normally.`)
+          : notice("info", "Safe Service Retirement", `No active bookings in progress. ${histCount} historical booking record${histCount === 1 ? "" : "s"} will be permanently preserved.`)}
+        <p class="small muted mt-3">Soft-retirement ensures existing invoices, customer history, and worker payouts are never orphaned or deleted.</p>
+        <div class="field mt-3">
+          <label class="label" for="dlg-retire-reason">Retirement reason <span class="required">*</span></label>
+          <textarea class="textarea" id="dlg-retire-reason" name="reason" maxlength="300" placeholder="e.g. Replaced by bundle, provider discontinued, seasonality" required></textarea>
+          <span class="hint">Recorded in the administrative audit log.</span>
+        </div>
+      </div>
+    `,
+    onSubmit: async (v) => {
+      if (!v.reason || !v.reason.trim()) throw invalid("Retirement reason is required.");
+      await POST(`/v1/admin/services/${enc(slug)}/retire`, { reason: v.reason.trim() });
+      toast(`Retired "${name}". Historical records preserved.`);
+      load(VIEWS.catalogue, { silent: true });
+    },
+  });
+}
+
+function serviceRestore(slug, name) {
+  confirmAction({
+    title: `Restore ${name}`,
+    message: `Restore retired service "${name}" back to Draft status? It will appear in the catalogue and can be configured before publishing.`,
+    confirmLabel: "Restore to Draft",
+    tone: "primary",
+    onConfirm: async () => {
+      await POST(`/v1/admin/services/${enc(slug)}/restore`, {});
+      toast(`Restored "${name}" to Draft.`);
+      load(VIEWS.catalogue, { silent: true });
+    },
+  });
+}
+
+async function serviceSetStatus(slug, status) {
+  await POST(`/v1/admin/services/${enc(slug)}/status`, { operationalStatus: status });
+  toast(`Service status set to ${label(status)}.`);
+  load(VIEWS.catalogue, { silent: true });
+}
+
+async function serviceToggleVisibility(slug, isVisible) {
+  await POST(`/v1/admin/services/${enc(slug)}/visibility`, { isVisible });
+  toast(`Customer visibility ${isVisible ? "enabled" : "disabled"}.`);
+  load(VIEWS.catalogue, { silent: true });
+}
+
+async function serviceOptionsDrawer(slug) {
+  const token = openDrawer("Task Options & Add-ons", `Loading ${slug}…`, stateLoading(4));
+  try {
+    const res = await GET(`/v1/admin/services`);
+    const services = res.data || [];
+    const svc = services.find((x) => x.slug === slug);
+    if (!svc) {
+      updateDrawer(token, stateEmpty("Service not found", ""));
+      return;
+    }
+
+    const options = svc.taskOptions || [];
+    const addons = svc.addOns || [];
+
+    const bodyFrag = h`
+      <div class="drawer-section">
+        <div class="card-head">
+          <div>
+            <h3 class="card-title">Task Options</h3>
+            <p class="card-sub">Selectable scope variants during customer booking</p>
+          </div>
+          ${btn("Add Option", "serviceAddOptionDialog", [slug], { size: "sm", tone: "primary", icon: "plus", perm: "catalogue:write" })}
+        </div>
+        ${table([
+          { label: "Option", render: (o) => cell(o.name || o.label, o.description || "") },
+          { label: "Duration", render: (o) => isNum(o.durationMinutes) ? `${o.durationMinutes} min` : "60 min" },
+          { label: "Price", align: "right", render: (o) => h`<span class="num">${inr(o.unitPaise)}</span>` },
+          { label: "", align: "right", render: (o) => btn("Remove", "serviceDeleteOption", [slug, String(o._id), o.name || o.label || "option"], { size: "sm", tone: "bad", perm: "catalogue:write" }) },
+        ], options, { empty: stateEmpty("No task options", "Add at least one option so customers can select a scope.") })}
+      </div>
+
+      <div class="drawer-section mt-4">
+        <div class="card-head">
+          <div>
+            <h3 class="card-title">Add-ons</h3>
+            <p class="card-sub">Optional accessories or extra services</p>
+          </div>
+          ${btn("Add Add-on", "serviceAddAddonDialog", [slug], { size: "sm", tone: "primary", icon: "plus", perm: "catalogue:write" })}
+        </div>
+        ${table([
+          { label: "Add-on", render: (a) => cell(a.name || a.label, a.description || "") },
+          { label: "Price", align: "right", render: (a) => h`<span class="num">${inr(a.unitPaise)}</span>` },
+          { label: "", align: "right", render: (a) => btn("Remove", "serviceDeleteAddon", [slug, String(a._id), a.name || a.label || "add-on"], { size: "sm", tone: "bad", perm: "catalogue:write" }) },
+        ], addons, { empty: stateEmpty("No add-ons configured", "Add optional services like cleaning supplies or express delivery.") })}
+      </div>
+    `;
+
+    const footFrag = h`<div class="btns right">${btn("Configure service details", "serviceEdit", [slug], { size: "sm" })}</div>`;
+
+    updateDrawer(token, bodyFrag, footFrag, `${svc.name} (${svc.slug})`);
+  } catch (err) {
+    updateDrawer(token, stateError(err));
+  }
+}
+
+function serviceAddOptionDialog(slug) {
+  openDialog({
+    title: "Add Task Option",
+    submitLabel: "Add Option",
+    body: h`
+      <div class="form-grid">
+        ${field("Option name", inputEl("name", "", { required: true, placeholder: "e.g. Standard 2 BHK Cleaning" }), "", true)}
+        ${field("Price (₹)", inputEl("price", "299.00", { required: true, placeholder: "299.00" }))}
+        ${field("Duration (minutes)", inputEl("durationMinutes", "60", { type: "number", min: 15, step: 15 }), "Estimated duration")}
+        ${field("Description", inputEl("description", "", { placeholder: "e.g. Living room, 2 bedrooms, kitchen, 2 bathrooms" }), "", true)}
+      </div>
+    `,
+    onSubmit: async (v) => {
+      if (!v.name || !v.name.trim()) throw invalid("Option name is required.");
+      const unitPaise = rupeesToPaise(v.price, "Price", { allowZero: false });
+      const durationMinutes = intField(v.durationMinutes || 60, "Duration in minutes", { min: 1, max: 1440 });
+
+      await POST(`/v1/admin/services/${enc(slug)}/options`, {
+        name: v.name.trim(),
+        description: v.description || "",
+        unitPaise,
+        durationMinutes,
+      });
+
+      toast(`Added task option "${v.name}".`);
+      serviceOptionsDrawer(slug);
+      load(VIEWS.catalogue, { silent: true });
+    },
+  });
+}
+
+function serviceDeleteOption(slug, optionId, name) {
+  confirmAction({
+    title: `Remove task option`,
+    message: `Remove "${name}"? If bookings reference this option, it will be deactivated rather than deleted to protect historical records.`,
+    confirmLabel: "Remove",
+    tone: "bad",
+    onConfirm: async () => {
+      await DEL(`/v1/admin/services/${enc(slug)}/options/${enc(optionId)}`);
+      toast(`Option "${name}" removed.`);
+      serviceOptionsDrawer(slug);
+      load(VIEWS.catalogue, { silent: true });
+    },
+  });
+}
+
+function serviceAddAddonDialog(slug) {
+  openDialog({
+    title: "Add Add-on",
+    submitLabel: "Add Add-on",
+    body: h`
+      <div class="form-grid">
+        ${field("Add-on name", inputEl("name", "", { required: true, placeholder: "e.g. Eco-friendly cleaning products" }), "", true)}
+        ${field("Price (₹)", inputEl("price", "99.00", { required: true, placeholder: "99.00" }))}
+        ${field("Description", inputEl("description", "", { placeholder: "e.g. Chemical-free herbal disinfectants" }), "", true)}
+      </div>
+    `,
+    onSubmit: async (v) => {
+      if (!v.name || !v.name.trim()) throw invalid("Add-on name is required.");
+      const unitPaise = rupeesToPaise(v.price, "Price", { allowZero: false });
+
+      await POST(`/v1/admin/services/${enc(slug)}/addons`, {
+        name: v.name.trim(),
+        description: v.description || "",
+        unitPaise,
+      });
+
+      toast(`Added add-on "${v.name}".`);
+      serviceOptionsDrawer(slug);
+      load(VIEWS.catalogue, { silent: true });
+    },
+  });
+}
+
+function serviceDeleteAddon(slug, addonId, name) {
+  confirmAction({
+    title: `Remove add-on`,
+    message: `Remove "${name}"? If bookings reference this add-on, it will be deactivated rather than deleted to protect historical records.`,
+    confirmLabel: "Remove",
+    tone: "bad",
+    onConfirm: async () => {
+      await DEL(`/v1/admin/services/${enc(slug)}/addons/${enc(addonId)}`);
+      toast(`Add-on "${name}" removed.`);
+      serviceOptionsDrawer(slug);
+      load(VIEWS.catalogue, { silent: true });
+    },
+  });
+}
+
 function bundleToggle(id, isActive, name) {
   confirmAction({
     title: `${isActive ? "Activate" : "Deactivate"} bundle`,
@@ -2054,6 +2747,8 @@ const ACTIONS = Object.freeze({
   toggleTheme: () => toggleTheme(),
   openNav: () => openNav(),
   closeNav: () => closeNav(),
+  toggleNavGroup: (_el, name) => toggleNavGroup(name),
+  dialogTab: (_el, tabId) => dialogTab(tabId),
   // Bookings & dispatch
   openBooking: (_el, id) => openBooking(id),
   bookingStatus: (_el, status) => setState(VIEWS.bookings, { status, page: 1 }),
@@ -2083,7 +2778,19 @@ const ACTIONS = Object.freeze({
   ticketTriage: (_el, id, status, note, bookingId) => ticketTriage(id, status, note, bookingId),
   ticketOpenBooking: (_el, id) => { closeDialog(); openBooking(id); },
   // Catalogue, pricing, plans, areas
+  serviceCreate: () => serviceCreate(),
   serviceEdit: (_el, slug) => serviceEdit(slug),
+  serviceDuplicateDialog: (_el, slug, name) => serviceDuplicateDialog(slug, name),
+  serviceRetireDialog: (_el, slug, name) => serviceRetireDialog(slug, name),
+  serviceRestore: (_el, slug, name) => serviceRestore(slug, name),
+  serviceSetStatus: (_el, slug, status) => serviceSetStatus(slug, status),
+  serviceToggleVisibility: (_el, slug, isVisible) => serviceToggleVisibility(slug, isVisible),
+  serviceOptionsDrawer: (_el, slug) => serviceOptionsDrawer(slug),
+  serviceAddOptionDialog: (_el, slug) => serviceAddOptionDialog(slug),
+  serviceDeleteOption: (_el, slug, id, name) => serviceDeleteOption(slug, id, name),
+  serviceAddAddonDialog: (_el, slug) => serviceAddAddonDialog(slug),
+  serviceDeleteAddon: (_el, slug, id, name) => serviceDeleteAddon(slug, id, name),
+  cataloguePage: (_el, page) => setState(VIEWS.catalogue, { page }),
   bundleToggle: (_el, id, active, name) => bundleToggle(id, active, name),
   planCreate: () => planCreate(),
   areaCreate: () => areaCreate(),
@@ -2113,6 +2820,7 @@ const ACTIONS = Object.freeze({
 
 const INPUT_ACTIONS = Object.freeze({
   bookingSearch: (el) => setState(VIEWS.bookings, { search: el.value.trim().slice(0, 80), page: 1 }, true),
+  catalogueSearch: (el) => setState(VIEWS.catalogue, { search: el.value.trim().slice(0, 80), page: 1 }, true),
   customerSearch: (el) => setState(VIEWS.customers, { search: el.value.trim().slice(0, 80), page: 1 }, true),
   partnerSearch: (el) => setState(VIEWS.partners, { search: el.value.trim().slice(0, 80), page: 1 }, true),
 });
@@ -2120,6 +2828,10 @@ const INPUT_ACTIONS = Object.freeze({
 const CHANGE_ACTIONS = Object.freeze({
   bookingStatus: (el) => setState(VIEWS.bookings, { status: el.value, page: 1 }),
   bookingPayment: (el) => setState(VIEWS.bookings, { paymentStatus: el.value, page: 1 }),
+  catalogueCategory: (el) => setState(VIEWS.catalogue, { categoryId: el.value, page: 1 }),
+  catalogueStatus: (el) => setState(VIEWS.catalogue, { status: el.value, page: 1 }),
+  catalogueAvailability: (el) => setState(VIEWS.catalogue, { availability: el.value, page: 1 }),
+  catalogueSort: (el) => { const [sortBy, sortOrder] = el.value.split(":"); setState(VIEWS.catalogue, { sortBy, sortOrder, page: 1 }); },
   partnerStatus: (el) => setState(VIEWS.partners, { status: el.value, page: 1 }),
   auditAction: (el) => setState(VIEWS.audit, { action: el.value, page: 1 }),
   pricingService: (el) => { VIEWS.pricing.slug = el.value; VIEWS.pricing.render(); },

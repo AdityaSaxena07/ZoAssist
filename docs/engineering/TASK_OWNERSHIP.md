@@ -50,6 +50,7 @@ Effective immediately, to ensure zero collisions, zero accidental rollbacks, and
 
 | Task ID | Task Description | Accountable Owner | Status | Handoff / Dependencies |
 |---|---|---|---|---|
+| **TSK-ADM-OPS** | Admin Operations Control & Service Catalogue Enhancement | Antigravity | **DONE** | Complete service lifecycle (draft/active/paused/unavailable/retired), safe retirement impact check, multi-tab modal, options drawer, collapsible nav (88/88 admin tests PASS). |
 | **TSK-066** | Marketplace Synchronization Workflows | Antigravity | **DONE** (`0a6b2fd`) | Completed 5 sync workflows across customer, worker, and admin (15/15 tests PASS). |
 | **TSK-B1** | Doorstep Address Privacy Masking | Antigravity | **DONE** (`2735d99`) | Strips flat/house & instructions on `/v1/partner/jobs/:bookingId` until `ARRIVED`. |
 | **TSK-B2** | Server Time Reference (`serverNow`) | Antigravity | **DONE** (`2735d99`) | Exposed on `/v1/partner/dashboard` and `/v1/partner/jobs/:bookingId`. |

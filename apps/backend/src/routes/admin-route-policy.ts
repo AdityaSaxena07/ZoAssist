@@ -31,10 +31,22 @@ export const ADMIN_ROUTE_RULES: readonly AdminRouteRule[] = Object.freeze([
 
   // Catalogue & pricing
   { method: "GET", path: "/services", permission: "catalogue:read" },
+  { method: "POST", path: "/services", permission: "catalogue:write" },
+  { method: "GET", path: "/services/:slug/impact", permission: "catalogue:read" },
+  { method: "POST", path: "/services/:slug/duplicate", permission: "catalogue:write" },
+  { method: "POST", path: "/services/:slug/status", permission: "catalogue:write" },
+  { method: "POST", path: "/services/:slug/visibility", permission: "catalogue:write" },
+  { method: "POST", path: "/services/:slug/retire", permission: "catalogue:write" },
+  { method: "POST", path: "/services/:slug/restore", permission: "catalogue:write" },
   { method: "PUT", path: "/services/:slug", permission: "catalogue:write" },
+  { method: "POST", path: "/services/:slug/options", permission: "catalogue:write" },
   { method: "PUT", path: "/services/:slug/options/:optionId", permission: "catalogue:write" },
+  { method: "DELETE", path: "/services/:slug/options/:optionId", permission: "catalogue:write" },
+  { method: "POST", path: "/services/:slug/addons", permission: "catalogue:write" },
   { method: "PUT", path: "/services/:slug/addons/:addonId", permission: "catalogue:write" },
+  { method: "DELETE", path: "/services/:slug/addons/:addonId", permission: "catalogue:write" },
   { method: "PUT", path: "/services/:slug/pricing", permission: "catalogue:write" },
+  { method: "GET", path: "/categories", permission: "catalogue:read" },
   { method: "GET", path: "/bundles", permission: "catalogue:read" },
   { method: "PUT", path: "/bundles/:bundleId", permission: "catalogue:write" },
 
