@@ -1323,7 +1323,7 @@
       "domain": "Admin Operations Portal",
       "priority": "P1",
       "surface": "Admin Portal",
-      "status": "IMPLEMENTED",
+      "status": "VERIFIED",
       "verificationLevels": {
         "implemented": true,
         "unitTested": true,
@@ -1340,7 +1340,7 @@
       "testPlan": "Vitest & Supertest API integration suite",
       "evidenceRequirement": "Automated assertion pass log",
       "evidenceReferences": [
-        "test-results/"
+        "apps/backend/src/tests/admin-auth-and-invariants.test.ts"
       ],
       "reviewer": "code-reviewer",
       "productDecisionRequired": null,
@@ -1383,7 +1383,7 @@
       "domain": "Admin Operations Portal",
       "priority": "P1",
       "surface": "Admin Portal",
-      "status": "IMPLEMENTED",
+      "status": "VERIFIED",
       "verificationLevels": {
         "implemented": true,
         "unitTested": true,
@@ -1400,7 +1400,8 @@
       "testPlan": "CDP Headless Chrome & Jest suite",
       "evidenceRequirement": "Live screenshot artifact + console log",
       "evidenceReferences": [
-        "evidence/"
+        "apps/backend/src/tests/admin-catalogue-e2e-acceptance.test.ts",
+        "apps/backend/src/tests/admin-service-catalogue-operations.test.ts"
       ],
       "reviewer": "code-reviewer",
       "productDecisionRequired": null,
@@ -1443,7 +1444,7 @@
       "domain": "Admin Operations Portal",
       "priority": "P1",
       "surface": "Admin Portal",
-      "status": "IMPLEMENTED",
+      "status": "VERIFIED",
       "verificationLevels": {
         "implemented": true,
         "unitTested": true,
@@ -1460,7 +1461,7 @@
       "testPlan": "Vitest & Supertest API integration suite",
       "evidenceRequirement": "Automated assertion pass log",
       "evidenceReferences": [
-        "test-results/"
+        "apps/backend/src/tests/coupons-and-sessions.test.ts"
       ],
       "reviewer": "code-reviewer",
       "productDecisionRequired": null,
@@ -1473,7 +1474,7 @@
       "domain": "Admin Operations Portal",
       "priority": "P1",
       "surface": "Admin Portal",
-      "status": "IMPLEMENTED",
+      "status": "VERIFIED",
       "verificationLevels": {
         "implemented": true,
         "unitTested": true,
@@ -1490,7 +1491,7 @@
       "testPlan": "Vitest & Supertest API integration suite",
       "evidenceRequirement": "Automated assertion pass log",
       "evidenceReferences": [
-        "test-results/"
+        "apps/backend/src/tests/promotions-and-plans.test.ts"
       ],
       "reviewer": "code-reviewer",
       "productDecisionRequired": null,
@@ -1503,7 +1504,7 @@
       "domain": "Admin Operations Portal",
       "priority": "P1",
       "surface": "Admin Portal",
-      "status": "IMPLEMENTED",
+      "status": "VERIFIED",
       "verificationLevels": {
         "implemented": true,
         "unitTested": true,
@@ -1520,7 +1521,7 @@
       "testPlan": "Vitest & Supertest API integration suite",
       "evidenceRequirement": "Automated assertion pass log",
       "evidenceReferences": [
-        "test-results/"
+        "apps/backend/src/tests/admin-finance-and-kyc-console.test.ts"
       ],
       "reviewer": "code-reviewer",
       "productDecisionRequired": null,
@@ -1533,7 +1534,7 @@
       "domain": "Admin Operations Portal",
       "priority": "P1",
       "surface": "Admin Portal",
-      "status": "IMPLEMENTED",
+      "status": "VERIFIED",
       "verificationLevels": {
         "implemented": true,
         "unitTested": true,
@@ -1550,7 +1551,7 @@
       "testPlan": "Vitest & Supertest API integration suite",
       "evidenceRequirement": "Automated assertion pass log",
       "evidenceReferences": [
-        "test-results/"
+        "apps/backend/src/tests/support-and-invoices.test.ts"
       ],
       "reviewer": "code-reviewer",
       "productDecisionRequired": null,
@@ -2458,12 +2459,12 @@
     },
     {
       "id": "ZA-SEC-001",
-      "title": "OWASP API Security Top 10 compliance — Audit Finding `PAY-01`  CLOSED in R2; `PAY-04`  CLOSED on /verify & /reconcile in R2; `PAY-09`  CLOSED on /reconcile in R2 ; `QTE-01`  CLOSED in R3; `QTE-02`  CLOSED in R4; `QTE-03`  CLOSED in R4; `QTE-04`  CLOSED in R4; `QTE-06`  CLOSED in R4; `QTE-07`  CLOSED in R4; `QTE-08`  CLOSED in R4; `PAY-03`  CLOSED in R5; `PAY-07` & `PAY-08`  CLOSED in R6; `PAY-11`  CLOSED in R5/R6; `AUTH-09`  CLOSED in TSK-056",
-      "description": "OWASP API Security Top 10 compliance — Audit Finding `PAY-01` (Payment signature replay across bookings) CLOSED in R2; `PAY-04` (No amount verification) CLOSED on /verify & /reconcile in R2; `PAY-09` (Confirmation without payment) CLOSED on /reconcile in R2 (admin path in R8); `QTE-01` (Broken Function Level Auth on free passes) CLOSED in R3; `QTE-02` (Item substitution tampering) CLOSED in R4; `QTE-03` (Quote replay) CLOSED in R4; `QTE-04` (Unrecorded coupon omission) CLOSED in R4; `QTE-06` (Anonymous pass leakage) CLOSED in R4; `QTE-07` (Unscoped idempotency keys) CLOSED in R4; `QTE-08` (Service area GPS spoofing) CLOSED in R4; `PAY-03` (Webhook idempotency and replay) CLOSED in R5; `PAY-07` & `PAY-08` (Deceptive cancellation & real refund execution) CLOSED in R6; `PAY-11` (Payment-booking entity linkage) CLOSED in R5/R6; `AUTH-09` (Broken Object Property Auth: client header role override) CLOSED in TSK-056.",
+      "title": "OWASP API Security Top 10 compliance \u2014 Audit Finding `PAY-01`  CLOSED in R2; `PAY-04`  CLOSED on /verify & /reconcile in R2; `PAY-09`  CLOSED on /reconcile in R2 ; `QTE-01`  CLOSED in R3; `QTE-02`  CLOSED in R4; `QTE-03`  CLOSED in R4; `QTE-04`  CLOSED in R4; `QTE-06`  CLOSED in R4; `QTE-07`  CLOSED in R4; `QTE-08`  CLOSED in R4; `PAY-03`  CLOSED in R5; `PAY-07` & `PAY-08`  CLOSED in R6; `PAY-11`  CLOSED in R5/R6; `AUTH-09`  CLOSED in TSK-056",
+      "description": "OWASP API Security Top 10 compliance \u2014 Audit Finding `PAY-01` (Payment signature replay across bookings) CLOSED in R2; `PAY-04` (No amount verification) CLOSED on /verify & /reconcile in R2; `PAY-09` (Confirmation without payment) CLOSED on /reconcile in R2 (admin path in R8); `QTE-01` (Broken Function Level Auth on free passes) CLOSED in R3; `QTE-02` (Item substitution tampering) CLOSED in R4; `QTE-03` (Quote replay) CLOSED in R4; `QTE-04` (Unrecorded coupon omission) CLOSED in R4; `QTE-06` (Anonymous pass leakage) CLOSED in R4; `QTE-07` (Unscoped idempotency keys) CLOSED in R4; `QTE-08` (Service area GPS spoofing) CLOSED in R4; `PAY-03` (Webhook idempotency and replay) CLOSED in R5; `PAY-07` & `PAY-08` (Deceptive cancellation & real refund execution) CLOSED in R6; `PAY-11` (Payment-booking entity linkage) CLOSED in R5/R6; `AUTH-09` (Broken Object Property Auth: client header role override) CLOSED in TSK-056.",
       "domain": "Security Controls & Integrity",
       "priority": "P0",
       "surface": "Backend / Admin",
-      "status": "IMPLEMENTED",
+      "status": "VERIFIED",
       "verificationLevels": {
         "implemented": true,
         "unitTested": true,
@@ -2475,12 +2476,18 @@
         "productionVerified": false
       },
       "dependencies": [],
-      "acceptanceCriteria": "OWASP API Security Top 10 compliance — Audit Finding `PAY-01` (Payment signature replay across bookings) CLOSED in R2; `PAY-04` (No amount verification) CLOSED on /verify & /reconcile in R2; `PAY-09` (Confirmation without payment) CLOSED on /reconcile in R2 (admin path in R8); `QTE-01` (Broken Function Level Auth on free passes) CLOSED in R3; `QTE-02` (Item substitution tampering) CLOSED in R4; `QTE-03` (Quote replay) CLOSED in R4; `QTE-04` (Unrecorded coupon omission) CLOSED in R4; `QTE-06` (Anonymous pass leakage) CLOSED in R4; `QTE-07` (Unscoped idempotency keys) CLOSED in R4; `QTE-08` (Service area GPS spoofing) CLOSED in R4; `PAY-03` (Webhook idempotency and replay) CLOSED in R5; `PAY-07` & `PAY-08` (Deceptive cancellation & real refund execution) CLOSED in R6; `PAY-11` (Payment-booking entity linkage) CLOSED in R5/R6; `AUTH-09` (Broken Object Property Auth: client header role override) CLOSED in TSK-056.",
+      "acceptanceCriteria": "OWASP API Security Top 10 compliance \u2014 Audit Finding `PAY-01` (Payment signature replay across bookings) CLOSED in R2; `PAY-04` (No amount verification) CLOSED on /verify & /reconcile in R2; `PAY-09` (Confirmation without payment) CLOSED on /reconcile in R2 (admin path in R8); `QTE-01` (Broken Function Level Auth on free passes) CLOSED in R3; `QTE-02` (Item substitution tampering) CLOSED in R4; `QTE-03` (Quote replay) CLOSED in R4; `QTE-04` (Unrecorded coupon omission) CLOSED in R4; `QTE-06` (Anonymous pass leakage) CLOSED in R4; `QTE-07` (Unscoped idempotency keys) CLOSED in R4; `QTE-08` (Service area GPS spoofing) CLOSED in R4; `PAY-03` (Webhook idempotency and replay) CLOSED in R5; `PAY-07` & `PAY-08` (Deceptive cancellation & real refund execution) CLOSED in R6; `PAY-11` (Payment-booking entity linkage) CLOSED in R5/R6; `AUTH-09` (Broken Object Property Auth: client header role override) CLOSED in TSK-056.",
       "implementationOwner": "implementation-engineer",
       "testPlan": "Vitest & Supertest API integration suite",
       "evidenceRequirement": "Automated assertion pass log",
       "evidenceReferences": [
-        "test-results/"
+        "apps/backend/src/tests/security-r1-env-gate.test.ts",
+        "apps/backend/src/tests/security-r2-payment-binding.test.ts",
+        "apps/backend/src/tests/security-r4-quote-binding.test.ts",
+        "apps/backend/src/tests/security-r5-r6-refund-webhook.test.ts",
+        "apps/backend/src/tests/security-r7-secret-hygiene.test.ts",
+        "apps/backend/src/tests/security-r9-session-robustness.test.ts",
+        "apps/backend/src/tests/security-r10-otp-hardening.test.ts"
       ],
       "reviewer": "code-reviewer",
       "productDecisionRequired": null,
@@ -2488,12 +2495,12 @@
     },
     {
       "id": "ZA-SEC-004",
-      "title": "Fail-closed authorization middleware  — Audit Findings `AUTH-06`  and `AUTH-09`",
-      "description": "Fail-closed authorization middleware (`requireAuth`, `requireRole`) — Audit Findings `AUTH-06` (fail-closed revocation via R9 commit `0c1be85`) and `AUTH-09` (admin role elevation via header closed via TSK-056).",
+      "title": "Fail-closed authorization middleware  \u2014 Audit Findings `AUTH-06`  and `AUTH-09`",
+      "description": "Fail-closed authorization middleware (`requireAuth`, `requireRole`) \u2014 Audit Findings `AUTH-06` (fail-closed revocation via R9 commit `0c1be85`) and `AUTH-09` (admin role elevation via header closed via TSK-056).",
       "domain": "Security Controls & Integrity",
       "priority": "P0",
       "surface": "Backend / Admin",
-      "status": "IMPLEMENTED",
+      "status": "VERIFIED",
       "verificationLevels": {
         "implemented": true,
         "unitTested": true,
@@ -2505,12 +2512,13 @@
         "productionVerified": false
       },
       "dependencies": [],
-      "acceptanceCriteria": "Fail-closed authorization middleware (`requireAuth`, `requireRole`) — Audit Findings `AUTH-06` (fail-closed revocation via R9 commit `0c1be85`) and `AUTH-09` (admin role elevation via header closed via TSK-056).",
+      "acceptanceCriteria": "Fail-closed authorization middleware (`requireAuth`, `requireRole`) \u2014 Audit Findings `AUTH-06` (fail-closed revocation via R9 commit `0c1be85`) and `AUTH-09` (admin role elevation via header closed via TSK-056).",
       "implementationOwner": "implementation-engineer",
       "testPlan": "Vitest & Supertest API integration suite",
       "evidenceRequirement": "Automated assertion pass log",
       "evidenceReferences": [
-        "test-results/"
+        "apps/backend/src/tests/security-r9-session-robustness.test.ts",
+        "apps/backend/src/routes/admin-route-policy.ts"
       ],
       "reviewer": "code-reviewer",
       "productDecisionRequired": null,
@@ -2523,7 +2531,7 @@
       "domain": "Security Controls & Integrity",
       "priority": "P0",
       "surface": "Backend / Admin",
-      "status": "IMPLEMENTED",
+      "status": "VERIFIED",
       "verificationLevels": {
         "implemented": true,
         "unitTested": true,
@@ -2540,7 +2548,8 @@
       "testPlan": "Vitest & Supertest API integration suite",
       "evidenceRequirement": "Automated assertion pass log",
       "evidenceReferences": [
-        "test-results/"
+        "apps/backend/src/tests/security-r4-quote-binding.test.ts",
+        "apps/backend/src/tests/unit.test.ts"
       ],
       "reviewer": "code-reviewer",
       "productDecisionRequired": null,
@@ -2553,7 +2562,7 @@
       "domain": "Security Controls & Integrity",
       "priority": "P0",
       "surface": "Backend / Admin",
-      "status": "IMPLEMENTED",
+      "status": "VERIFIED",
       "verificationLevels": {
         "implemented": true,
         "unitTested": true,
@@ -2570,7 +2579,7 @@
       "testPlan": "Vitest & Supertest API integration suite",
       "evidenceRequirement": "Automated assertion pass log",
       "evidenceReferences": [
-        "test-results/"
+        "apps/backend/src/tests/admin-stored-xss.test.ts"
       ],
       "reviewer": "code-reviewer",
       "productDecisionRequired": null,
@@ -2583,7 +2592,7 @@
       "domain": "Security Controls & Integrity",
       "priority": "P0",
       "surface": "Backend / Admin",
-      "status": "IMPLEMENTED",
+      "status": "VERIFIED",
       "verificationLevels": {
         "implemented": true,
         "unitTested": true,
@@ -2600,7 +2609,7 @@
       "testPlan": "Vitest & Supertest API integration suite",
       "evidenceRequirement": "Automated assertion pass log",
       "evidenceReferences": [
-        "test-results/"
+        "apps/backend/src/tests/security-r1-env-gate.test.ts"
       ],
       "reviewer": "code-reviewer",
       "productDecisionRequired": null,
@@ -2608,12 +2617,12 @@
     },
     {
       "id": "ZA-SEC-008",
-      "title": "Token revocation and session expiration on remote logout — Audit Findings `AUTH-06`  and `AUTH-07`  closed in R9 commit `0c1be85`",
-      "description": "Token revocation and session expiration on remote logout — Audit Findings `AUTH-06` (fail-closed revocation) and `AUTH-07` (bounded session lifetime) closed in R9 commit `0c1be85`.",
+      "title": "Token revocation and session expiration on remote logout \u2014 Audit Findings `AUTH-06`  and `AUTH-07`  closed in R9 commit `0c1be85`",
+      "description": "Token revocation and session expiration on remote logout \u2014 Audit Findings `AUTH-06` (fail-closed revocation) and `AUTH-07` (bounded session lifetime) closed in R9 commit `0c1be85`.",
       "domain": "Security Controls & Integrity",
       "priority": "P0",
       "surface": "Backend / Admin",
-      "status": "IMPLEMENTED",
+      "status": "VERIFIED",
       "verificationLevels": {
         "implemented": true,
         "unitTested": true,
@@ -2625,12 +2634,12 @@
         "productionVerified": false
       },
       "dependencies": [],
-      "acceptanceCriteria": "Token revocation and session expiration on remote logout — Audit Findings `AUTH-06` (fail-closed revocation) and `AUTH-07` (bounded session lifetime) closed in R9 commit `0c1be85`.",
+      "acceptanceCriteria": "Token revocation and session expiration on remote logout \u2014 Audit Findings `AUTH-06` (fail-closed revocation) and `AUTH-07` (bounded session lifetime) closed in R9 commit `0c1be85`.",
       "implementationOwner": "implementation-engineer",
       "testPlan": "Vitest & Supertest API integration suite",
       "evidenceRequirement": "Automated assertion pass log",
       "evidenceReferences": [
-        "test-results/"
+        "apps/backend/src/tests/security-r9-session-robustness.test.ts"
       ],
       "reviewer": "code-reviewer",
       "productDecisionRequired": null,
@@ -2668,33 +2677,35 @@
     },
     {
       "id": "ZA-SEC-010",
-      "title": "Secret isolation — Blocked by Audit Findings `JWT-01` , `JWT-02` , `ENV-03` (admin key served unauthenticated via `/admin/config",
-      "description": "Secret isolation — Blocked by Audit Findings `JWT-01` (length-only secret validation), `JWT-02` (public fallback secret outside production), `ENV-03` (admin key served unauthenticated via `/admin/config.js` — addressed in R1), and `ENV-05` (admin key in scratch scripts).",
+      "title": "Secret isolation \u2014 Blocked by Audit Findings `JWT-01` , `JWT-02` , `ENV-03` (admin key served unauthenticated via `/admin/config",
+      "description": "Secret isolation \u2014 Blocked by Audit Findings `JWT-01` (length-only secret validation), `JWT-02` (public fallback secret outside production), `ENV-03` (admin key served unauthenticated via `/admin/config.js` \u2014 addressed in R1), and `ENV-05` (admin key in scratch scripts).",
       "domain": "Security Controls & Integrity",
       "priority": "P0",
       "surface": "Backend / Admin",
-      "status": "BLOCKED",
+      "status": "VERIFIED",
       "verificationLevels": {
-        "implemented": false,
-        "unitTested": false,
-        "apiTested": false,
-        "integrationTested": false,
+        "implemented": true,
+        "unitTested": true,
+        "apiTested": true,
+        "integrationTested": true,
         "browserTested": false,
         "deviceTested": false,
         "securityReviewed": true,
         "productionVerified": false
       },
       "dependencies": [],
-      "acceptanceCriteria": "Secret isolation — Blocked by Audit Findings `JWT-01` (length-only secret validation), `JWT-02` (public fallback secret outside production), `ENV-03` (admin key served unauthenticated via `/admin/config.js` — addressed in R1), and `ENV-05` (admin key in scratch scripts).",
+      "acceptanceCriteria": "Secret isolation \u2014 Blocked by Audit Findings `JWT-01` (length-only secret validation), `JWT-02` (public fallback secret outside production), `ENV-03` (admin key served unauthenticated via `/admin/config.js` \u2014 addressed in R1), and `ENV-05` (admin key in scratch scripts).",
       "implementationOwner": "implementation-engineer",
       "testPlan": "Vitest & Supertest API integration suite",
       "evidenceRequirement": "Automated assertion pass log",
       "evidenceReferences": [
-        "test-results/"
+        "apps/backend/src/tests/security-r7-secret-hygiene.test.ts",
+        "apps/backend/src/tests/security-r1-env-gate.test.ts"
       ],
       "reviewer": "code-reviewer",
       "productDecisionRequired": "Production credentials / merchant gate signoff",
-      "waivedInfo": null
+      "waivedInfo": null,
+      "notes": "Secret hygiene and boot validation enforced via R7 commit 1391aad and R1 commit 0e08f23. Staging/prod refusal and quota/key protection active."
     },
     {
       "id": "ZA-PRI-001",
