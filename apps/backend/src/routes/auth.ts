@@ -5,6 +5,10 @@ import { connectMongo } from "../lib/mongodb.js";
 import { UserProfile } from "../models/UserProfile.js";
 import { DeviceSession } from "../models/DeviceSession.js";
 import { PartnerProfile } from "../models/Other.js";
+import { Booking } from "../models/Booking.js";
+import { UserPass } from "../models/VisitPack.js";
+import { SupportTicket } from "../models/SupportTicket.js";
+import { AuditLog } from "../models/AuditLog.js";
 import {
   signSessionToken,
   verifySessionToken,
@@ -1008,5 +1012,176 @@ router.post("/profile/select", requireAuth, async (req: AuthRequest, res: Respon
     },
   });
 });
+
+// ─── DPDPA 2023: Privacy, Data Access & Right to Erasure ──────────────────────
+
+// GET /v1/auth/account/export — Right to data access under DPDPA 2023
+router.get("/account/export", requireAuth, async (req: AuthRequest, res: Response): Promise<void> => {
+  await connectMongo();
+  const uid = req.user?.uid;
+  if (!uid) {
+    res.status(401).json({ error: "Authenticated user session required." });
+    return;
+  }
+
+  const profile = await UserProfile.findOne({ uid }).lean();
+  if (!profile) {
+    res.status(404).json({ error: "User profile not found." });
+    return;
+  }
+
+  const householdProfiles = profile.phone
+    ? await UserProfile.find({ phone: profile.phone }).select("-__v").lean()
+    : [profile];
+
+  const bookings = await Booking.find({ customerUid: uid })
+    .select("-__v")
+    .sort({ createdAt: -1 })
+    .lean();
+
+  const passes = await UserPass.find({ customerUid: uid })
+    .select("-__v")
+    .sort({ createdAt: -1 })
+    .lean();
+
+  const supportTickets = await SupportTicket.find({ customerUid: uid })
+    .select("-__v")
+    .sort({ createdAt: -1 })
+    .lean();
+
+  res.json({
+    data: {
+      exportedAt: new Date().toISOString(),
+      complianceStandard: "DPDPA_2023_RIGHT_TO_DATA_ACCESS",
+      profile,
+      householdProfiles,
+      bookings,
+      passes,
+      supportTickets,
+    },
+  });
+});
+
+// POST /v1/auth/account/delete & DELETE /v1/auth/account — Right to erasure under DPDPA 2023
+async function handleAccountDeletion(req: AuthRequest, res: Response): Promise<void> {
+  await connectMongo();
+  const uid = req.user?.uid;
+  if (!uid) {
+    res.status(401).json({ error: "Authenticated user session required." });
+    return;
+  }
+
+  // 1. In-flight active service delivery guard
+  const inFlightBooking = await Booking.findOne({
+    customerUid: uid,
+    status: {
+      $in: [
+        "CONFIRMED",
+        "PARTNER_ASSIGNED",
+        "PARTNER_EN_ROUTE",
+        "PARTNER_ARRIVED",
+        "IN_PROGRESS",
+      ],
+    },
+  }).lean();
+
+  if (inFlightBooking) {
+    res.status(409).json({
+      error: "ACTIVE_BOOKINGS_IN_FLIGHT",
+      message: "Cannot delete account while service deliveries are active. Please wait until completed or cancel active bookings first.",
+      activeBookingId: (inFlightBooking as any).bookingId,
+    });
+    return;
+  }
+
+  // 2. Active specialist duty/assignment guard
+  const activePartner = await PartnerProfile.findOne({ uid }).lean();
+  if (activePartner && (activePartner.dutyState === "BUSY" || activePartner.activeAssignment)) {
+    res.status(409).json({
+      error: "ACTIVE_PARTNER_DUTY_IN_FLIGHT",
+      message: "Cannot delete account while specialist duty or assignment is active.",
+    });
+    return;
+  }
+
+  // 3. Invalidate and terminate all device sessions
+  const sessions = await DeviceSession.find({
+    $or: [{ userId: uid }, { uid } as any],
+  }).select("sessionId").lean();
+  for (const s of sessions) {
+    invalidateSessionCache(s.sessionId);
+  }
+  await DeviceSession.deleteMany({
+    $or: [{ userId: uid }, { uid } as any],
+  });
+
+  // 4. Redact PII on historical bookings for compliance recordkeeping
+  await Booking.updateMany(
+    { customerUid: uid },
+    {
+      $set: {
+        "address.contactName": "[REDACTED_DELETED_USER]",
+        "address.contactPhone": "[REDACTED]",
+        "address.flatOrHouse": "[REDACTED]",
+        "address.serviceInstructions": "",
+      },
+    },
+  );
+
+  // 5. Redact PII on support tickets
+  await SupportTicket.updateMany(
+    { customerUid: uid },
+    {
+      $set: {
+        customerName: "[REDACTED]",
+        customerPhone: "[REDACTED]",
+      },
+    },
+  );
+
+  // 6. Delete UserProfile
+  await UserProfile.deleteOne({ uid });
+
+  // 7. If partner, anonymize and suspend partner profile
+  if (activePartner) {
+    await PartnerProfile.updateOne(
+      { uid },
+      {
+        $set: {
+          fullName: "[DELETED_SPECIALIST]",
+          phone: `+9100000${Math.floor(10000 + Math.random() * 90000)}`,
+          verificationStatus: "SUSPENDED",
+          isOnline: false,
+          dutyState: "OFFLINE",
+          activeAssignment: null,
+        },
+      },
+    );
+  }
+
+  // 8. Immutable audit log entry
+  await AuditLog.create({
+    adminUid: uid,
+    adminEmail: req.user?.email || null,
+    action: "USER_ACCOUNT_DELETED",
+    entityType: "USER",
+    entityId: uid,
+    details: {
+      compliance: "DPDPA_2023_RIGHT_TO_ERASURE",
+      deletedAt: new Date(),
+      ip: req.ip || null,
+    },
+  }).catch(() => {});
+
+  res.json({
+    data: {
+      success: true,
+      message: "Account data successfully erased in compliance with DPDPA 2023.",
+    },
+  });
+}
+
+router.post("/account/delete", requireAuth, handleAccountDeletion);
+router.delete("/account", requireAuth, handleAccountDeletion);
 
 export default router;

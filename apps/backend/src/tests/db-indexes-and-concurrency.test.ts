@@ -188,8 +188,8 @@ describe("TSK-070: Database Indexes & Concurrency Guards", () => {
 
       expect(results.length).toBe(2);
       // Closest specialist returned first by 2dsphere index
-      expect(results[0].uid).toBe(pUid1);
-      expect(results[1].uid).toBe(pUid2);
+      expect(results[0]?.uid).toBe(pUid1);
+      expect(results[1]?.uid).toBe(pUid2);
     });
   });
 

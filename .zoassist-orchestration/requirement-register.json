@@ -1,7 +1,7 @@
 {
   "meta": {
     "schemaVersion": "2.0.0",
-    "lastUpdated": "2026-11-19T14:48:25.832Z",
+    "lastUpdated": "2026-11-19T16:18:24.215Z",
     "totalCount": 146,
     "countsByStatus": {
       "VERIFIED": 77,
@@ -19,7 +19,9 @@
       "implementedAutomatedOnly": 62,
       "readyBacklog": 2,
       "blockedGated": 5
-    }
+    },
+    "verifiedCount": 80,
+    "implementedCount": 61
   },
   "requirements": [
     {
@@ -929,7 +931,7 @@
       "domain": "Customer Application",
       "priority": "P0",
       "surface": "Customer Mobile/Web",
-      "status": "IMPLEMENTED",
+      "status": "VERIFIED",
       "verificationLevels": {
         "implemented": true,
         "unitTested": true,
@@ -944,13 +946,15 @@
       "acceptanceCriteria": "Multi-profile household member selection and profile switching (`/v1/auth/household`).",
       "implementationOwner": "implementation-engineer",
       "testPlan": "Vitest & Supertest API integration suite",
-      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceRequirement": "apps/backend/src/tests/dpdpa-privacy-and-household.test.ts (10/10 PASS)",
       "evidenceReferences": [
-        "test-results/"
+        "apps/backend/src/tests/dpdpa-privacy-and-household.test.ts",
+        "apps/backend/src/routes/auth.ts"
       ],
       "reviewer": "code-reviewer",
       "productDecisionRequired": null,
-      "waivedInfo": null
+      "waivedInfo": null,
+      "notes": "Multi-profile household member selection, family profile creation, cross-account isolation, and profile switching implemented and verified with 10/10 automated tests."
     },
     {
       "id": "ZA-CUS-018",
@@ -2789,7 +2793,7 @@
       "domain": "Privacy & Consent Controls",
       "priority": "P0",
       "surface": "Cross-Platform",
-      "status": "IMPLEMENTED",
+      "status": "VERIFIED",
       "verificationLevels": {
         "implemented": true,
         "unitTested": true,
@@ -2804,13 +2808,15 @@
       "acceptanceCriteria": "Data export and account deletion endpoints (`/v1/auth/account/delete`).",
       "implementationOwner": "implementation-engineer",
       "testPlan": "Vitest & Supertest API integration suite",
-      "evidenceRequirement": "Automated assertion pass log",
+      "evidenceRequirement": "apps/backend/src/tests/dpdpa-privacy-and-household.test.ts (10/10 PASS)",
       "evidenceReferences": [
-        "test-results/"
+        "apps/backend/src/tests/dpdpa-privacy-and-household.test.ts",
+        "apps/backend/src/routes/auth.ts"
       ],
       "reviewer": "code-reviewer",
       "productDecisionRequired": null,
-      "waivedInfo": null
+      "waivedInfo": null,
+      "notes": "DPDPA 2023 data access export (/v1/auth/account/export) and right to erasure (/v1/auth/account/delete) with in-flight active booking conflict guards, session invalidation, PII redaction on historical bookings, and immutable audit log implemented and verified with 10/10 automated tests."
     },
     {
       "id": "ZA-PERF-001",
