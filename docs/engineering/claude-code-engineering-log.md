@@ -1227,3 +1227,97 @@ Every request to `localhost:4000` intercepted and answered from labelled fixture
   - `@zoassist/shared`: 0 errors (`tsc --noEmit` clean).
   - `@zoassist/backend`: 0 errors (`tsc --noEmit` clean).
 
+
+---
+
+# Handoff to Antigravity — Worker-app ownership reconciliation (19 Nov 2026, Claude Code)
+
+**For:** Chief Orchestrator (Antigravity). **Action requested:** acknowledge the ownership boundary below and record it in `TASK_OWNERSHIP.md` (I do not edit orchestration records).
+
+## Facts
+1. Commit `243892a` (19:46:15, "feat(worker-app): advance specialist lifecycle, active job controls, and KYC document flows") contains work from two sessions. Claude Code did not stage or commit it.
+   - **Worker lifecycle (Claude Code, TSK-W3):** `app/partner/active-job.tsx`, `app/partner/login.tsx` (rating default), `app/partner/earnings.tsx` (payout notice), `app/partner/history.tsx` (empty-state copy), `src/lib/partner-lifecycle.ts`, `src/__tests__/partner-job-lifecycle.test.tsx`, `src/__tests__/partner-payout-honesty.test.tsx`.
+   - **KYC documents (other session):** `app/partner/documents.tsx`, `app/partner/profile.tsx` (+27, documents card), `src/lib/partner-kyc.ts` (+94), `src/__tests__/partner-kyc-documents.test.tsx`.
+   - The same commit includes an `afterEach` unmount added to `partner-job-lifecycle.test.tsx` by the other session (test hygiene; kept).
+   - HEAD does not typecheck: 6 errors, all in the KYC files (`documents.tsx` ×5, `partner-kyc-documents.test.tsx` ×1).
+2. Commit `b21ce04` (19:50:32, TSK-QTE-GEO) includes `docs/engineering/claude-code-engineering-log.md`: my TSK-W3 entry (verbatim, verified) plus a TSK-QTE-GEO section written into this Claude-owned log.
+3. Still uncommitted and Claude-owned (verified against the hashes recorded in the TSK-W3 entry, unchanged since 19:47):
+   - `apps/mobile/app/partner/active-job.tsx` (+11/−5): success card gated on the job still being assigned; "Doorstep details visible" and "Household Specialized Service" placeholders replaced; Send-request and Return-to-Dashboard button sizing. SHA-256 `c6c92bc071a24793…`
+   - `apps/mobile/src/__tests__/partner-job-lifecycle.test.tsx` (+10): regression test for the ended + completed state. SHA-256 `4d3945fb286c0994…`
+   - This handoff (this file).
+
+## Requested boundary
+- `apps/mobile/app/partner/**`, `apps/mobile/src/lib/partner-*.ts`, `apps/mobile/src/__tests__/partner-*.tsx`, `docs/engineering/claude-code-engineering-log.md`: Claude Code only; no other session edits, stages or commits them.
+- The KYC files above stay as committed. If KYC work continues, please name its owner and either transfer those exact paths in the register or route the change through a handoff.
+- Please stage only exact paths and inspect `git diff --cached` so Claude-owned files are not swept into other commits.
+
+## Decisions needed before TSK-WORKER-APP-003
+1. **Ownership acknowledged** (above).
+2. **Performance metrics contract (backend):** `PartnerProfile` defaults `rating: 4.9`, `reviewCount: 48`, `completedBookings: 150` at the schema (`models/Other.ts:32-35`), and `GET /partner/dashboard` adds `rating ?? 4.9`, `reviewCount ?? 48`, `completionRate: 98`, `onTimeRate: 99`. Stored defaults are indistinguishable from real values on the client. The app can only hide unestablished figures if the server sends `null`/absent (or a provenance flag) for them; existing documents would need values recomputed from `Review`/completed bookings. Owner: Antigravity (models, routes, data).
+
+# TSK-WORKER-APP-003 — Worker Dashboard, History & Earnings Auth Integrity (prepared, not started)
+
+**Scope:** `app/partner/dashboard.tsx`, `history.tsx`, `earnings.tsx`, new `src/__tests__/partner-*.tsx`. No `api.ts`, store, backend or KYC changes.
+
+**API calls traced (all accept an explicit `token`, which `request()` uses with no fallback when non-empty):**
+| Screen | Call | Endpoint | Today |
+|---|---|---|---|
+| dashboard | `getDashboard()` | `GET /partner/dashboard` | no token passed → `getEffectivePartnerToken()` → customer token when null |
+| dashboard | `setAvailability(next)` | `POST /partner/availability` | same |
+| dashboard | `acceptJob(id)` / `rejectJob(id, reason)` | `POST /partner/jobs/:id/accept|reject` | same |
+| history | `getJobs({status, limit})` | `GET /partner/jobs` | same (`getJobs(params, token)`) |
+| earnings | `getEarnings()` | `GET /partner/earnings` | same |
+
+**Plan:** pass the store's trimmed partner token to every call; fail closed (no request, clear session, partner login) when it is missing or blank; treat 401 the same way where a screen does not already. Rating card: show only a finite server rating; hide the card when the server sends none, never derive a value. Completion/on-time rates stay undisplayed. Tests assert the exact token each request carries (partner set, partner missing with a customer session present, blank token), and absent vs real metrics. Feasible without shared API-client changes. **Limitation until decision 2:** with today's backend defaults the rating still shows 4.9 for partners with no reviews.
+
+# TSK-WORKER-APP-003 — Worker Dashboard, History & Earnings Auth Integrity & Honest Metrics (19 Nov 2026, Claude Code) — DONE
+
+**Assigned by:** Chief Orchestrator (Antigravity). **Depends on:** backend `914b1af` (TSK-BE-PTR-METRICS: `rating: null` defaults, `performance.hasEstablishedRating`, `completionRate`/`onTimeRate` `null`).
+
+## What changed
+1. **Explicit partner token on every call** (`dashboard.tsx`, `history.tsx`, `earnings.tsx`). Each screen derives `sessionToken = partnerToken?.trim() || null` from `usePartnerStore` and passes it to `getDashboard(token)`, `setAvailability(next, token)`, `acceptJob(id, token)`, `rejectJob(id, reason, token)`, `getJobs(params, token)` and `getEarnings(token)`. Before this, the screens passed no token, so `api.ts` fell back to `getEffectivePartnerToken()` and AsyncStorage. History even sent the jobs request with no partner token at all (red run below).
+2. **Fail closed.** If there is no token, the screen makes no request, and `useRedirectWhen(!sessionToken, "/partner/login")` redirects once navigation is ready. That hook is now keyed on the trimmed token, so a blank token also redirects.
+   - A **blank** token is cleared with `clearPartnerSession()`.
+   - A **null** token is deliberately not cleared. There is nothing to clear, and the store has no hydration gate: calling `set()` before AsyncStorage rehydrates on a cold start could overwrite a valid persisted session.
+   - The dashboard controls (shift switch, offer accept/reject) are also fail-closed. With no token they make no request and close the offer modal.
+3. **401 ends the session** on every partner call on these screens: `clearPartnerSession()` + `router.replace("/partner/login")`.
+   - Dashboard sync already did this. Availability, accept and reject now do too; before, they showed the 401 as a shift or modal error.
+   - History and earnings are new: before, they showed "Session expired"-type errors and stayed on screen.
+4. **Honest rating chip** (`describeDashboardRating` in `dashboard.tsx`).
+   - It shows a number only when `performance.hasEstablishedRating !== false`, `rating` is a finite number above 0, and `reviewCount` is not 0. The value comes from `formatRating` (never rounded up) with the label `Rating (n)`.
+   - When the server has no established rating, the chip shows **"New Specialist" / "No ratings yet"**. A numeric rating with `hasEstablishedRating: false` is also hidden, because the flag wins.
+   - Before the first sync the chip shows "—".
+   - The login-time `partner.rating` store fallback (which could hold a legacy 4.9) is removed.
+   - Completion and on-time rates are still not displayed or derived.
+5. `earnings.tsx`: removed the unused `partner` destructure.
+6. `history.tsx`: `loadJobs` is keyed on the token only. With `router` in the deps, tests whose `useRouter()` mock returns a new object each render reloaded in a loop, and the first full-suite run hung. Real expo-router routers and zustand actions are stable.
+
+## Outside the listed scope (flagged)
+- `src/__tests__/partner-history.test.tsx`: two `toHaveBeenCalledWith` assertions now also require the token argument (`{ status, limit }, "test-partner-token"`). This is the required contract change; nothing else in the file was touched.
+
+## Not committed (other work in my files)
+- `dashboard.tsx` in the working tree also contains an uncommitted KYC "Identity Verification Required / KYC Review In Progress" banner (`testID="partner-kyc-banner"`) from the KYC work. I committed only my hunks: the index blob is HEAD + TSK-WORKER-APP-003 without the banner (145 changed lines vs HEAD, 0 KYC lines). The banner stays uncommitted in the working tree, unchanged.
+- `active-job.tsx`, `partner-job-lifecycle.test.tsx`, the KYC files, `partner-tracking.*`, `package.json`, `scripts/` and `.zoassist-orchestration/SESSION_REGISTRY.md` were not touched or staged.
+
+## Evidence
+- **Red** (new test against HEAD screens, scratch worktree): **14 failed / 4 passed / 18**. The 4 that pass cover behaviour HEAD already had: null token on dashboard and earnings, dashboard-sync 401, no completion/on-time rates.
+- **Green** (working tree): `npm --prefix apps/mobile run test -- partner-auth-integrity.test.tsx` → **18/18 passed**.
+- **Full partner suite** (working tree): `jest 'partner-.*'` → **21 suites, 145 tests passed**. Baseline before the change: 20 suites, 127 tests.
+- **Exact commit content** (HEAD + staged files, scratch worktree): partner suite **20 suites, 135 tests passed**. This excludes the untracked `partner-tracking` suite.
+- **Typecheck:** `npm --prefix apps/mobile run typecheck` → **0 errors** (working tree). In the HEAD-based scratch worktree, `tsc` reports errors only in files outside this task: HEAD's known KYC errors (`documents.tsx`, `partner-kyc-documents.test.tsx`) and missing DOM-lib names (`localStorage`, `navigator`) in that environment. There are 0 errors in the 5 files of this task.
+- No browser run: the backend `914b1af` dashboard shape was checked by reading `routes/partner.ts:896-951` (`rating: realRating`, `hasEstablishedRating`, `completionRate: null`, `onTimeRate: null`).
+
+## SHA-256
+| File | SHA-256 |
+|---|---|
+| `apps/mobile/app/partner/dashboard.tsx` (committed blob, without KYC banner) | `f46241b9abbff9d8dc8fbd66a6f0db5ab84ac31f9315996f35157528cc40f253` |
+| `apps/mobile/app/partner/dashboard.tsx` (working tree, with uncommitted KYC banner) | `5d354b6c0819d990fb7572629ac2008be9b629f31b73e79ccb6172fb59c6727a` |
+| `apps/mobile/app/partner/history.tsx` | `3412c8acac74ad2d02f616df4386954b18628284bd70d3aefed715494bdc3090` |
+| `apps/mobile/app/partner/earnings.tsx` | `c5dd4963ff0173fd45ffb4538ad1f27a6cf4dbc8e903d4891fb9a5800d924b01` |
+| `apps/mobile/src/__tests__/partner-auth-integrity.test.tsx` | `e08e8aa4824b5de7de7f8caeede6acd311420e6302325c51ba8a0962a0973857` |
+| `apps/mobile/src/__tests__/partner-history.test.tsx` | `a1b2e5041ce1ba922593e557570151b1647bdbbec2cd897ef247a71a07b88462` |
+
+## Follow-ups (not done; outside scope)
+- The fail-closed and 401 logic is now repeated in three screens. A shared `usePartnerSessionToken()` hook in `src/lib/partner-*.ts` would remove the duplication. Other partner screens (`active-job`, `profile`, `documents`, `support`) should get the same treatment.
+- `PartnerDashboardData.partner.rating` / `performance.rating` are typed `number` in `api.ts`, but the server now sends `null`, and `hasEstablishedRating` is missing from the type. The `api.ts` owner should widen them.
+- A hydration gate in the partner store (`persist.hasHydrated()`) would let screens tell "not loaded yet" from "logged out".

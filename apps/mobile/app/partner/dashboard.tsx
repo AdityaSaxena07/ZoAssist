@@ -36,6 +36,51 @@ import {
   triggerHaptic,
 } from "@/ui/tokens";
 
+function isUnauthorized(err: unknown): boolean {
+  return err instanceof ApiError && err.status === 401;
+}
+
+/**
+ * The rating chip shows only a rating the server says is established
+ * (`performance.hasEstablishedRating`, a finite `rating`). It never falls back to
+ * the login-time store value or a default, and never derives one. A partner with
+ * no reviews is shown as a new specialist. Before the first sync it shows a dash.
+ */
+function describeDashboardRating(dashboardData: any): {
+  value: string;
+  label: string;
+  isNew: boolean;
+  accessibilityLabel: string;
+} {
+  const performance = dashboardData?.performance;
+  if (!performance) {
+    return { value: "—", label: "Rating", isNew: false, accessibilityLabel: "Rating loading" };
+  }
+  const rating = performance.rating;
+  const reviewCount = performance.reviewCount;
+  const established =
+    performance.hasEstablishedRating !== false &&
+    typeof rating === "number" &&
+    Number.isFinite(rating) &&
+    rating > 0 &&
+    !(typeof reviewCount === "number" && reviewCount <= 0);
+  if (!established) {
+    return {
+      value: "New Specialist",
+      label: "No ratings yet",
+      isNew: true,
+      accessibilityLabel: "New Specialist, no customer ratings yet",
+    };
+  }
+  const formatted = formatRating(rating, reviewCount);
+  return {
+    value: formatted.value,
+    label: formatted.label,
+    isNew: false,
+    accessibilityLabel: `Rating ${formatted.value}${typeof reviewCount === "number" ? ` from ${reviewCount} reviews` : ""}`,
+  };
+}
+
 export default function PartnerDashboardScreen() {
   const router = useRouter();
   const {
@@ -65,14 +110,36 @@ export default function PartnerDashboardScreen() {
   const [offerNotice, setOfferNotice] = useState<string | null>(null);
   const offerSecondsLeft = useOfferCountdown(pendingOffer, { active: Boolean(pendingOffer) });
 
+  // Every partner call carries this token explicitly. Without one, api.ts falls back
+  // to other stored credentials (a customer session on the same device), so a
+  // missing or blank token fails closed: no request, session cleared, partner login.
+  const sessionToken = partnerToken?.trim() || null;
+
   // If no partner session, redirect to partner login (once navigation is ready)
-  useRedirectWhen(!partnerToken, "/partner/login");
+  useRedirectWhen(!sessionToken, "/partner/login");
+
+  // Returns the partner token, or null so the caller makes no request; the redirect
+  // above then runs. A blank stored token is a broken session and is cleared. A null
+  // token is not cleared: there is nothing to clear, and clearing before the
+  // persisted store rehydrates on a cold start could overwrite a valid session.
+  const requirePartnerToken = useCallback((): string | null => {
+    if (sessionToken) return sessionToken;
+    if (partnerToken != null) clearPartnerSession();
+    return null;
+  }, [sessionToken, partnerToken, clearPartnerSession]);
+
+  // The server rejected the partner session: clear it and go to partner login.
+  const endExpiredSession = useCallback(() => {
+    clearPartnerSession();
+    router.replace("/partner/login" as any);
+  }, [clearPartnerSession, router]);
 
   // Sync dashboard from backend
   const fetchDashboard = useCallback(async () => {
-    if (!partnerToken) return;
+    const token = requirePartnerToken();
+    if (!token) return;
     try {
-      const res = await partnerApi.getDashboard();
+      const res = await partnerApi.getDashboard(token);
       setConnectionIssue(false);
       if (res.data) {
         setDashboardData(res.data);
@@ -107,14 +174,13 @@ export default function PartnerDashboardScreen() {
         }
       }
     } catch (err: any) {
-      if (err instanceof ApiError && err.status === 401) {
-        clearPartnerSession();
-        router.replace("/partner/login" as any);
+      if (isUnauthorized(err)) {
+        endExpiredSession();
         return;
       }
       setConnectionIssue(true);
     }
-  }, [partnerToken, setOnlineStatus, setTodayStats, setPendingOffer, setActiveJob, isOfferModalOpen, clearPartnerSession, router]);
+  }, [requirePartnerToken, setOnlineStatus, setTodayStats, setPendingOffer, setActiveJob, isOfferModalOpen, endExpiredSession]);
 
   // Initial load
   useEffect(() => {
@@ -126,30 +192,30 @@ export default function PartnerDashboardScreen() {
   // doubled API traffic during a visit. Refresh at once when it is visible again.
   const isFocused = useIsScreenFocused();
   useEffect(() => {
-    if (!partnerToken || !isOnline || !isFocused) return;
+    if (!sessionToken || !isOnline || !isFocused) return;
 
     const interval = setInterval(() => {
       fetchDashboard();
     }, 5000);
 
     return () => clearInterval(interval);
-  }, [partnerToken, isOnline, isFocused, fetchDashboard]);
+  }, [sessionToken, isOnline, isFocused, fetchDashboard]);
 
   const wasFocusedRef = useRef(isFocused);
   useEffect(() => {
-    if (isFocused && !wasFocusedRef.current && partnerToken) void fetchDashboard();
+    if (isFocused && !wasFocusedRef.current && sessionToken) void fetchDashboard();
     wasFocusedRef.current = isFocused;
-  }, [isFocused, partnerToken, fetchDashboard]);
+  }, [isFocused, sessionToken, fetchDashboard]);
 
   // Refresh as soon as the app returns to the foreground; polling timers do not
   // run in the background, so the dashboard may be stale on resume.
   useEffect(() => {
-    if (!partnerToken) return;
+    if (!sessionToken) return;
     const sub = AppState.addEventListener("change", (state) => {
       if (state === "active") void fetchDashboard();
     });
     return () => sub.remove();
-  }, [partnerToken, fetchDashboard]);
+  }, [sessionToken, fetchDashboard]);
 
   // Manual pull-to-refresh
   const handleRefresh = async () => {
@@ -168,18 +234,25 @@ export default function PartnerDashboardScreen() {
       return;
     }
 
+    const token = requirePartnerToken();
+    if (!token) return;
+
     setShiftError(null);
     setIsTogglingShift(true);
     triggerHaptic("medium");
 
     try {
-      const res = await partnerApi.setAvailability(nextOnline);
+      const res = await partnerApi.setAvailability(nextOnline, token);
       if (res.data) {
         setOnlineStatus(res.data.isOnline);
       } else {
         setOnlineStatus(nextOnline);
       }
     } catch (err: any) {
+      if (isUnauthorized(err)) {
+        endExpiredSession();
+        return;
+      }
       setShiftError(err?.message || "Failed to update shift availability.");
     } finally {
       setIsTogglingShift(false);
@@ -188,8 +261,13 @@ export default function PartnerDashboardScreen() {
 
   // Accept dispatch offer
   const handleAcceptOffer = async (bookingId: string) => {
+    const token = requirePartnerToken();
+    if (!token) {
+      setIsOfferModalOpen(false);
+      return;
+    }
     try {
-      const res = await partnerApi.acceptJob(bookingId);
+      const res = await partnerApi.acceptJob(bookingId, token);
       setIsOfferModalOpen(false);
       setPendingOffer(null);
       triggerHaptic("success");
@@ -207,6 +285,11 @@ export default function PartnerDashboardScreen() {
 
       router.push("/partner/active-job" as any);
     } catch (err: any) {
+      if (isUnauthorized(err)) {
+        setIsOfferModalOpen(false);
+        endExpiredSession();
+        return;
+      }
       const gone = err instanceof ApiError ? offerGoneMessage(err.status, "accept") : null;
       if (gone) {
         closeGoneOffer(gone);
@@ -228,12 +311,22 @@ export default function PartnerDashboardScreen() {
 
   // Reject dispatch offer
   const handleRejectOffer = async (bookingId: string) => {
+    const token = requirePartnerToken();
+    if (!token) {
+      setIsOfferModalOpen(false);
+      return;
+    }
     try {
-      await partnerApi.rejectJob(bookingId, "Partner declined via mobile UI");
+      await partnerApi.rejectJob(bookingId, "Partner declined via mobile UI", token);
       setIsOfferModalOpen(false);
       setPendingOffer(null);
       triggerHaptic("light");
     } catch (err: any) {
+      if (isUnauthorized(err)) {
+        setIsOfferModalOpen(false);
+        endExpiredSession();
+        return;
+      }
       const gone = err instanceof ApiError ? offerGoneMessage(err.status, "reject") : null;
       if (gone) {
         closeGoneOffer(gone);
@@ -256,6 +349,7 @@ export default function PartnerDashboardScreen() {
   const shiftDurationMinutes = dashboardData?.shift?.shiftDurationMinutes ?? 0;
   const nextScheduled = dashboardData?.nextScheduledAssignment;
   const alerts = dashboardData?.alerts || [];
+  const ratingView = describeDashboardRating(dashboardData);
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -583,12 +677,17 @@ export default function PartnerDashboardScreen() {
             <Text style={styles.metricLabel}>Completed</Text>
           </View>
 
-          <View style={styles.metricCard}>
-            <Ionicons name="star" size={20} color="#D97706" />
-            <Text style={styles.metricValue}>
-              {formatRating(dashboardData?.performance?.rating ?? partner?.rating).value}
+          <View
+            style={styles.metricCard}
+            testID="partner-rating-card"
+            accessible
+            accessibilityLabel={ratingView.accessibilityLabel}
+          >
+            <Ionicons name={ratingView.isNew ? "star-outline" : "star"} size={20} color="#D97706" />
+            <Text style={[styles.metricValue, ratingView.isNew && styles.metricValueCompact]}>
+              {ratingView.value}
             </Text>
-            <Text style={styles.metricLabel}>Rating</Text>
+            <Text style={styles.metricLabel}>{ratingView.label}</Text>
           </View>
         </View>
 
@@ -1058,6 +1157,10 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_800ExtraBold",
     color: INK,
     marginVertical: 4,
+  },
+  metricValueCompact: {
+    fontSize: 12,
+    textAlign: "center",
   },
   metricLabel: {
     fontSize: 10.5,

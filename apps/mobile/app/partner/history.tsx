@@ -12,7 +12,7 @@ import {
 import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { partnerApi } from "@/lib/api";
+import { partnerApi, ApiError } from "@/lib/api";
 import { usePartnerStore } from "@/store";
 import { useRedirectWhen } from "@/lib/partner-redirect";
 import { formatBookingSchedule, humanizeStatus } from "@/lib/booking-status";
@@ -38,9 +38,11 @@ type HistoryTab = "UPCOMING" | "COMPLETED" | "CANCELLED";
 
 export default function PartnerHistoryScreen() {
   const router = useRouter();
-  const { partnerToken, setActiveJob } = usePartnerStore();
-  useRedirectWhen(!partnerToken, "/partner/login");
-
+  const { partnerToken, setActiveJob, clearPartnerSession } = usePartnerStore();
+  // Partner calls carry this token explicitly; a missing or blank token fails closed
+  // (see the dashboard for why null is not cleared).
+  const sessionToken = partnerToken?.trim() || null;
+  useRedirectWhen(!sessionToken, "/partner/login");
 
   const [activeTab, setActiveTab] = useState<HistoryTab>("COMPLETED");
   const [jobs, setJobs] = useState<any[]>([]);
@@ -48,24 +50,35 @@ export default function PartnerHistoryScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (!partnerToken) return; // useRedirectWhen sends the user to login once navigation is ready
-  }, [partnerToken, router]);
-
   const loadJobs = useCallback(async (tab: HistoryTab) => {
+    if (!sessionToken) {
+      // No request without the partner's own token; useRedirectWhen goes to login.
+      if (partnerToken != null) clearPartnerSession();
+      setLoading(false);
+      setRefreshing(false);
+      return;
+    }
     try {
       setError(null);
-      const res = await partnerApi.getJobs({ status: tab, limit: 50 });
+      const res = await partnerApi.getJobs({ status: tab, limit: 50 }, sessionToken);
       if (res?.data) {
         setJobs(res.data);
       }
     } catch (err: any) {
+      if (err instanceof ApiError && err.status === 401) {
+        clearPartnerSession();
+        router.replace("/partner/login" as any);
+        return;
+      }
       setError(err?.message || "Failed to load job history.");
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, []);
+    // Keyed on the token only: store actions and the expo-router router are stable, and
+    // re-creating this on every render would reload the list in a loop.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessionToken, partnerToken]);
 
   useEffect(() => {
     setLoading(true);

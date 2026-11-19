@@ -12,7 +12,7 @@ import {
 import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { partnerApi, type PartnerEarningsData } from "@/lib/api";
+import { partnerApi, ApiError, type PartnerEarningsData } from "@/lib/api";
 import { usePartnerStore } from "@/store";
 import { useRedirectWhen } from "@/lib/partner-redirect";
 import { formatBookingSchedule, humanizeStatus } from "@/lib/booking-status";
@@ -31,9 +31,11 @@ import {
 
 export default function PartnerEarningsScreen() {
   const router = useRouter();
-  const { partnerToken, partner } = usePartnerStore();
-  useRedirectWhen(!partnerToken, "/partner/login");
-
+  const { partnerToken, clearPartnerSession } = usePartnerStore();
+  // Partner calls carry this token explicitly; a missing or blank token fails closed
+  // (see the dashboard for why null is not cleared).
+  const sessionToken = partnerToken?.trim() || null;
+  useRedirectWhen(!sessionToken, "/partner/login");
 
   const [earningsData, setEarningsData] = useState<PartnerEarningsData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -41,18 +43,29 @@ export default function PartnerEarningsScreen() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!partnerToken) return; // useRedirectWhen sends the user to login once navigation is ready
     fetchEarnings();
-  }, [partnerToken]);
+  }, [sessionToken]);
 
   const fetchEarnings = async () => {
+    if (!sessionToken) {
+      // No request without the partner's own token; useRedirectWhen goes to login.
+      if (partnerToken != null) clearPartnerSession();
+      setLoading(false);
+      setRefreshing(false);
+      return;
+    }
     try {
       setError(null);
-      const res = await partnerApi.getEarnings();
+      const res = await partnerApi.getEarnings(sessionToken);
       if (res.data) {
         setEarningsData(res.data);
       }
     } catch (err: any) {
+      if (err instanceof ApiError && err.status === 401) {
+        clearPartnerSession();
+        router.replace("/partner/login" as any);
+        return;
+      }
       setError(err?.message || "Failed to load earnings summary.");
     } finally {
       setLoading(false);

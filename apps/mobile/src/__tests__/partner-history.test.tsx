@@ -90,7 +90,7 @@ describe("PartnerHistoryScreen", () => {
       component = renderer.create(<PartnerHistoryScreen />);
     });
 
-    expect(partnerApi.getJobs).toHaveBeenCalledWith({ status: "COMPLETED", limit: 50 });
+    expect(partnerApi.getJobs).toHaveBeenCalledWith({ status: "COMPLETED", limit: 50 }, "test-partner-token");
     const allTexts = getTexts(component).join(" ");
     expect(allTexts).toContain("BK-1001");
     expect(allTexts).toContain("Deep Bathroom Cleaning");
@@ -129,7 +129,7 @@ describe("PartnerHistoryScreen", () => {
       upcomingTab.props.onPress();
     });
 
-    expect(partnerApi.getJobs).toHaveBeenCalledWith({ status: "UPCOMING", limit: 50 });
+    expect(partnerApi.getJobs).toHaveBeenCalledWith({ status: "UPCOMING", limit: 50 }, "test-partner-token");
     const allTexts = getTexts(component).join(" ");
     expect(allTexts).toContain("BK-1002");
     expect(allTexts).toContain("Kitchen Dusting");
