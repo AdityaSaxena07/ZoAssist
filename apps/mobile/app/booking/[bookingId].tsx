@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -20,6 +20,29 @@ import { formatINR } from "@zoassist/shared";
 import { bookingApi, paymentApi } from "@/lib/api";
 import { useAuthStore } from "@/store";
 import { InteractiveTileMap } from "@/ui";
+import {
+  arrivalEtaText,
+  bookingHeaderFor,
+  bookingPollIntervalMs,
+  isEndedBooking,
+  lastUpdatedText,
+  paymentSummaryFor,
+  useAppActive,
+  validCoords,
+  workerRatingText,
+  type HeaderTone,
+} from "@/lib/customer-booking";
+import { useIsScreenFocused } from "@/lib/partner-focus";
+import { formatBookingSchedule } from "@/lib/booking-status";
+
+const HEADER_COLORS: Record<HeaderTone, { badgeBg: string; badgeColor: string; iconColor: string; iconBg: string }> = {
+  pending: { badgeBg: "#FEF9C3", badgeColor: "#854D0E", iconColor: "#B45309", iconBg: "#FFFBEB" },
+  confirmed: { badgeBg: "#DCFCE7", badgeColor: "#15803D", iconColor: "#15803D", iconBg: "#F0FDF4" },
+  active: { badgeBg: "#DBEAFE", badgeColor: "#1D4ED8", iconColor: "#1D4ED8", iconBg: "#EFF6FF" },
+  done: { badgeBg: "#E6F4F1", badgeColor: "#0D5C58", iconColor: "#0D5C58", iconBg: "#E6F4F1" },
+  ended: { badgeBg: "#FEE2E2", badgeColor: "#DC2626", iconColor: "#DC2626", iconBg: "#FEF2F2" },
+  neutral: { badgeBg: "#F1F5F9", badgeColor: "#334155", iconColor: "#475569", iconBg: "#F8FAFC" },
+};
 
 function loadRazorpayWebScript(): Promise<boolean> {
   return new Promise((resolve) => {
@@ -85,18 +108,24 @@ export default function BookingInvoiceDetailScreen() {
     }
   }
 
-  const { data, isLoading, error, refetch } = useQuery({
+  // Poll only while this screen is visible and the app is in the foreground, at a
+  // pace suited to the booking's phase (lib/customer-booking).
+  const isFocused = useIsScreenFocused();
+  const appActive = useAppActive();
+  const canPoll = isFocused && appActive;
+  const { data, isLoading, error, refetch, dataUpdatedAt } = useQuery({
     queryKey: ["booking", rawBookingId],
     queryFn: () => bookingApi.getById(String(rawBookingId), firebaseToken!),
     enabled: Boolean(rawBookingId && firebaseToken),
-    refetchInterval: (query) => {
-      const status = query.state.data?.data?.status;
-      if (status && ["CONFIRMED", "PARTNER_ASSIGNED", "PARTNER_EN_ROUTE", "PARTNER_ARRIVED", "IN_PROGRESS"].includes(status)) {
-        return 4000;
-      }
-      return false;
-    },
+    refetchInterval: (query) => (canPoll ? bookingPollIntervalMs(query.state.data?.data?.status) : false),
   });
+
+  // Catch up immediately when the screen or the app comes back.
+  const couldPollRef = useRef(canPoll);
+  useEffect(() => {
+    if (canPoll && !couldPollRef.current && rawBookingId && firebaseToken) void refetch();
+    couldPollRef.current = canPoll;
+  }, [canPoll, rawBookingId, firebaseToken, refetch]);
 
   const booking = data?.data;
 
@@ -125,12 +154,19 @@ export default function BookingInvoiceDetailScreen() {
     );
   }
 
-  if (error || !booking) {
+  // Only without any booking data: a failed background refresh keeps showing the
+  // last known booking (with a notice) instead of blanking the screen.
+  if (!booking) {
+    const notFound = (error as any)?.status === 404;
     return (
       <SafeAreaView style={styles.centerContainer}>
         <Ionicons name="alert-circle-outline" size={48} color="#EF4444" />
-        <Text style={styles.errorTitle}>Booking Not Found</Text>
-        <Text style={styles.errorSub}>We could not retrieve details for this booking.</Text>
+        <Text style={styles.errorTitle}>{notFound ? "Booking Not Found" : "Couldn't Load Booking"}</Text>
+        <Text style={styles.errorSub}>
+          {notFound
+            ? "We could not find this booking on your account."
+            : "Check your connection and try again."}
+        </Text>
         <TouchableOpacity style={styles.retryBtn} onPress={() => void refetch()}>
           <Text style={styles.retryBtnText}>Retry</Text>
         </TouchableOpacity>
@@ -143,6 +179,8 @@ export default function BookingInvoiceDetailScreen() {
 
   const isCompleted = booking.status === "COMPLETED";
   const isCancelled = booking.status === "CANCELLED";
+  // Cancelled, refunded or unstaffed bookings have no visit to track.
+  const isEnded = isEndedBooking(booking.status);
   const isPendingPayment = booking.status === "PENDING_PAYMENT";
   const canCancel = ["CONFIRMED", "PENDING_PAYMENT"].includes(booking.status);
 
@@ -150,79 +188,27 @@ export default function BookingInvoiceDetailScreen() {
   const liveTracking = (booking as any).liveTracking;
   const partnerLoc = liveTracking?.partnerLocation || (booking as any).partnerLocation;
   const destLoc = liveTracking?.destination || booking.address;
-  const hasPartnerCoords = Boolean(partnerLoc?.latitude && partnerLoc?.longitude);
-  const mapCenter = hasPartnerCoords
-    ? { lat: partnerLoc.latitude, lng: partnerLoc.longitude }
-    : destLoc?.latitude && destLoc?.longitude
-    ? { lat: destLoc.latitude, lng: destLoc.longitude }
-    : { lat: 28.474, lng: 77.503 };
+  const partnerCoords = validCoords(partnerLoc);
+  const destCoords = validCoords(destLoc);
+  const hasPartnerCoords = Boolean(partnerCoords);
+  // Centre on real coordinates only; with none, the map is not shown (no default city).
+  const mapCenter = partnerCoords ?? destCoords;
 
-  // Status Title, Badge & Hero Icon
-  let statusTitle = "Service Scheduled & Confirmed";
-  let badgeLabel = "CONFIRMED";
-  let badgeBg = "#DCFCE7";
-  let badgeColor = "#15803D";
-  let heroIcon = "checkmark-sharp";
-  let heroIconColor = "#15803D";
-  let heroIconBg = "#F0FDF4";
-
-  if (isPendingPayment) {
-    statusTitle = "Payment Pending";
-    badgeLabel = "PENDING PAYMENT";
-    badgeBg = "#FEF9C3";
-    badgeColor = "#854D0E";
-    heroIcon = "card-outline";
-    heroIconColor = "#B45309";
-    heroIconBg = "#FFFBEB";
-  } else if (isCancelled) {
-    statusTitle = "Booking Cancelled";
-    badgeLabel = "CANCELLED";
-    badgeBg = "#FEE2E2";
-    badgeColor = "#DC2626";
-    heroIcon = "close-outline";
-    heroIconColor = "#DC2626";
-    heroIconBg = "#FEF2F2";
-  } else if (isCompleted) {
-    statusTitle = "Service Completed & Finalized";
-    badgeLabel = "FINAL INVOICE";
-    badgeBg = "#E6F4F1";
-    badgeColor = "#0D5C58";
-    heroIcon = "ribbon-outline";
-    heroIconColor = "#0D5C58";
-    heroIconBg = "#E6F4F1";
-  } else if (booking.status === "IN_PROGRESS") {
-    statusTitle = "Service In Progress";
-    badgeLabel = "IN PROGRESS";
-    badgeBg = "#DBEAFE";
-    badgeColor = "#1D4ED8";
-    heroIcon = "construct-outline";
-    heroIconColor = "#1D4ED8";
-    heroIconBg = "#EFF6FF";
-  } else if (booking.status === "PARTNER_EN_ROUTE") {
-    statusTitle = "Specialist En Route";
-    badgeLabel = "ON THE WAY";
-    badgeBg = "#FEF3C7";
-    badgeColor = "#B45309";
-    heroIcon = "bicycle-outline";
-    heroIconColor = "#B45309";
-    heroIconBg = "#FFFBEB";
-  } else if (booking.status === "PARTNER_ARRIVED") {
-    statusTitle = "Specialist Arrived at Doorstep";
-    badgeLabel = "ARRIVED";
-    badgeBg = "#E0E7FF";
-    badgeColor = "#4338CA";
-    heroIcon = "location-outline";
-    heroIconColor = "#4338CA";
-    heroIconBg = "#EEF2FF";
-  } else if (booking.status === "PARTNER_ASSIGNED") {
-    statusTitle = "Specialist Assigned";
-    badgeLabel = "SPECIALIST ASSIGNED";
-    badgeBg = "#E0E7FF";
-    badgeColor = "#3730A3";
-    heroIcon = "person-outline";
-    heroIconColor = "#3730A3";
-    heroIconBg = "#EEF2FF";
-  }
+  // Status Title, Badge & Hero Icon: one header per server status; an unknown
+  // status is shown as itself (previously anything unlisted read "Confirmed").
+  const header = bookingHeaderFor(booking.status);
+  const headerColors = HEADER_COLORS[header.tone];
+  const statusTitle = header.title;
+  const badgeLabel = header.badge;
+  const badgeBg = headerColors.badgeBg;
+  const badgeColor = headerColors.badgeColor;
+  const heroIcon = header.icon;
+  const heroIconColor = headerColors.iconColor;
+  const heroIconBg = headerColors.iconBg;
+  const payment = paymentSummaryFor(booking.status, (booking as any).paymentStatus);
+  const updatedText = lastUpdatedText(dataUpdatedAt);
+  const etaText = arrivalEtaText((booking as any).estimatedArrivalMinutes);
+  const workerRating = workerRatingText(booking.assignedPartner?.rating as any);
 
   const invoiceNumber = `INV-${String(booking.bookingId || booking.id || rawBookingId || "ORDER").replace(/^ZA-/, "")}`;
   const displayBookingId = booking.bookingId || (rawBookingId ? `#ZA-${String(rawBookingId).slice(-6).toUpperCase()}` : "#ZA-ORDER");
@@ -492,10 +478,27 @@ Status: ${booking.status}`;
           <Text style={styles.bookingIdSubtitle}>
             Booking ID: <Text style={{ fontFamily: "Inter_700Bold" }}>{displayBookingId}</Text> • Invoice <Text style={{ fontFamily: "Inter_700Bold" }}>#{invoiceNumber}</Text>
           </Text>
+          {updatedText ? (
+            <Text style={styles.updatedText} testID="booking-updated-at">
+              {updatedText}
+            </Text>
+          ) : null}
+          {error ? (
+            <TouchableOpacity
+              style={styles.staleNotice}
+              onPress={() => void refetch()}
+              accessibilityRole="button"
+              accessibilityLabel="Couldn't refresh booking status. Tap to retry"
+              testID="booking-stale-notice"
+            >
+              <Ionicons name="cloud-offline-outline" size={14} color="#92400E" />
+              <Text style={styles.staleNoticeText}>Couldn't refresh. Showing the last known status. Tap to retry.</Text>
+            </TouchableOpacity>
+          ) : null}
         </View>
 
         {/* Service Progress Stepper */}
-        {!isCancelled && (
+        {!isEnded && (
           <View style={styles.stepperCard}>
             <View style={styles.stepperHeader}>
               <Text style={styles.stepperTitle}>SERVICE PROGRESS</Text>
@@ -580,7 +583,7 @@ Status: ${booking.status}`;
               <View style={styles.etaNotice}>
                 <Ionicons name="bicycle" size={16} color="#B45309" />
                 <Text style={styles.etaText}>
-                  Specialist is on the way • {booking.estimatedArrivalMinutes ? `Estimated arrival in ~${booking.estimatedArrivalMinutes} mins` : "Estimated arrival in 15–20 mins"}
+                  Specialist is on the way{etaText ? ` • Estimated arrival: ${etaText.toLowerCase()}` : ""}
                 </Text>
               </View>
             )}
@@ -606,7 +609,7 @@ Status: ${booking.status}`;
         )}
 
         {/* Real-time Map & Partner Heading/Speed Telemetry (ZA-CUS-015 / ZA-MAP-004) */}
-        {!isCancelled && (booking.status === "PARTNER_EN_ROUTE" || booking.status === "PARTNER_ARRIVED") && (
+        {!isEnded && (booking.status === "PARTNER_EN_ROUTE" || booking.status === "PARTNER_ARRIVED") && (
           <View style={styles.liveMapCard}>
             <View style={styles.liveMapHeader}>
               <View style={{ flexDirection: "row", alignItems: "center" }}>
@@ -621,21 +624,18 @@ Status: ${booking.status}`;
               ) : null}
             </View>
 
+            {mapCenter ? (
             <View style={styles.mapViewport}>
               <InteractiveTileMap
                 center={mapCenter}
                 style={{ flex: 1 }}
                 initialZoom={15}
-                destinationMarker={
-                  destLoc?.latitude && destLoc?.longitude
-                    ? { lat: destLoc.latitude, lng: destLoc.longitude, label: "Home" }
-                    : undefined
-                }
+                destinationMarker={destCoords ? { lat: destCoords.lat, lng: destCoords.lng, label: "Home" } : undefined}
                 partnerMarker={
-                  hasPartnerCoords
+                  partnerCoords
                     ? {
-                        lat: partnerLoc.latitude,
-                        lng: partnerLoc.longitude,
+                        lat: partnerCoords.lat,
+                        lng: partnerCoords.lng,
                         bearing: partnerLoc.bearing ?? 0,
                         speedKmph: partnerLoc.speedKmph,
                       }
@@ -644,25 +644,36 @@ Status: ${booking.status}`;
               />
             </View>
 
+            ) : (
+              <Text style={styles.noLocationText} testID="booking-no-location">
+                Live location isn't available yet. Status updates will appear here.
+              </Text>
+            )}
+            {mapCenter && !hasPartnerCoords ? (
+              <Text style={styles.noLocationText} testID="booking-no-partner-location">
+                The specialist's live location hasn't been shared yet.
+              </Text>
+            ) : null}
+
             <View style={styles.telemetryFooter}>
               <View style={styles.telemetryItem}>
                 <Ionicons name="compass-outline" size={14} color="#64748B" />
                 <Text style={styles.telemetryLabel}>
-                  Heading: <Text style={styles.telemetryValue}>{partnerLoc?.bearing !== undefined ? `${Math.round(partnerLoc.bearing)}°` : "North"}</Text>
+                  Heading: <Text style={styles.telemetryValue}>{typeof partnerLoc?.bearing === "number" ? `${Math.round(partnerLoc.bearing)}°` : "—"}</Text>
                 </Text>
               </View>
               <View style={styles.telemetryDivider} />
               <View style={styles.telemetryItem}>
                 <Ionicons name="navigate-outline" size={14} color="#64748B" />
                 <Text style={styles.telemetryLabel}>
-                  Speed: <Text style={styles.telemetryValue}>{partnerLoc?.speedKmph ? `${partnerLoc.speedKmph} km/h` : "Transit"}</Text>
+                  Speed: <Text style={styles.telemetryValue}>{partnerLoc?.speedKmph ? `${partnerLoc.speedKmph} km/h` : "—"}</Text>
                 </Text>
               </View>
               <View style={styles.telemetryDivider} />
               <View style={styles.telemetryItem}>
                 <Ionicons name="time-outline" size={14} color="#64748B" />
                 <Text style={styles.telemetryLabel}>
-                  ETA: <Text style={styles.telemetryValue}>{booking.estimatedArrivalMinutes ? `~${booking.estimatedArrivalMinutes}m` : "15m"}</Text>
+                  ETA: <Text style={styles.telemetryValue}>{etaText ?? "—"}</Text>
                 </Text>
               </View>
             </View>
@@ -670,7 +681,7 @@ Status: ${booking.status}`;
         )}
 
         {/* Doorstep Check-In Start OTP Card */}
-        {!isCancelled && (booking.status === "PARTNER_ARRIVED" || booking.status === "PARTNER_EN_ROUTE") && Boolean(booking.startOtp) && (
+        {!isEnded && (booking.status === "PARTNER_ARRIVED" || booking.status === "PARTNER_EN_ROUTE") && Boolean(booking.startOtp) && (
           <View style={styles.otpCard}>
             <View style={styles.otpCardHeader}>
               <View style={styles.otpIconBadge}>
@@ -692,7 +703,7 @@ Status: ${booking.status}`;
         )}
 
         {/* Service Completion End OTP Card */}
-        {!isCancelled && booking.status === "IN_PROGRESS" && Boolean(booking.endOtp) && (
+        {!isEnded && booking.status === "IN_PROGRESS" && Boolean(booking.endOtp) && (
           <View style={[styles.otpCard, { borderColor: "#93C5FD", backgroundColor: "#F0FDF4" }]}>
             <View style={styles.otpCardHeader}>
               <View style={[styles.otpIconBadge, { backgroundColor: "#DBEAFE" }]}>
@@ -714,7 +725,7 @@ Status: ${booking.status}`;
         )}
 
         {/* In-Service Duration Extension Card */}
-        {!isCancelled && booking.status === "IN_PROGRESS" && (
+        {!isEnded && booking.status === "IN_PROGRESS" && (
           <View style={styles.extensionCard}>
             <View style={styles.extensionHeader}>
               <View style={styles.extensionIconBadge}>
@@ -783,7 +794,7 @@ Status: ${booking.status}`;
         )}
 
         {/* Assigned Specialist Profile (if assigned and confirmed) */}
-        {!isPendingPayment && !isCancelled && booking.assignedPartner?.name && (
+        {!isPendingPayment && !isEnded && booking.assignedPartner?.name && (
           <View style={styles.specialistCard}>
             <View style={styles.specialistAvatar}>
               <Text style={styles.avatarInitial}>
@@ -799,9 +810,9 @@ Status: ${booking.status}`;
                 </View>
               </View>
               <View style={{ flexDirection: "row", alignItems: "center", marginTop: 2 }}>
-                <Ionicons name="star" size={13} color="#F59E0B" style={{ marginRight: 4 }} />
+                {workerRating ? <Ionicons name="star" size={13} color="#F59E0B" style={{ marginRight: 4 }} /> : null}
                 <Text style={styles.specialistRating}>
-                  {booking.assignedPartner.rating || 4.9} • Background verified home specialist
+                  {workerRating ? `${workerRating} • ` : ""}Verified home specialist
                 </Text>
               </View>
             </View>
@@ -825,7 +836,7 @@ Status: ${booking.status}`;
             <View style={{ flex: 1, marginLeft: 10 }}>
               <Text style={styles.infoLabel}>Scheduled Date & Time Window</Text>
               <Text style={styles.infoValue}>
-                {booking.scheduledDate} • {booking.scheduledWindowStart} – {booking.scheduledWindowEnd}
+                {formatBookingSchedule(booking.scheduledDate, booking.scheduledWindowStart, booking.scheduledWindowEnd)}
               </Text>
             </View>
           </View>
@@ -961,17 +972,13 @@ Status: ${booking.status}`;
 
           <View style={styles.summaryRow}>
             <Text style={styles.finalPaidLabel}>
-              {isPendingPayment
-                ? "Total Amount Due"
-                : isCancelled
-                ? "Order Amount (Cancelled)"
-                : "Final Confirmed Amount Paid"}
+              {payment.label}
             </Text>
             <Text
               style={[
                 styles.finalPaidVal,
-                isPendingPayment && { color: "#B45309" },
-                isCancelled && { color: "#DC2626" },
+                payment.tone === "due" && { color: "#B45309" },
+                payment.tone === "ended" && { color: "#DC2626" },
               ]}
             >
               {formatINR(booking.totalPaise)}
@@ -979,11 +986,7 @@ Status: ${booking.status}`;
           </View>
 
           <Text style={styles.paidMethodSub}>
-            {isPendingPayment
-              ? "Payment Pending • Complete payment online to confirm and dispatch specialist"
-              : isCancelled
-              ? "Order Cancelled • Any applicable refund processed according to policy"
-              : "Paid via Online Payment • Transaction Verified & Snapshot Locked"}
+            {payment.note}
           </Text>
         </View>
 
@@ -1174,6 +1177,21 @@ Status: ${booking.status}`;
 }
 
 const styles = StyleSheet.create({
+  updatedText: { marginTop: 6, fontSize: 11, fontFamily: "Inter_500Medium", color: "#64748B" },
+  staleNotice: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    marginTop: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: 8,
+    backgroundColor: "#FFFBEB",
+    borderWidth: 1,
+    borderColor: "#FDE68A",
+  },
+  staleNoticeText: { flexShrink: 1, fontSize: 12, fontFamily: "Inter_600SemiBold", color: "#92400E" },
+  noLocationText: { fontSize: 13, fontFamily: "Inter_500Medium", color: "#64748B", paddingHorizontal: 14, paddingVertical: 10 },
   container: { flex: 1, backgroundColor: SURFACE },
   centerContainer: { flex: 1, alignItems: "center", justifyContent: "center", padding: 24, backgroundColor: "#fff" },
   loadingText: { marginTop: 12, fontSize: 14, fontFamily: "Inter_500Medium", color: MUTED },
