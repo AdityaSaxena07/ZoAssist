@@ -1,0 +1,14 @@
+   × Worker lifecycle integrity (P0) > doorstep privacy before arrival > assignment OFFERED / booking PARTNER_ASSIGNED: no worker endpoint reveals flat, phone or instructions
+   × Worker lifecycle integrity (P0) > doorstep privacy before arrival > assignment ASSIGNED / booking PARTNER_ASSIGNED: no worker endpoint reveals flat, phone or instructions
+   × Worker lifecycle integrity (P0) > doorstep privacy before arrival > assignment ACCEPTED / booking PARTNER_ASSIGNED: no worker endpoint reveals flat, phone or instructions
+   × Worker lifecycle integrity (P0) > doorstep privacy before arrival > assignment EN_ROUTE / booking PARTNER_EN_ROUTE: no worker endpoint reveals flat, phone or instructions
+   × Worker lifecycle integrity (P0) > acceptance and cancellation > a cancelled booking cannot be accepted, even while its offer is still open
+   × Worker lifecycle integrity (P0) > acceptance and cancellation > two workers holding offers cannot both accept the same booking
+   × Worker lifecycle integrity (P0) > acceptance and cancellation > a delayed acceptance cannot overwrite a cancellation under concurrency
+   × Worker lifecycle integrity (P0) > acceptance and cancellation > a worker status update cannot revive a cancelled booking
+   × Worker lifecycle integrity (P0) > start and completion require a valid, unconsumed OTP > the status endpoint never sets IN_PROGRESS (booking PARTNER_ARRIVED), with or without a stored OTP
+   × Worker lifecycle integrity (P0) > start and completion require a valid, unconsumed OTP > the status endpoint never sets COMPLETED (booking IN_PROGRESS), with or without a stored OTP
+   × Worker lifecycle integrity (P0) > start and completion require a valid, unconsumed OTP > concurrent correct START requests transition exactly once
+   × Worker lifecycle integrity (P0) > start and completion require a valid, unconsumed OTP > parallel wrong guesses cannot exceed the attempt limit
+⎯⎯⎯⎯⎯⎯ Failed Tests 12 ⎯⎯⎯⎯⎯⎯⎯
+      Tests  12 failed | 12 passed (24)

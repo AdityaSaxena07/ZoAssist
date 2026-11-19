@@ -86,3 +86,14 @@ Effective immediately, to ensure zero collisions, zero accidental rollbacks, and
   - `scripts/dev.mjs`
 - **Warning:** the `partner.ts` working-tree edit removes `serverNow`, `dataIncomplete` and the earnings breakdown, and returns the unmasked booking before arrival. With that edit, `cancelled-assignment-reconciliation.test.ts` test 7 fails, while it passes at `d8822ce`. The owner must reconcile it before committing.
 - **Return:** when Antigravity resumes, these paths revert to Antigravity after a handover note in `docs/engineering/claude-code-engineering-log.md`.
+
+---
+
+## 6. Post-acceptance remediation — ownership findings (2026-11-19, Claude Code)
+
+| Path | Owner by matrix | Uncommitted state | Action taken |
+|---|---|---|---|
+| `apps/backend/src/routes/partner.ts` | Antigravity (§2) | 16-line edit, last modified 19 Nov 07:21. No register or lock entry records its author or task. It reverts TSK-B1/B2/B3. | **Not edited.** The P0 privacy, acceptance-race and OTP fixes are a ready patch with red/green evidence in `docs/engineering/handoffs/2026-11-19-worker-lifecycle-p0/`. **Owner decision required.** |
+| `apps/backend/src/routes/quotes.ts` | Antigravity | clean | Not edited. Area-resolution defect handed off (`test-reliability-quote-binding-2026-11-19.md`). |
+| `apps/mobile/app/checkout/review.tsx`, `src/lib/api.ts`, `src/store/index.ts` | Not in matrix (customer app) | Uncommitted, last modified 19 Nov 12:27–12:29 | Not touched. |
+| root `package.json`, `scripts/dev.mjs` | Not in matrix | Uncommitted or untracked | Not touched. |

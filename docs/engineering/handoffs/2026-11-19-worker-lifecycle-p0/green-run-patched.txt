@@ -1,0 +1,2 @@
+ ✓ src/tests/partner-lifecycle-integrity.test.ts (24 tests) 774ms
+      Tests  24 passed (24)

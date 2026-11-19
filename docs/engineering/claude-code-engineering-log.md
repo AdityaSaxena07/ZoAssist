@@ -989,3 +989,40 @@ Worker app ───┘        │             └─ Worker app (dashboard poll
 - Firebase admin sign-in in the console: it signs in with the admin key only.
 - Production or Atlas: never contacted.
 - Lint and format: no ESLint or Prettier installation exists.
+
+---
+
+# Post-acceptance remediation (19 Nov) — evidence summary
+
+**HEAD at start:** `0b599a3`.
+**Tests:** ran only against `zoassist_e2e`, from a scratch worktree with a vitest config override. No writes to `zoassist` or `zoassist_test`.
+
+## P0 (privacy, acceptance race, OTP) — BLOCKED on `routes/partner.ts` ownership; patch ready
+- **Owner and edit:** Antigravity owns `partner.ts` (§2). The file holds an uncommitted edit with no recorded author or task, so it was not edited.
+- **Patch:** `docs/engineering/handoffs/2026-11-19-worker-lifecycle-p0/` (patch SHA-256 prefix `4a5839180e5cf71b`).
+- **New suite:** `partner-lifecycle-integrity` with 24 tests. **12 fail** at `0b599a3` and **24 of 24 pass** with the patch.
+- **Full suite with the patch:** 442 of 442 on `zoassist_e2e`.
+- **Defects confirmed in committed code (beyond the uncommitted edit):**
+  - The worker dashboard embeds the full unmasked booking before arrival.
+  - `specialInstructions` is unmasked in the job detail.
+  - Acceptance and status updates revive cancelled bookings.
+  - Two workers can both accept.
+  - `/status` lets start or completion through without an OTP.
+  - Parallel wrong OTP guesses bypass the 5-attempt limit.
+  - Concurrent START records duplicate transitions.
+
+## P1 financial policy — documented, no change
+- `docs/engineering/financial-policy-review-2026-11-19.md`.
+- **₹500 example:** worker net ₹446.
+- **₹731.02 against ₹639.82:** reconciled to the paisa. Earnings use the pre-discount subtotal, and include waived and pass-covered test bookings and an unpaid extension.
+- Six PO decisions are listed.
+
+## P1 bank-account encryption — proposal v2
+- `docs/engineering/bank-account-encryption-proposal.md`: keys, dual-read compatibility, masking, logs (verified clean), verification, rollback and payout continuity.
+- Six unresolved decisions (D1–D6).
+
+## P2 quote-binding flakiness — cause established and reproduced; fix needs other owners
+- `docs/engineering/test-reliability-quote-binding-2026-11-19.md`.
+- **Cause, test side:** `security-r3` wipes the shared `bengaluru` bounding box (wrong keys).
+- **Cause, product side:** `quotes.ts` ignores the requested `serviceAreaId` and picks the first overlapping area in storage order.
+- **Reproduction:** deterministic, run twice. The Phase E "sweeper" explanation is withdrawn.
