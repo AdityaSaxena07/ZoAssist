@@ -108,4 +108,200 @@ describe("ApiError details", () => {
       expect(err.remainingAttempts).toBeUndefined();
     }
   });
+
+  it("preserves structured error metadata (missing prerequisites, code, details)", async () => {
+    (global as any).fetch = jest.fn().mockResolvedValue({
+      ok: false,
+      status: 400,
+      json: async () => ({
+        error: "Cannot submit KYC. Missing required onboarding information.",
+        code: "KYC_PREREQUISITES_MISSING",
+        missing: [
+          "Complete profile details (full name, phone, primary service)",
+          "At least one identity document (e.g. Aadhaar, PAN)",
+        ],
+      }),
+    });
+    const err: any = await api.post("/partner/kyc/submit", {}).catch((e) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect(err.status).toBe(400);
+    expect(err.code).toBe("KYC_PREREQUISITES_MISSING");
+    expect(err.data?.missing).toEqual([
+      "Complete profile details (full name, phone, primary service)",
+      "At least one identity document (e.g. Aadhaar, PAN)",
+    ]);
+  });
+
+  it("partnerApi.requestExtension sends durationMinutes to match backend schema", async () => {
+    const fetchMock = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ success: true, data: { bookingId: "ZA-100", extension: {}, message: "OK" } }),
+    });
+    (global as any).fetch = fetchMock;
+
+    const { partnerApi } = loadApi({ os: "ios", envUrl: "http://10.0.0.5:4100/v1" });
+    await partnerApi.requestExtension("ZA-100", 30, "Job requires additional drying time", "partner-token");
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const callArgs = fetchMock.mock.calls[0];
+    const url = callArgs[0];
+    const reqOpts = callArgs[1];
+    expect(url).toContain("/partner/jobs/ZA-100/request-extension");
+    const sentBody = JSON.parse(reqOpts.body);
+    expect(sentBody.durationMinutes).toBe(30);
+    expect(sentBody.extensionMinutes).toBeUndefined();
+    expect(sentBody.reason).toBe("Job requires additional drying time");
+  });
+
+  it("partnerApi.updateLocation sends bearingDegrees and speedKmph to match backend schema", async () => {
+    const fetchMock = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ success: true, recordedAt: "2026-11-19T10:00:00Z" }),
+    });
+    (global as any).fetch = fetchMock;
+
+    const { partnerApi } = loadApi({ os: "ios", envUrl: "http://10.0.0.5:4100/v1" });
+    await partnerApi.updateLocation(
+      {
+        bookingId: "ZA-100",
+        latitude: 28.5355,
+        longitude: 77.391,
+        bearingDegrees: 180,
+        speedKmph: 35,
+        accuracyMetres: 8,
+      },
+      "partner-token",
+    );
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const sentBody = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(sentBody.bearingDegrees).toBe(180);
+    expect(sentBody.speedKmph).toBe(35);
+    expect(sentBody.bearing).toBeUndefined();
+    expect(sentBody.speed).toBeUndefined();
+    expect(sentBody.accuracyMetres).toBe(8);
+  });
+});
+
+describe("Token isolation across partner and customer endpoints", () => {
+  afterEach(() => {
+    (global as any).fetch = undefined;
+  });
+
+  it("partner requests with active customer session but no partner session NEVER send customer token", async () => {
+    const fetchMock = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ data: { partnerUid: "P-1" } }),
+    });
+    (global as any).fetch = fetchMock;
+
+    const mod = loadApi({ os: "ios", envUrl: "http://10.0.0.5:4100/v1" });
+    mod.registerAuthTokenGetter(() => "active-customer-jwt-token");
+    mod.registerPartnerTokenGetter(() => null);
+
+    await mod.partnerApi.getDashboard();
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const headers = fetchMock.mock.calls[0][1].headers;
+    expect(headers["Authorization"]).toBeUndefined();
+  });
+
+  it("partner requests with active partner session send partner Authorization header", async () => {
+    const fetchMock = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ data: { partnerUid: "P-1" } }),
+    });
+    (global as any).fetch = fetchMock;
+
+    const mod = loadApi({ os: "ios", envUrl: "http://10.0.0.5:4100/v1" });
+    mod.registerAuthTokenGetter(() => "active-customer-jwt-token");
+    mod.registerPartnerTokenGetter(() => "active-partner-jwt-token");
+
+    await mod.partnerApi.getDashboard();
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const headers = fetchMock.mock.calls[0][1].headers;
+    expect(headers["Authorization"]).toBe("Bearer active-partner-jwt-token");
+  });
+
+  it("customer requests with active partner session but no customer session NEVER send partner token", async () => {
+    const fetchMock = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ data: [] }),
+    });
+    (global as any).fetch = fetchMock;
+
+    const mod = loadApi({ os: "ios", envUrl: "http://10.0.0.5:4100/v1" });
+    mod.registerAuthTokenGetter(() => null);
+    mod.registerPartnerTokenGetter(() => "active-partner-jwt-token");
+
+    await mod.api.get("/bookings");
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const headers = fetchMock.mock.calls[0][1].headers;
+    expect(headers["Authorization"]).toBeUndefined();
+  });
+
+  it("customer requests with active customer session send customer Authorization header", async () => {
+    const fetchMock = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ data: [] }),
+    });
+    (global as any).fetch = fetchMock;
+
+    const mod = loadApi({ os: "ios", envUrl: "http://10.0.0.5:4100/v1" });
+    mod.registerAuthTokenGetter(() => "active-customer-jwt-token");
+    mod.registerPartnerTokenGetter(() => "active-partner-jwt-token");
+
+    await mod.api.get("/bookings");
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const headers = fetchMock.mock.calls[0][1].headers;
+    expect(headers["Authorization"]).toBe("Bearer active-customer-jwt-token");
+  });
+
+  it("explicit token overrides implicit session on both partner and customer endpoints", async () => {
+    const fetchMock = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ data: {} }),
+    });
+    (global as any).fetch = fetchMock;
+
+    const mod = loadApi({ os: "ios", envUrl: "http://10.0.0.5:4100/v1" });
+    mod.registerAuthTokenGetter(() => "implicit-customer-token");
+    mod.registerPartnerTokenGetter(() => "implicit-partner-token");
+
+    await mod.api.get("/partner/dashboard", "explicit-override-partner");
+    expect(fetchMock.mock.calls[0][1].headers["Authorization"]).toBe("Bearer explicit-override-partner");
+
+    await mod.api.get("/bookings", "explicit-override-customer");
+    expect(fetchMock.mock.calls[1][1].headers["Authorization"]).toBe("Bearer explicit-override-customer");
+  });
+
+  it("missing partner credentials fail closed without attaching Authorization header", async () => {
+    const fetchMock = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ success: true }),
+    });
+    (global as any).fetch = fetchMock;
+
+    const mod = loadApi({ os: "ios", envUrl: "http://10.0.0.5:4100/v1" });
+    mod.registerAuthTokenGetter(() => "customer-token-should-not-leak");
+    mod.registerPartnerTokenGetter(() => null);
+
+    await mod.api.post("/partner/location", { bookingId: "B-1", latitude: 12.9, longitude: 77.6 });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const headers = fetchMock.mock.calls[0][1].headers;
+    expect(headers["Authorization"]).toBeUndefined();
+    expect(headers["x-platform"]).toBe("ios");
+  });
 });

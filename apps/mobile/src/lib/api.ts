@@ -183,25 +183,45 @@ async function request<T>(
 ): Promise<T> {
   const isWeb = Platform.OS === "web";
   const { token: explicitToken, timeoutMs = isWeb ? 5000 : 8000, ...fetchOptions } = options ?? {};
+  const isPartnerPath = path.startsWith("/partner") || path.startsWith("partner/");
 
   let effectiveToken = explicitToken && explicitToken.trim().length > 0 ? explicitToken.trim() : null;
-  if (!effectiveToken) {
-    effectiveToken = getEffectiveAuthToken();
-  }
 
-  // On native mobile, if still not found, check AsyncStorage as fallback
-  if (!effectiveToken && !isWeb) {
-    try {
-      const raw = await AsyncStorage.getItem("zoassist-auth");
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        const t = parsed?.state?.firebaseToken;
-        if (t && typeof t === "string" && t.trim().length > 0) {
-          effectiveToken = t.trim();
+  if (!effectiveToken) {
+    if (isPartnerPath) {
+      effectiveToken = getEffectivePartnerToken();
+      // On native mobile, if still not found, check AsyncStorage partner store as fallback
+      if (!effectiveToken && !isWeb) {
+        try {
+          const raw = await AsyncStorage.getItem("zoassist-partner");
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            const t = parsed?.state?.partnerToken;
+            if (t && typeof t === "string" && t.trim().length > 0) {
+              effectiveToken = t.trim();
+            }
+          }
+        } catch {
+          // ignore
         }
       }
-    } catch {
-      // ignore
+    } else {
+      effectiveToken = getEffectiveAuthToken();
+      // On native mobile, if still not found, check AsyncStorage customer store as fallback
+      if (!effectiveToken && !isWeb) {
+        try {
+          const raw = await AsyncStorage.getItem("zoassist-auth");
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            const t = parsed?.state?.firebaseToken;
+            if (t && typeof t === "string" && t.trim().length > 0) {
+              effectiveToken = t.trim();
+            }
+          }
+        } catch {
+          // ignore
+        }
+      }
     }
   }
 

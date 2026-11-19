@@ -36,6 +36,10 @@ Effective immediately, to ensure zero collisions, zero accidental rollbacks, and
 | `apps/backend/src/scripts/**` | **Antigravity** | ACTIVE | Database invariant verifiers and background sweepers. |
 | `apps/backend/src/tests/**` | **Antigravity** | ACTIVE | Backend Vitest test suite. |
 | `.zoassist-orchestration/**` | **Antigravity** | ACTIVE | Project state, task register, orchestrator lock. |
+| `apps/mobile/app/checkout/review.tsx` | **Antigravity** | ACTIVE | Customer checkout review, quote presentation, and order confirmation. |
+| `apps/mobile/app/(auth)/sign-in.tsx` | **Antigravity** | ACTIVE | Customer authentication screen and safe return-to navigation. |
+| `apps/mobile/src/store/index.ts` | **Antigravity (Shared)** | ACTIVE | Zustand store (auth, cart, checkout, location, passes). Partner store slice coordinated with Claude Code. |
+| `apps/mobile/src/lib/api.ts` | **Antigravity (Shared)** | ACTIVE | Core API client and customer endpoints. Partner endpoint additions coordinated with Claude Code. |
 | `apps/mobile/app/partner/**` | **Claude Code** | ACTIVE | Worker application mobile screens (W1, W2, W3). |
 | `apps/mobile/src/lib/partner-*.ts` | **Claude Code** | ACTIVE | Worker client helpers (earnings, navigation, job guards). |
 | `apps/mobile/src/__tests__/partner-*.tsx` | **Claude Code** | ACTIVE | Worker mobile Jest regression suites. |
@@ -59,6 +63,8 @@ Effective immediately, to ensure zero collisions, zero accidental rollbacks, and
 | **TSK-QTE-GEO** | Service-Area Resolution & Quote Integrity Remediation | Antigravity | **DONE** | Deterministic service area resolution (Rule A customer selection, Rule B smallest bounding box fallback, alphabetical tie-break), quote/token/booking contract consistency, fixed test fixture bounding box keys, 12/12 dedicated tests PASS, 487/487 full backend suite PASS. |
 | **TSK-B4** | Orphan Completed Assignments & Invariant 5 | Antigravity | **IN PROGRESS** | Clean orphan assignments from demo DB; add Invariant 5 check to verifier and seeder. |
 | **TSK-SEC-01** | Admin Stored-XSS Remediation | Antigravity | **IN PROGRESS** | Escape all 20 template sinks in `apps/backend/src/admin/index.html`; add regression tests. |
+| **TSK-CHK-REV** | Checkout Auth Recovery, Quote-to-Token Binding (C1), Token Exception Fail-Closed (C2), and Web Return Flow | Antigravity | **DONE** (`cd86635`) | Fixed C1 quote re-auth binding, C2 token exception fall-through, hook ordering on web, safe return path sanitization, 15/15 dedicated tests PASS, 33/33 mobile test suites PASS, 0 TS errors. |
+| **TSK-PTR-AUTH-ISOLATION** | Partner/Customer Token Isolation & Partner API Client Reconcile | Antigravity | **DONE** | Strict token pipeline isolation in `request()`, fail closed on missing partner tokens, preserved `ApiError.data`, updated `requestExtension` (`durationMinutes`) & `updateLocation` (`bearingDegrees`/`speedKmph`), 19/19 `partner-api-client.test.tsx` PASS, 34/34 mobile test suites PASS (241/241 tests). |
 | **TSK-W1** | Worker Earnings Breakdown & Nav Honesty | Claude Code | **DONE** (`6181865`) | Verified in Expo Web. Paise-accurate, no hardcoded coordinates. |
 | **TSK-W2** | Active Job Timer & Double-Tap Protection | Claude Code | **DONE** (`f9b5f44`) | Verified with 6 tests. Server-anchored timer, in-flight guards. |
 | **TSK-W3** | Worker Mobile Experience Polish | Claude Code | **QUEUED** | Mobile UI refinements in assigned paths `apps/mobile/app/partner/**`. |
@@ -118,4 +124,34 @@ Effective immediately, to ensure zero collisions, zero accidental rollbacks, and
   - Full backend test suite: 464/464 PASS across 35 files on isolated `zoassist_e2e` database.
   - Worker mobile tests (`apps/mobile/src/__tests__/partner-*`): 76/76 PASS across 16 suites.
   - Backend TypeScript checks (`tsc --noEmit`): 0 errors, exit code 0.
+
+---
+
+## 8. Orchestrator Acceptance Decision: TSK-CHK-REV (2026-11-19, Antigravity)
+
+- **Authority:** Chief Orchestrator (Antigravity).
+- **Target:** Customer Checkout Authentication, Quote Binding & Navigation Recovery (`cd86635`).
+- **Files Under Ownership:**
+  - `apps/mobile/app/checkout/review.tsx`
+  - `apps/mobile/app/(auth)/sign-in.tsx`
+  - `apps/mobile/src/lib/api.ts` (shared infrastructure)
+  - `apps/mobile/src/store/index.ts` (shared infrastructure)
+  - `apps/mobile/src/__tests__/checkout-auth-resolution.test.ts`
+  - `.zoassist-orchestration/RISK_REGISTER.md`
+- **Ownership Decision: ACCEPT**
+- **Verification Evidence:**
+  1. **Finding C1 Verified:** Quote re-fetch triggered on customer authentication token change via reactive hook; customer token forwarded to `quoteApi.getQuote(..., token)`; stale quote nulled on error; duplicate fetch loop guarded with composite request key ref.
+  2. **Finding C2 Verified:** `getEffectiveAuthToken()` and `getEffectivePartnerToken()` fail closed on getter exception (`catch { return null; }`) without falling through to stale `localStorage` entries.
+  3. **React Hook Ordering on Web Verified:** Resolved hook ordering violation where `useCallback(navigateToSignIn)` occurred after early returns; unconditionally executed on every render.
+  4. **Open Redirect Defense Verified:** Strict `getSafeReturnPath()` validator rejects non-relative URLs, protocol-relative paths (`//`), colons, and backslashes.
+  5. **Headless Chrome CDP Live Acceptance:** Validated unauthenticated banner (`Sign In Required`) and button (`Sign In to Pay · ₹...`), seamless redirect to `/sign-in?returnTo=/checkout/review`, synchronous clearing of revoked sessions upon 401 response.
+  6. **Automated Test Results:**
+     - `checkout-auth-resolution.test.ts`: 15/15 PASS.
+     - Mobile regression suite: 33/33 suites, 230/230 tests PASS.
+     - TypeScript compiler: 0 errors across mobile and backend (`tsc --noEmit`).
+- **Follow-up Tasks Registered & Status:**
+  - `TSK-PTR-AUTH-ISOLATION` (High): Prevent customer token fallback in `request()` when calling unauthenticated partner endpoints. **RESOLVED** via `isPartnerPath` token isolation and fail-closed handling in `apps/mobile/src/lib/api.ts`.
+  - `TSK-PTR-API-CLIENT-RECONCILE` (Medium): Reconcile Claude Code working-tree partner helper properties in `api.ts` with `partner-api-client.test.tsx`. **RESOLVED** via `ApiError.data`, `durationMinutes` in `requestExtension`, and `bearingDegrees`/`speedKmph` in `updateLocation`.
+
+
 
