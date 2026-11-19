@@ -742,7 +742,9 @@ router.get("/services/:slug/impact", async (req: Request, res: Response): Promis
       serviceSlug: slug,
       serviceName: service.name,
       totalBookings,
+      historicalBookingsCount: totalBookings,
       activeBookings: activeBookingsList.length,
+      activeBookingsCount: activeBookingsList.length,
       activeBookingIds: activeBookingsList.map((b) => b.bookingId),
       hasActiveBookings: activeBookingsList.length > 0,
       canSafelyRetire: true,
@@ -971,7 +973,8 @@ router.post(
       return;
     }
 
-    const { status, reason } = req.body;
+    const status = (req.body.status ?? req.body.operationalStatus) as string | undefined;
+    const reason = req.body.reason as string | undefined;
     const allowed = ["DRAFT", "ACTIVE", "PAUSED", "UNAVAILABLE", "RETIRED"];
     if (!status || !allowed.includes(status)) {
       res.status(400).json({ error: `Status must be one of: ${allowed.join(", ")}`, code: "INVALID_STATUS" });

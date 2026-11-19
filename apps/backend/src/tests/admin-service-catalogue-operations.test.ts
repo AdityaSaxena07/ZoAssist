@@ -138,11 +138,11 @@ describe("Admin Service Catalogue Operations & Lifecycle", () => {
       operationalStatus: "ACTIVE",
     });
 
-    // Pause service
+    // Pause service via operationalStatus body property (admin UI compatibility)
     const pauseRes = await request(app)
       .post(`/v1/admin/services/${slug}/status`)
       .set("x-admin-key", ADMIN_KEY)
-      .send({ status: "PAUSED", reason: "Worker equipment shortage" });
+      .send({ operationalStatus: "PAUSED", reason: "Worker equipment shortage" });
 
     expect(pauseRes.status).toBe(200);
     expect(pauseRes.body.data.operationalStatus).toBe("PAUSED");
@@ -263,7 +263,9 @@ describe("Admin Service Catalogue Operations & Lifecycle", () => {
     expect(impactRes.status).toBe(200);
     expect(impactRes.body.data.serviceSlug).toBe(slug);
     expect(impactRes.body.data.totalBookings).toBe(0);
+    expect(impactRes.body.data.historicalBookingsCount).toBe(0);
     expect(impactRes.body.data.activeBookings).toBe(0);
+    expect(impactRes.body.data.activeBookingsCount).toBe(0);
     expect(impactRes.body.data.canSafelyRetire).toBe(true);
     expect(impactRes.body.data.canHardDelete).toBe(true);
   });

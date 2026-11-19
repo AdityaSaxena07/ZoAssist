@@ -101,12 +101,17 @@ describe("TSK-SAF-002: Safety Incidents & Operational Triage", () => {
     }
     await SafetyIncident.deleteMany({});
     await Booking.deleteMany({ bookingId: /^BK-SAFTEST-/ });
+    await Assignment.deleteMany({ assignmentId: /^ASG-TEST-/ });
+    await PartnerProfile.deleteMany({ uid: /^ptr-safe-/ });
     await AuditLog.deleteMany({ entityType: "SAFETY_INCIDENT" });
   });
 
   beforeEach(async () => {
     process.env["ADMIN_API_KEY"] = KEY;
     await SafetyIncident.deleteMany({});
+    await Booking.deleteMany({ bookingId: /^BK-SAFTEST-/ });
+    await Assignment.deleteMany({ assignmentId: /^ASG-TEST-/ });
+    await PartnerProfile.deleteMany({ uid: /^ptr-safe-/ });
     await AuditLog.deleteMany({ entityType: "SAFETY_INCIDENT" });
   });
 
@@ -323,17 +328,21 @@ describe("TSK-SAF-002: Safety Incidents & Operational Triage", () => {
 
   describe("4. 360-Degree Incident Detail (GET /v1/admin/safety/incidents/:id)", () => {
     it("returns complete incident with linked booking, customer, and partner context", async () => {
-      const bookingId = "BK-SAFTEST-360";
+      const suffix = Date.now().toString(36);
+      const bookingId = `BK-SAFTEST-360-${suffix}`;
+      const partnerUid = `ptr-safe-360-${suffix}`;
+      const assignmentId = `ASG-TEST-360-${suffix}`;
+      const incidentId = `INC-TEST-360-${suffix}`;
       await seedTestBooking(bookingId, "usr-safe-360");
 
       await Assignment.create({
-        assignmentId: "ASG-TEST-360",
+        assignmentId,
         bookingId,
-        partnerUid: "ptr-safe-360",
+        partnerUid,
         status: "IN_PROGRESS",
       });
       await PartnerProfile.create({
-        uid: "ptr-safe-360",
+        uid: partnerUid,
         fullName: "Vikram Specialist",
         phone: "+919800000305",
         primaryService: "cleaning",
@@ -341,7 +350,7 @@ describe("TSK-SAF-002: Safety Incidents & Operational Triage", () => {
       });
 
       const incident = await SafetyIncident.create({
-        incidentId: "INC-TEST-360",
+        incidentId,
         bookingId,
         reporterUid: "usr-safe-360",
         reporterRole: "CUSTOMER",
@@ -360,7 +369,7 @@ describe("TSK-SAF-002: Safety Incidents & Operational Triage", () => {
         .set(SUPER_ADMIN_HEADERS);
 
       expect(res.status).toBe(200);
-      expect(res.body.data.incidentId).toBe("INC-TEST-360");
+      expect(res.body.data.incidentId).toBe(incidentId);
       expect(res.body.data.booking).toBeDefined();
       expect(res.body.data.booking.bookingId).toBe(bookingId);
       expect(res.body.data.booking.address.city).toBe("Greater Noida");

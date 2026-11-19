@@ -1848,8 +1848,8 @@ async function serviceRetireDialog(slug, name) {
     // If endpoint is not reachable, fallback gracefully
   }
 
-  const activeCount = impact.activeBookingsCount || 0;
-  const histCount = impact.historicalBookingsCount || 0;
+  const activeCount = impact.activeBookingsCount ?? impact.activeBookings ?? 0;
+  const histCount = impact.historicalBookingsCount ?? impact.totalBookings ?? 0;
 
   openDialog({
     title: `Retire Service · ${name}`,
@@ -1892,7 +1892,7 @@ function serviceRestore(slug, name) {
 }
 
 async function serviceSetStatus(slug, status) {
-  await POST(`/v1/admin/services/${enc(slug)}/status`, { operationalStatus: status });
+  await POST(`/v1/admin/services/${enc(slug)}/status`, { status, operationalStatus: status });
   toast(`Service status set to ${label(status)}.`);
   load(VIEWS.catalogue, { silent: true });
 }
