@@ -117,6 +117,13 @@ export const ADMIN_ROUTE_RULES: readonly AdminRouteRule[] = Object.freeze([
   { method: "POST", path: "/sessions/:sessionId/revoke", permission: "support:write" },
   { method: "POST", path: "/users/:uid/sessions/revoke-all", permission: "support:write" },
 
+  // Safety & Emergency Incidents (TSK-SAF-002)
+  { method: "GET", path: "/safety/incidents", permission: "support:read" },
+  { method: "GET", path: "/safety/incidents/:incidentId", permission: "support:read" },
+  { method: "POST", path: "/safety/incidents/:incidentId/acknowledge", permission: "support:write" },
+  { method: "POST", path: "/safety/incidents/:incidentId/assign", permission: "support:write" },
+  { method: "POST", path: "/safety/incidents/:incidentId/resolve", permission: "support:write" },
+
   // Finance
   { method: "GET", path: "/payments", permission: "finance:read" },
   { method: "GET", path: "/finance/summary", permission: "finance:read" },

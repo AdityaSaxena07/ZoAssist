@@ -25,6 +25,7 @@ import { PartnerProfile, SupportTicket, Review } from "../models/Other.js";
 import { PartnerKyc } from "../models/PartnerKyc.js";
 import { PartnerPayout } from "../models/Payout.js";
 import { UserProfile } from "../models/UserProfile.js";
+import { SafetyIncident } from "../models/SafetyIncident.js";
 import { autoAssignPartner } from "../services/partner-assignment.js";
 import { DemandPool, PoolCommitment } from "../models/DemandPool.js";
 import { verifyBearerToken } from "../lib/firebase-admin.js";
@@ -4260,6 +4261,287 @@ router.get("/customers", requireAdminPermission("support:read"), async (req: Adm
       };
     }),
     pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
+  });
+});
+
+// ─── Safety & Emergency Incidents Admin (TSK-SAF-002) ─────────────────────────
+
+// GET /v1/admin/safety/incidents — list all safety incidents with SLA timers & telemetry
+router.get("/safety/incidents", requireAdminAuth, async (req: AdminRequest, res: Response): Promise<void> => {
+  await connectMongo();
+  const status = typeof req.query["status"] === "string" ? req.query["status"] : undefined;
+  const severity = typeof req.query["severity"] === "string" ? req.query["severity"] : undefined;
+  const bookingId = typeof req.query["bookingId"] === "string" ? req.query["bookingId"] : undefined;
+  const page = Math.max(1, parseInt(String(req.query["page"] || 1), 10) || 1);
+  const limit = Math.min(100, Math.max(1, parseInt(String(req.query["limit"] || 50), 10) || 50));
+
+  const filter: Record<string, unknown> = {};
+  if (status) filter["status"] = status;
+  if (severity) filter["severity"] = severity;
+  if (bookingId) filter["bookingId"] = bookingId;
+
+  const total = await SafetyIncident.countDocuments(filter);
+  const incidents = await SafetyIncident.find(filter)
+    .sort({ status: 1, severity: 1, triggeredAt: -1 })
+    .skip((page - 1) * limit)
+    .limit(limit)
+    .lean();
+
+  const now = Date.now();
+  const enriched = incidents.map((inc: any) => {
+    const triggeredAtMs = new Date(inc.triggeredAt).getTime();
+    const elapsedSeconds = Math.max(0, Math.floor((now - triggeredAtMs) / 1000));
+    const targetSeconds = inc.targetResponseSeconds || 300;
+    const isEscalated = inc.status === "REPORTED" && elapsedSeconds > targetSeconds;
+    const targetRemainingSeconds = inc.status === "REPORTED" ? Math.max(0, targetSeconds - elapsedSeconds) : 0;
+
+    return {
+      ...inc,
+      elapsedSeconds,
+      isEscalated,
+      targetRemainingSeconds,
+    };
+  });
+
+  // Calculate live operational telemetry
+  const unacknowledgedP0Count = await SafetyIncident.countDocuments({
+    severity: "P0",
+    status: "REPORTED",
+  });
+  const allReported = await SafetyIncident.find({ status: "REPORTED" }).select("triggeredAt targetResponseSeconds").lean();
+  const escalatedCount = allReported.filter((i: any) => {
+    const elapsed = Math.max(0, Math.floor((now - new Date(i.triggeredAt).getTime()) / 1000));
+    return elapsed > (i.targetResponseSeconds || 300);
+  }).length;
+
+  res.json({
+    data: enriched,
+    telemetry: {
+      totalCount: total,
+      unacknowledgedP0Count,
+      escalatedCount,
+      targetResponseSeconds: 300,
+      serverTime: new Date().toISOString(),
+    },
+    pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
+  });
+});
+
+// GET /v1/admin/safety/incidents/:incidentId — 360-degree incident detail with booking & audit context
+router.get("/safety/incidents/:incidentId", requireAdminAuth, async (req: AdminRequest, res: Response): Promise<void> => {
+  await connectMongo();
+  const incidentId = getParam(req, "incidentId");
+  const incident: any = await SafetyIncident.findOne({ incidentId }).lean();
+  if (!incident) {
+    res.status(404).json({ error: "Safety incident not found." });
+    return;
+  }
+
+  const now = Date.now();
+  const triggeredAtMs = new Date(incident.triggeredAt).getTime();
+  const elapsedSeconds = Math.max(0, Math.floor((now - triggeredAtMs) / 1000));
+  const targetSeconds = incident.targetResponseSeconds || 300;
+  const isEscalated = incident.status === "REPORTED" && elapsedSeconds > targetSeconds;
+  const targetRemainingSeconds = incident.status === "REPORTED" ? Math.max(0, targetSeconds - elapsedSeconds) : 0;
+
+  // Enrich with booking context if present
+  let bookingContext: any = null;
+  let partnerContext: any = null;
+  let customerContext: any = null;
+
+  if (incident.bookingId) {
+    bookingContext = await Booking.findOne({ bookingId: incident.bookingId }).lean();
+    if (bookingContext?.customerUid) {
+      customerContext = await UserProfile.findOne({ uid: bookingContext.customerUid }).select("displayName phone email").lean();
+    }
+    const assignment = await Assignment.findOne({ bookingId: incident.bookingId, status: { $in: ["ACCEPTED", "EN_ROUTE", "ARRIVED", "IN_PROGRESS", "COMPLETED"] } }).lean();
+    if (assignment?.partnerUid) {
+      partnerContext = await PartnerProfile.findOne({ uid: assignment.partnerUid }).select("fullName phone primaryService").lean();
+    }
+  }
+
+  res.json({
+    data: {
+      ...incident,
+      elapsedSeconds,
+      isEscalated,
+      targetRemainingSeconds,
+      booking: bookingContext,
+      customer: customerContext,
+      partner: partnerContext,
+    },
+  });
+});
+
+// POST /v1/admin/safety/incidents/:incidentId/acknowledge — acknowledge incident
+router.post("/safety/incidents/:incidentId/acknowledge", requireAdminAuth, async (req: AdminRequest, res: Response): Promise<void> => {
+  await connectMongo();
+  const incidentId = getParam(req, "incidentId");
+  const notes = typeof req.body?.notes === "string" ? req.body.notes.trim() : "";
+
+  const incident = await SafetyIncident.findOne({ incidentId });
+  if (!incident) {
+    res.status(404).json({ error: "Safety incident not found." });
+    return;
+  }
+
+  if (incident.status !== "REPORTED") {
+    res.status(400).json({
+      error: `Incident is already in '${incident.status}' status and cannot be re-acknowledged.`,
+    });
+    return;
+  }
+
+  const adminOperator = req.adminUser?.email || req.adminUser?.uid || "admin";
+  const now = new Date();
+
+  incident.status = "ACKNOWLEDGED";
+  incident.acknowledgedAt = now;
+  incident.acknowledgedBy = adminOperator;
+  incident.timeline.push({
+    action: "ACKNOWLEDGED",
+    performedBy: adminOperator,
+    timestamp: now,
+    notes: notes || "Incident acknowledged by operations control operator.",
+  });
+
+  await incident.save();
+
+  await AuditLog.create({
+    adminUid: req.adminUser?.uid ?? "unknown",
+    adminEmail: req.adminUser?.email ?? null,
+    action: "SAFETY_INCIDENT_ACKNOWLEDGED",
+    entityType: "SAFETY_INCIDENT",
+    entityId: incidentId,
+    details: { notes, previousStatus: "REPORTED", newStatus: "ACKNOWLEDGED" },
+    ip: req.ip ? String(req.ip) : null,
+  }).catch(() => {});
+
+  res.json({
+    success: true,
+    data: incident,
+  });
+});
+
+// POST /v1/admin/safety/incidents/:incidentId/assign — assign incident to a dedicated operator
+router.post("/safety/incidents/:incidentId/assign", requireAdminAuth, async (req: AdminRequest, res: Response): Promise<void> => {
+  await connectMongo();
+  const incidentId = getParam(req, "incidentId");
+  const assignedOperator = typeof req.body?.assignedOperator === "string" ? req.body.assignedOperator.trim() : "";
+  const notes = typeof req.body?.notes === "string" ? req.body.notes.trim() : "";
+
+  if (!assignedOperator) {
+    res.status(400).json({ error: "assignedOperator is required." });
+    return;
+  }
+
+  const incident = await SafetyIncident.findOne({ incidentId });
+  if (!incident) {
+    res.status(404).json({ error: "Safety incident not found." });
+    return;
+  }
+
+  if (incident.status === "RESOLVED" || incident.status === "FALSE_ALARM") {
+    res.status(400).json({
+      error: `Incident is already closed as '${incident.status}' and cannot be reassigned.`,
+    });
+    return;
+  }
+
+  const adminOperator = req.adminUser?.email || req.adminUser?.uid || "admin";
+  const now = new Date();
+
+  incident.assignedOperator = assignedOperator;
+  if (incident.status === "REPORTED" || incident.status === "ACKNOWLEDGED") {
+    incident.status = "INVESTIGATING";
+  }
+  if (!incident.acknowledgedAt) {
+    incident.acknowledgedAt = now;
+    incident.acknowledgedBy = adminOperator;
+  }
+
+  incident.timeline.push({
+    action: "ASSIGNED",
+    performedBy: adminOperator,
+    timestamp: now,
+    notes: notes || `Assigned to emergency response operator: ${assignedOperator}`,
+  });
+
+  await incident.save();
+
+  await AuditLog.create({
+    adminUid: req.adminUser?.uid ?? "unknown",
+    adminEmail: req.adminUser?.email ?? null,
+    action: "SAFETY_INCIDENT_ASSIGNED",
+    entityType: "SAFETY_INCIDENT",
+    entityId: incidentId,
+    details: { assignedOperator, notes },
+    ip: req.ip ? String(req.ip) : null,
+  }).catch(() => {});
+
+  res.json({
+    success: true,
+    data: incident,
+  });
+});
+
+// POST /v1/admin/safety/incidents/:incidentId/resolve — resolve safety incident with mandatory notes
+router.post("/safety/incidents/:incidentId/resolve", requireAdminAuth, async (req: AdminRequest, res: Response): Promise<void> => {
+  await connectMongo();
+  const incidentId = getParam(req, "incidentId");
+  const notes = typeof req.body?.notes === "string" ? req.body.notes.trim() : "";
+  const outcome: "RESOLVED" | "FALSE_ALARM" = req.body?.outcome === "FALSE_ALARM" ? "FALSE_ALARM" : "RESOLVED";
+
+  if (!notes || notes.length < 5) {
+    res.status(400).json({ error: "Resolution notes are required and must be at least 5 characters." });
+    return;
+  }
+
+  const incident = await SafetyIncident.findOne({ incidentId });
+  if (!incident) {
+    res.status(404).json({ error: "Safety incident not found." });
+    return;
+  }
+
+  if (incident.status === "RESOLVED" || incident.status === "FALSE_ALARM") {
+    res.status(400).json({ error: `Incident is already resolved as '${incident.status}'.` });
+    return;
+  }
+
+  const adminOperator = req.adminUser?.email || req.adminUser?.uid || "admin";
+  const now = new Date();
+
+  incident.status = outcome;
+  incident.resolvedAt = now;
+  incident.resolvedBy = adminOperator;
+  incident.resolutionNotes = notes;
+  if (!incident.acknowledgedAt) {
+    incident.acknowledgedAt = now;
+    incident.acknowledgedBy = adminOperator;
+  }
+
+  incident.timeline.push({
+    action: outcome,
+    performedBy: adminOperator,
+    timestamp: now,
+    notes,
+  });
+
+  await incident.save();
+
+  await AuditLog.create({
+    adminUid: req.adminUser?.uid ?? "unknown",
+    adminEmail: req.adminUser?.email ?? null,
+    action: "SAFETY_INCIDENT_RESOLVED",
+    entityType: "SAFETY_INCIDENT",
+    entityId: incidentId,
+    details: { outcome, notes, resolvedBy: adminOperator },
+    ip: req.ip ? String(req.ip) : null,
+  }).catch(() => {});
+
+  res.json({
+    success: true,
+    data: incident,
   });
 });
 

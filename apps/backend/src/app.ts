@@ -24,6 +24,7 @@ import partnerRouter from "./routes/partner.js";
 import { userRouter, waitlistRouter, supportRouter } from "./routes/user.js";
 import { supportAgentRouter } from "./routes/support-agent.js";
 import demandPoolsRouter from "./routes/demand-pools.js";
+import { safetyRouter } from "./routes/safety.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -261,6 +262,7 @@ export function createApp() {
   app.use("/v1/me", userRouter);
   app.use("/v1/support", supportRouter);
   app.use("/v1/support", supportAgentRouter);
+  app.use("/v1/safety", safetyRouter);
 
   // ─── Admin portal & API ───────────────────────────────────────────────────
   app.get("/admin/config.js", (_req: Request, res: Response) => {
