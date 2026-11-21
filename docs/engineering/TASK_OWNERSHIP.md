@@ -337,3 +337,35 @@ One writer per area. Subagents edit only their listed files, do **not** commit, 
      - Monorepo TypeScript: 0 errors across backend, mobile, and shared workspaces (`npm run typecheck`).
   4. **Independent Review:**
      - Subagent Agent 5 (Independent Reviewer, conversationId `9772678c-a3e0-4c4a-b3e7-adbc9e9942df`) conducted audit and issued formal **FINAL VERDICT: APPROVE** with 0 open defects.
+
+
+---
+
+## 15. Active Task Assignment: TSK-BOOKING-SLOT-HOLD (Stage 54)
+- **Task ID:** `TSK-BOOKING-SLOT-HOLD` (Stage 54 / CDE-002 Handoff Finding 0d)
+- **Primary Owner:** Chief Orchestrator (Agent 1)
+- **Reviewer:** Subagent Agent 5 (Independent Reviewer, conversationId `91b9a4f6-8d86-46e9-aa81-e42261b79243`)
+- **Scope & Objectives:**
+  - Synchronously await `claimSlotReservation` during scheduled booking creation (`!isInstant`).
+  - Eliminate fire-and-forget silent worker capacity overbooking.
+  - Fail closed with HTTP 409 `SLOT_CAPACITY_EXHAUSTED` upon capacity exhaustion, deleting the unreserved booking, decrementing `AvailabilitySlot.bookedCount`, and restoring `UserPass` remaining visits.
+  - Immediately confirm held reservations for pre-paid / 100% pass-covered bookings (`status === "CONFIRMED"`).
+  - Automatically release held reservations if subsequent creation steps fail in `catch (err)` with reason `"BOOKING_CREATION_FAILED"`.
+  - Maintain clean on-demand fallback when an area has zero configured scheduled workers (`NO_WORKERS_CONFIGURED`).
+  - Add cryptographic entropy to `bookingId` (`ZA-${Date.now().toString(36).toUpperCase()}-${randomBytes(2).toString("hex").toUpperCase()}`) preventing millisecond key collisions under concurrent races.
+  - Position `createOrUpdateSocietyPass(booking)` strictly after slot reservation verification to eliminate orphaned visitor passes.
+  - Preserve all atomic CAS extension approval and decline routes from commit `dec1407`.
+- **Status:** COMPLETED & VERIFIED
+- **Deliverables:**
+  1. `apps/backend/src/routes/bookings.ts`: Synchronous slot hold, 409 conflict rollback, pass restoration, cryptographic bookingId entropy, society pass positioning, catch-block reservation release.
+  2. `apps/backend/src/services/worker-slots.ts`: Explicit `NO_WORKERS_CONFIGURED` reason for unconfigured areas.
+  3. `apps/backend/src/tests/booking-slot-hold-and-overbooking-defense.test.ts`: 6 deterministic integration tests covering hold creation, capacity exhaustion 409, visit pass rollback, high-concurrency race, immediate confirmation, and on-demand fallback.
+- **Verification Evidence:**
+  - `src/tests/booking-slot-hold-and-overbooking-defense.test.ts`: 6/6 PASS.
+  - `src/tests/subscription-and-extension-lifecycle.test.ts`: 22/22 PASS.
+  - Full Backend Test Suite: 70/70 test files PASS, 861/861 tests PASS (100%).
+  - Full Mobile Test Suite: 50/50 test suites PASS, 433/433 tests PASS (100%).
+  - Monorepo Total: 1,294/1,294 tests PASS across backend and mobile.
+  - Monorepo TypeScript: 0 errors across backend, mobile, and shared workspaces (`npm run typecheck`).
+- **Independent Review:**
+  - Subagent Agent 5 (Independent Reviewer, conversationId `91b9a4f6-8d86-46e9-aa81-e42261b79243`) issued formal **FINAL VERDICT: APPROVE**.

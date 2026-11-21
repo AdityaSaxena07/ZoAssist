@@ -1,5 +1,5 @@
 import { Router, type Response } from "express";
-import { randomInt, randomUUID } from "node:crypto";
+import { randomBytes, randomInt, randomUUID } from "node:crypto";
 import mongoose from "mongoose";
 import { z } from "zod";
 import { connectMongo } from "../lib/mongodb.js";
@@ -874,7 +874,7 @@ router.post("/", requireAuth, async (req: AuthRequest, res: Response): Promise<v
   }
 
   // 6. Create booking; release the slot if the insert fails
-  const bookingId = `ZA-${Date.now().toString(36).toUpperCase()}`;
+  const bookingId = `ZA-${Date.now().toString(36).toUpperCase()}-${randomBytes(2).toString("hex").toUpperCase()}`;
   const startOtp = randomInt(1000, 10000).toString();
   const endOtp = randomInt(1000, 10000).toString();
 
@@ -933,6 +933,7 @@ router.post("/", requireAuth, async (req: AuthRequest, res: Response): Promise<v
   }
 
   let booking;
+  let slotReservation: any = null;
   try {
     const isFullyCovered = Boolean(body.appliedUserPassId && redeemedUserPass && body.totalPaise === 0);
 
@@ -995,26 +996,51 @@ router.post("/", requireAuth, async (req: AuthRequest, res: Response): Promise<v
       ...(body.idempotencyKey ? { idempotencyKey: body.idempotencyKey } : {}),
     });
 
-    // Generate or link society visitor pass if address is in a registered society
-    createOrUpdateSocietyPass(booking).catch(() => {});
-
-    // Claim conflict-free worker slot reservation for scheduled capacity (TSK-WORKER-SLOTS-001)
+    // Claim conflict-free worker slot reservation for scheduled capacity (TSK-WORKER-SLOTS-001 / CDE-002)
     // If the booking is already confirmed (e.g. 100% discount, pass-covered, or test mode), confirm immediately.
     // Otherwise, keep it as HELD (10-minute checkout hold) until payment capture verifies.
-    claimSlotReservation({
-      bookingId: booking.bookingId,
-      serviceAreaId: slot.serviceAreaId || body.serviceAreaId,
-      date: body.scheduledDate,
-      windowStart: slot.windowStart,
-      windowEnd: slot.windowEnd,
-      customerUid: req.user!.uid,
-    })
-      .then((res) => {
-        if (res.success && res.reservation && status === "CONFIRMED") {
-          confirmSlotReservation(res.reservation.reservationId).catch(() => {});
+    slotReservation = null;
+    if (!isInstant) {
+      const claimRes = await claimSlotReservation({
+        bookingId: booking.bookingId,
+        serviceAreaId: slot.serviceAreaId || body.serviceAreaId,
+        date: body.scheduledDate,
+        windowStart: slot.windowStart,
+        windowEnd: slot.windowEnd,
+        customerUid: req.user!.uid,
+      });
+
+      if (claimRes.success && claimRes.reservation) {
+        slotReservation = claimRes.reservation;
+        if (booking.status === "CONFIRMED") {
+          await confirmSlotReservation(claimRes.reservation.reservationId).catch(() => {});
         }
-      })
-      .catch(() => {});
+      } else if (claimRes.conflict) {
+        // Real worker capacity exhaustion detected — fail closed to prevent silent overbooking
+        await Booking.deleteOne({ bookingId: booking.bookingId }).catch(() => {});
+        await releaseAvailabilitySlotCapacity(body.availabilitySlotId).catch(() => {});
+        if (body.appliedUserPassId && redeemedUserPass) {
+          await UserPass.findByIdAndUpdate(redeemedUserPass._id, {
+            $inc: { remainingVisits: 1 },
+            $pull: { history: { bookingId } },
+            $set: { status: "ACTIVE" },
+          }).catch(() => {});
+        }
+        res.status(409).json({
+          error: "The selected time slot is no longer available. Please select another slot.",
+          code: "SLOT_CAPACITY_EXHAUSTED",
+        });
+        return;
+      } else {
+        // Area has no scheduled workers configured in availability engine; fallback to on-demand dispatch
+        console.info(
+          `[worker-slots] Area ${slot.serviceAreaId || body.serviceAreaId} has no scheduled workers; booking ${booking.bookingId} will be fulfilled via on-demand dispatch`,
+        );
+      }
+    }
+
+    // Generate or link society visitor pass if address is in a registered society
+    createOrUpdateSocietyPass(booking).catch(() => {});
 
     // Record coupon redemption and atomically increment usage count
     if (effectiveCouponCode && body.discountPaise > 0) {
@@ -1053,6 +1079,9 @@ router.post("/", requireAuth, async (req: AuthRequest, res: Response): Promise<v
       });
     }
   } catch (err) {
+    if (slotReservation?.reservationId) {
+      await releaseSlotReservation(slotReservation.reservationId, "BOOKING_CREATION_FAILED").catch(() => {});
+    }
     await releaseAvailabilitySlotCapacity(body.availabilitySlotId);
     if (body.appliedUserPassId && redeemedUserPass) {
       await UserPass.findByIdAndUpdate(redeemedUserPass._id, {

@@ -569,6 +569,14 @@ export async function claimSlotReservation(
 
   const { partnerUids: candidateUids, scheduleMap } = await discoverAreaWorkers(serviceAreaId);
 
+  if (candidateUids.length === 0) {
+    return {
+      success: false,
+      reason: "NO_WORKERS_CONFIGURED",
+      conflict: false,
+    };
+  }
+
   // Prioritize preferred partner if given
   if (preferredPartnerUid && candidateUids.includes(preferredPartnerUid)) {
     candidateUids.splice(candidateUids.indexOf(preferredPartnerUid), 1);
