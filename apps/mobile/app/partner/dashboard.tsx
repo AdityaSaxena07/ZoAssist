@@ -738,6 +738,22 @@ export default function PartnerDashboardScreen() {
         <View style={styles.menuContainer}>
           <TouchableOpacity
             style={styles.menuItem}
+            onPress={() => router.push("/partner/schedule" as any)}
+            activeOpacity={0.7}
+            testID="partner-tools-schedule"
+          >
+            <View style={[styles.menuIconCircle, { backgroundColor: "#ECFDF5" }]}>
+              <Ionicons name="calendar-outline" size={18} color="#059669" />
+            </View>
+            <View style={styles.menuTextWrap}>
+              <Text style={styles.menuTitle}>Weekly Shifts & Availability</Text>
+              <Text style={styles.menuSub}>Configure working days, shifts, holidays and view booked slots</Text>
+            </View>
+            <Ionicons name="chevron-forward" size={16} color={MUTED} />
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.menuItem}
             onPress={() => router.push("/partner/history" as any)}
             activeOpacity={0.7}
           >

@@ -9,8 +9,8 @@ export interface IWeeklyShift {
 export interface IDateOverride {
   date: string; // YYYY-MM-DD
   type: "OFF" | "HOLIDAY" | "LEAVE" | "CUSTOM_HOURS";
-  shifts?: Array<{ start: string; end: string }>;
-  reason?: string;
+  shifts?: Array<{ start: string; end: string }> | undefined;
+  reason?: string | undefined;
 }
 
 const weeklyShiftSchema = new Schema(

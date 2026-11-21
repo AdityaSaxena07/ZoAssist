@@ -84,11 +84,11 @@ export async function getWorkerSchedule(partnerUid: string) {
 export async function updateWorkerSchedule(
   partnerUid: string,
   update: {
-    weeklySchedule?: IWeeklyShift[];
-    dateOverrides?: IDateOverride[];
-    bufferMinutes?: number;
-    maxDailyBookings?: number;
-    isActive?: boolean;
+    weeklySchedule?: IWeeklyShift[] | undefined;
+    dateOverrides?: IDateOverride[] | undefined;
+    bufferMinutes?: number | undefined;
+    maxDailyBookings?: number | undefined;
+    isActive?: boolean | undefined;
   },
 ) {
   return WorkerSchedule.findOneAndUpdate(
@@ -96,6 +96,47 @@ export async function updateWorkerSchedule(
     { $set: update },
     { returnDocument: "after", upsert: true },
   ).lean();
+}
+
+/**
+ * Adds or replaces a custom date override (LEAVE, HOLIDAY, OFF, CUSTOM_HOURS) for a specialist.
+ */
+export async function addDateOverride(
+  partnerUid: string,
+  override: IDateOverride,
+) {
+  await getWorkerSchedule(partnerUid); // ensure schedule exists
+  await WorkerSchedule.updateOne(
+    { partnerUid },
+    { $pull: { dateOverrides: { date: override.date } } },
+  );
+  return WorkerSchedule.findOneAndUpdate(
+    { partnerUid },
+    { $push: { dateOverrides: override } },
+    { returnDocument: "after" },
+  ).lean();
+}
+
+/**
+ * Removes a date override for a specialist.
+ */
+export async function removeDateOverride(partnerUid: string, date: string) {
+  return WorkerSchedule.findOneAndUpdate(
+    { partnerUid },
+    { $pull: { dateOverrides: { date } } },
+    { returnDocument: "after" },
+  ).lean();
+}
+
+/**
+ * Retrieves slot reservations held or confirmed for a specialist.
+ */
+export async function getPartnerReservations(partnerUid: string, date?: string) {
+  const filter: any = { partnerUid, status: { $in: ["HELD", "CONFIRMED"] } };
+  if (date) {
+    filter.date = date;
+  }
+  return WorkerSlotReservation.find(filter).sort({ date: 1, startMinutes: 1 }).lean();
 }
 
 /**

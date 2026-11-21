@@ -26,6 +26,13 @@ import { addMinutesToTimeString, calculateExtensionPricing, checkPartnerAvailabi
 import { reassignBooking, sweepExpiredOffers } from "../services/partner-assignment.js";
 import { partnerReviewStats } from "../services/partner-metrics.js";
 import { dispatchLifecycleNotification } from "../lib/notification-service.js";
+import {
+  getWorkerSchedule,
+  updateWorkerSchedule,
+  addDateOverride,
+  removeDateOverride,
+  getPartnerReservations,
+} from "../services/worker-slots.js";
 
 const router = Router();
 
@@ -1912,6 +1919,136 @@ async function handlePartnerAvailabilityToggle(req: AuthRequest, res: Response):
 
 router.post("/availability", requirePartnerAuth, handlePartnerAvailabilityToggle);
 router.put("/availability", requirePartnerAuth, handlePartnerAvailabilityToggle);
+
+// ─── Worker Availability & Schedule Management (Domain 5.3 / Master Spec §4.3) ───
+
+const updateScheduleSchema = z.object({
+  weeklySchedule: z
+    .array(
+      z.object({
+        dayOfWeek: z.number().int().min(0).max(6),
+        isWorking: z.boolean(),
+        shifts: z.array(
+          z
+            .object({
+              start: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Invalid HH:mm format"),
+              end: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Invalid HH:mm format"),
+            })
+            .refine((s) => s.start < s.end, {
+              message: "Shift end must be after shift start",
+            }),
+        ),
+      }),
+    )
+    .optional(),
+  bufferMinutes: z.number().int().min(0).max(120).optional(),
+  maxDailyBookings: z.number().int().min(1).max(20).optional(),
+  isActive: z.boolean().optional(),
+});
+
+const dateOverrideSchema = z.object({
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Date must be in YYYY-MM-DD format"),
+  type: z.enum(["OFF", "HOLIDAY", "LEAVE", "CUSTOM_HOURS"]),
+  shifts: z
+    .array(
+      z
+        .object({
+          start: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Invalid HH:mm format"),
+          end: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Invalid HH:mm format"),
+        })
+        .refine((s) => s.start < s.end, {
+          message: "Shift end must be after shift start",
+        }),
+    )
+    .optional(),
+  reason: z.string().max(200).optional(),
+});
+
+// GET /v1/partner/schedule — specialist's weekly shift configuration and date overrides
+router.get("/schedule", requirePartnerAuth, async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    await connectMongo();
+    const partnerUid = req.user!.uid;
+    const schedule = await getWorkerSchedule(partnerUid);
+    res.json({ data: schedule });
+  } catch (err: any) {
+    res.status(500).json({ error: "Failed to fetch worker schedule." });
+  }
+});
+
+// PUT /v1/partner/schedule — update weekly shift configuration
+router.put("/schedule", requirePartnerAuth, async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    await connectMongo();
+    const partnerUid = req.user!.uid;
+    const parsed = updateScheduleSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: "Invalid schedule payload.",
+        details: parsed.error.flatten().fieldErrors,
+      });
+      return;
+    }
+    const updated = await updateWorkerSchedule(partnerUid, parsed.data);
+    res.json({ data: updated });
+  } catch (err: any) {
+    res.status(500).json({ error: "Failed to update worker schedule." });
+  }
+});
+
+// POST /v1/partner/schedule/overrides — add date override (LEAVE, HOLIDAY, OFF, CUSTOM_HOURS)
+router.post("/schedule/overrides", requirePartnerAuth, async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    await connectMongo();
+    const partnerUid = req.user!.uid;
+    const parsed = dateOverrideSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: "Invalid date override payload.",
+        details: parsed.error.flatten().fieldErrors,
+      });
+      return;
+    }
+    const updated = await addDateOverride(partnerUid, parsed.data);
+    res.json({ data: updated });
+  } catch (err: any) {
+    res.status(500).json({ error: "Failed to add date override." });
+  }
+});
+
+// DELETE /v1/partner/schedule/overrides/:date — remove date override
+router.delete("/schedule/overrides/:date", requirePartnerAuth, async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    await connectMongo();
+    const partnerUid = req.user!.uid;
+    const date = getParam(req, "date");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      res.status(400).json({ error: "Date parameter must be in YYYY-MM-DD format." });
+      return;
+    }
+    const updated = await removeDateOverride(partnerUid, date);
+    res.json({ data: updated });
+  } catch (err: any) {
+    res.status(500).json({ error: "Failed to remove date override." });
+  }
+});
+
+// GET /v1/partner/schedule/reservations — view specialist's held and confirmed reservations
+router.get("/schedule/reservations", requirePartnerAuth, async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    await connectMongo();
+    const partnerUid = req.user!.uid;
+    const dateQuery = typeof req.query.date === "string" ? req.query.date : undefined;
+    if (dateQuery && !/^\d{4}-\d{2}-\d{2}$/.test(dateQuery)) {
+      res.status(400).json({ error: "Date query parameter must be in YYYY-MM-DD format." });
+      return;
+    }
+    const reservations = await getPartnerReservations(partnerUid, dateQuery);
+    res.json({ data: reservations });
+  } catch (err: any) {
+    res.status(500).json({ error: "Failed to fetch reservations." });
+  }
+});
 
 // ─── Partner Earnings & Payout Breakdown (ZA-PAR-004 / Master Spec §4.7) ──────
 

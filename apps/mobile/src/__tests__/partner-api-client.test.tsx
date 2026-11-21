@@ -304,4 +304,48 @@ describe("Token isolation across partner and customer endpoints", () => {
     expect(headers["Authorization"]).toBeUndefined();
     expect(headers["x-platform"]).toBe("ios");
   });
+
+  it("partnerApi schedule methods call correct endpoints with partner token", async () => {
+    const fetchMock = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ data: { partnerUid: "P-1" } }),
+    });
+    (global as any).fetch = fetchMock;
+
+    const mod = loadApi({ os: "ios" });
+    mod.registerPartnerTokenGetter(() => "active-partner-jwt-token");
+
+    // getSchedule
+    await mod.partnerApi.getSchedule();
+    expect(fetchMock.mock.calls[0][0]).toMatch(/\/v1\/partner\/schedule$/);
+    expect(fetchMock.mock.calls[0][1].method).toBe("GET");
+    expect(fetchMock.mock.calls[0][1].headers["Authorization"]).toBe("Bearer active-partner-jwt-token");
+
+    // updateSchedule
+    await mod.partnerApi.updateSchedule({ bufferMinutes: 20 });
+    expect(fetchMock.mock.calls[1][0]).toMatch(/\/v1\/partner\/schedule$/);
+    expect(fetchMock.mock.calls[1][1].method).toBe("PUT");
+    expect(fetchMock.mock.calls[1][1].headers["Authorization"]).toBe("Bearer active-partner-jwt-token");
+    expect(fetchMock.mock.calls[1][1].body).toBe(JSON.stringify({ bufferMinutes: 20 }));
+
+    // addScheduleOverride
+    await mod.partnerApi.addScheduleOverride({ date: "2026-12-25", type: "HOLIDAY" });
+    expect(fetchMock.mock.calls[2][0]).toMatch(/\/v1\/partner\/schedule\/overrides$/);
+    expect(fetchMock.mock.calls[2][1].method).toBe("POST");
+    expect(fetchMock.mock.calls[2][1].headers["Authorization"]).toBe("Bearer active-partner-jwt-token");
+    expect(fetchMock.mock.calls[2][1].body).toBe(JSON.stringify({ date: "2026-12-25", type: "HOLIDAY" }));
+
+    // deleteScheduleOverride
+    await mod.partnerApi.deleteScheduleOverride("2026-12-25");
+    expect(fetchMock.mock.calls[3][0]).toMatch(/\/v1\/partner\/schedule\/overrides\/2026-12-25$/);
+    expect(fetchMock.mock.calls[3][1].method).toBe("DELETE");
+    expect(fetchMock.mock.calls[3][1].headers["Authorization"]).toBe("Bearer active-partner-jwt-token");
+
+    // getScheduleReservations
+    await mod.partnerApi.getScheduleReservations("2026-12-25");
+    expect(fetchMock.mock.calls[4][0]).toMatch(/\/v1\/partner\/schedule\/reservations\?date=2026-12-25$/);
+    expect(fetchMock.mock.calls[4][1].method).toBe("GET");
+    expect(fetchMock.mock.calls[4][1].headers["Authorization"]).toBe("Bearer active-partner-jwt-token");
+  });
 });

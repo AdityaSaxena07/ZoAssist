@@ -1370,4 +1370,76 @@ export const partnerApi = {
       { durationMinutes, ...(reason ? { reason } : {}) },
       token || getEffectivePartnerToken() || undefined,
     ),
+
+  getSchedule: (token?: string) =>
+    api.get<{ data: WorkerScheduleData }>(
+      "/partner/schedule",
+      token || getEffectivePartnerToken() || undefined,
+    ),
+
+  updateSchedule: (payload: Partial<WorkerScheduleData>, token?: string) =>
+    api.put<{ data: WorkerScheduleData }>(
+      "/partner/schedule",
+      payload,
+      token || getEffectivePartnerToken() || undefined,
+    ),
+
+  addScheduleOverride: (override: WorkerDateOverride, token?: string) =>
+    api.post<{ data: WorkerScheduleData }>(
+      "/partner/schedule/overrides",
+      override,
+      token || getEffectivePartnerToken() || undefined,
+    ),
+
+  deleteScheduleOverride: (date: string, token?: string) =>
+    api.delete<{ data: WorkerScheduleData }>(
+      `/partner/schedule/overrides/${encodeURIComponent(date)}`,
+      token || getEffectivePartnerToken() || undefined,
+    ),
+
+  getScheduleReservations: (date?: string, token?: string) => {
+    const qs = date ? `?date=${encodeURIComponent(date)}` : "";
+    return api.get<{ data: WorkerSlotReservationItem[] }>(
+      `/partner/schedule/reservations${qs}`,
+      token || getEffectivePartnerToken() || undefined,
+    );
+  },
 };
+
+export interface WorkerWeeklyShift {
+  dayOfWeek: number;
+  isWorking: boolean;
+  shifts: Array<{ start: string; end: string }>;
+}
+
+export interface WorkerDateOverride {
+  date: string;
+  type: "OFF" | "HOLIDAY" | "LEAVE" | "CUSTOM_HOURS";
+  shifts?: Array<{ start: string; end: string }>;
+  reason?: string;
+}
+
+export interface WorkerScheduleData {
+  partnerUid: string;
+  serviceAreaId: string;
+  weeklySchedule: WorkerWeeklyShift[];
+  dateOverrides: WorkerDateOverride[];
+  bufferMinutes: number;
+  maxDailyBookings: number;
+  isActive: boolean;
+}
+
+export interface WorkerSlotReservationItem {
+  reservationId: string;
+  bookingId: string | null;
+  partnerUid: string;
+  serviceAreaId: string;
+  date: string;
+  windowStart: string;
+  windowEnd: string;
+  startMinutes: number;
+  endMinutes: number;
+  bufferStartMinutes: number;
+  bufferEndMinutes: number;
+  status: "HELD" | "CONFIRMED" | "RELEASED" | "EXPIRED";
+}
