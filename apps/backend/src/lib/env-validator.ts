@@ -10,6 +10,11 @@
 
 export const DESIGNATED_DEMO_PHONE = "+919999999999";
 export const DESIGNATED_DEMO_OTP = "123456";
+/**
+ * Dedicated phone of the seeded DEMO worker (seed/seed-demo-worker.ts). Deliberately different
+ * from the customer demo phone and from every seeded real-looking partner.
+ */
+export const DESIGNATED_DEMO_PARTNER_PHONE = "+919000000001";
 
 /**
  * Returns true if the environment is strictly production (including common alias "prod").
@@ -81,6 +86,23 @@ export function isLocalDemoOtpAllowed(phone?: string): boolean {
     : `+${clean}`;
 
   return normalized === DESIGNATED_DEMO_PHONE;
+}
+
+/**
+ * Local-only demo login for the seeded DEMO worker. All must hold:
+ * 1. not production, verified local/dev/test NODE_ENV, ZOASSIST_TEST_MODE=true;
+ * 2. the exact designated demo worker phone;
+ * 3. the stored PartnerProfile is flagged isDemoAccount (only the gated seed sets this).
+ * The OTP challenge is still stored, attempt-limited, expiring and single-use; only its code is
+ * the designated demo code instead of a random one. Real partners never qualify.
+ */
+export function isLocalDemoPartnerOtpAllowed(phone: string | undefined, partner: { isDemoAccount?: unknown } | null | undefined): boolean {
+  if (!phone || !partner) return false;
+  if (isProduction() || !isLocalDev() || !isTestModeEnabled()) return false;
+  if (partner.isDemoAccount !== true) return false;
+  const clean = phone.replace(/[^\d+]/g, "");
+  const normalized = clean.startsWith("+") ? clean : clean.length === 10 ? `+91${clean}` : `+${clean}`;
+  return normalized === DESIGNATED_DEMO_PARTNER_PHONE;
 }
 
 /** Development-only JWT signing secret. It is public (in source), so only local dev may use it. */

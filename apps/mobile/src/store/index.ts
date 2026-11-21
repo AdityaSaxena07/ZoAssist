@@ -524,6 +524,8 @@ export interface PartnerProfileSummary {
   reviewCount?: number;
   completedBookings: number;
   lastOnlineAt?: string;
+  /** Synthetic local-development account: the worker app labels it DEMO everywhere. */
+  isDemoAccount?: boolean;
 }
 
 export interface PartnerPendingOffer {

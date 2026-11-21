@@ -11,6 +11,7 @@ import {
   ActivityIndicator,
 } from "react-native";
 import { useRouter } from "expo-router";
+import { openCustomerApp } from "@/lib/app-role";
 import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { partnerApi, ApiError } from "@/lib/api";
@@ -34,6 +35,7 @@ export default function PartnerLoginScreen() {
   const { setPartnerSession } = usePartnerStore();
 
   const [step, setStep] = useState<"PHONE" | "OTP">("PHONE");
+  const [isDemoAccount, setIsDemoAccount] = useState(false);
   const [phone, setPhone] = useState("");
   const [otp, setOtp] = useState("");
   const [cooldown, setCooldown] = useState(0);
@@ -63,6 +65,7 @@ export default function PartnerLoginScreen() {
 
     try {
       const res = await partnerApi.requestOtp(cleanDigits);
+      setIsDemoAccount(res.demoAccount === true);
       setStep("OTP");
       setCooldown(res.cooldownSec || 30);
       setTimeout(() => otpInputRef.current?.focus(), 250);
@@ -104,6 +107,7 @@ export default function PartnerLoginScreen() {
           // No invented default: formatRating shows a non-finite rating as "No ratings yet".
           rating: typeof payload.partner.rating === "number" ? payload.partner.rating : Number.NaN,
           completedBookings: 0,
+          isDemoAccount: payload.partner.isDemoAccount === true,
         });
 
         triggerHaptic("success");
@@ -219,6 +223,15 @@ export default function PartnerLoginScreen() {
                 <Text style={styles.editPhoneText}>Change phone: +91 {phone}</Text>
               </TouchableOpacity>
 
+              {isDemoAccount && (
+                <View style={styles.devOtpBanner} accessibilityRole="text">
+                  <Ionicons name="flask-outline" size={16} color="#065F46" />
+                  <Text style={styles.devOtpBannerText}>
+                    DEMO worker account (local development). Code: 123456
+                  </Text>
+                </View>
+              )}
+
               <Text style={styles.inputLabel}>6-Digit Verification Code</Text>
 
               <TextInput
@@ -274,7 +287,7 @@ export default function PartnerLoginScreen() {
           {/* Customer App Return Link */}
           <TouchableOpacity
             style={styles.customerReturnBtn}
-            onPress={() => router.replace("/(tabs)/home" as any)}
+            onPress={() => openCustomerApp(router)}
           >
             <Ionicons name="home-outline" size={16} color={MUTED} />
             <Text style={styles.customerReturnText}>Return to Customer Marketplace</Text>

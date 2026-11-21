@@ -21,7 +21,7 @@ import {
   type GatewayOrder,
 } from "@/lib/checkout-payment";
 import { StatusCard as PaymentStatusCard } from "@/ui/StatusCard";
-import type { Tone } from "@/ui/tokens";
+import type { Tone } from "@/ui/scale";
 
 interface PaymentNotice {
   tone: Tone;

@@ -62,6 +62,9 @@ const partnerProfileSchema = new Schema(
       index: true,
     },
     lastOnlineAt: { type: Date, default: Date.now },
+    // Development-only synthetic account created by seed/seed-demo-worker.ts. Shown as DEMO in
+    // the worker app; enables the local demo OTP for its dedicated phone only (env-validator.ts).
+    isDemoAccount: { type: Boolean, default: false, index: true },
   },
   { timestamps: true },
 );

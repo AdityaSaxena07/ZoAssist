@@ -1,0 +1,7 @@
+# P1 worker origin: before (running old dev.mjs on :8082) vs after (scripts/worker-web-proxy.mjs on :8092)
+Sat Nov 21 21:43:32 IST 2026
+BEFORE  GET http://localhost:8082/  -> 302 Location: http://localhost:8081/partner/login
+BEFORE  GET http://localhost:8082/partner/dashboard -> 302 Location: http://localhost:8081/partner/dashboard
+AFTER   GET http://localhost:8092/  -> 302 Location: http://localhost:8092/partner/login
+AFTER   GET http://localhost:8092/partner/dashboard -> 200 (served in place)
+AFTER   role marker: __ZOASSIST_APP_ROLE__="worker"

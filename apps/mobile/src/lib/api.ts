@@ -13,7 +13,8 @@ import { offlineManager } from "./offline-manager";
 // Development host LAN IP for physical device testing on local Wi-Fi:
 export const DEFAULT_LAN_API_URL = "http://192.168.1.6:4000/v1";
 
-const rawEnvUrl = (process.env["EXPO_PUBLIC_API_URL"] ?? "http://localhost:4000/v1").replace(/\/$/, "");
+// Dot notation: Expo inlines EXPO_PUBLIC_* at build time only in this form (bracket access is undefined on native builds).
+const rawEnvUrl = (process.env.EXPO_PUBLIC_API_URL ?? "http://localhost:4000/v1").replace(/\/$/, "");
 
 /**
  * Loopback and RFC 1918 private IPv4 hosts: localhost, 127.x.x.x, 10.x.x.x,
@@ -1210,6 +1211,8 @@ export interface PartnerAuthResponse {
       isOnline: boolean;
       rating: number;
       primaryService: string;
+      /** Synthetic local-development account (seed/seed-demo-worker.ts). */
+      isDemoAccount?: boolean;
     };
     expiresAt: number;
   };
@@ -1364,7 +1367,7 @@ function formatE164Phone(phone: string): string {
 
 export const partnerApi = {
   requestOtp: (phone: string) =>
-    api.post<{ success: boolean; message: string; cooldownSec: number; devOtp?: string }>(
+    api.post<{ success: boolean; message: string; cooldownSec: number; devOtp?: string; demoAccount?: boolean }>(
       "/partner/auth/request-otp",
       { phone: formatE164Phone(phone) },
     ),

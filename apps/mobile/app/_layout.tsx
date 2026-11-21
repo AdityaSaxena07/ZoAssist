@@ -42,6 +42,7 @@ import {
 } from "@expo-google-fonts/inter";
 
 import { ZAErrorBoundary, ZoAssistSplashScreen, OfflineBanner } from "@/ui";
+import { WorkerOriginGuard } from "@/ui/WorkerOriginGuard";
 
 // Prevent auto-hiding splash until fonts + auth are ready
 SplashScreen.preventAutoHideAsync().catch(() => {});
@@ -316,6 +317,7 @@ export default function RootLayout() {
         <QueryClientProvider client={queryClient}>
           <StatusBar style="dark" />
           <OfflineBanner />
+          <WorkerOriginGuard />
           <Stack screenOptions={{ headerShown: false }}>
             <Stack.Screen name="index" />
             <Stack.Screen name="(tabs)" />

@@ -7,6 +7,7 @@ import os from 'node:os';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createWorkerWebProxy } from './worker-web-proxy.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -163,44 +164,12 @@ function waitForHealth(url, timeoutMs = 20000) {
   });
 }
 
-function startWorkerAppServer(lanIp) {
-  const lanHost = lanIp || 'localhost';
-  const server = http.createServer((req, res) => {
-    const hostHeader = req.headers.host || 'localhost:8082';
-    const clientHost = hostHeader.split(':')[0];
-    const targetHost = (clientHost === 'localhost' || clientHost === '127.0.0.1') ? 'localhost' : lanHost;
-    const url = new URL(req.url || '/', `http://${hostHeader}`);
-
-    // Health / probe
-    if (url.pathname === '/health' || url.pathname === '/ping') {
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ status: 'ok', service: 'zoassist-worker-app', port: 8082 }));
-      return;
-    }
-
-    // Direct download links
-    if (url.pathname === '/download' || url.pathname === '/download/worker') {
-      res.writeHead(302, { Location: `http://${targetHost}:4000/download/worker` });
-      res.end();
-      return;
-    }
-
-    if (url.pathname === '/apk' || url.pathname === '/download/worker-app.apk') {
-      res.writeHead(302, { Location: `http://${targetHost}:4000/download/worker-app.apk` });
-      res.end();
-      return;
-    }
-
-    // Default route: route straight to Worker App on Expo Web (/partner/login)
-    const targetPath = url.pathname === '/' ? '/partner/login' : url.pathname;
-    res.writeHead(302, { Location: `http://${targetHost}:8081${targetPath}${url.search}` });
-    res.end();
-  });
-
+function startWorkerAppServer() {
+  // Same-origin reverse proxy to Metro: the worker app stays on :8082 (see worker-web-proxy.mjs).
+  const server = createWorkerWebProxy({ metroPort: 8081, backendPort: 4000 });
   server.listen(8082, '0.0.0.0', () => {
-    console.log(`${green}✔${reset} Dedicated Worker App service active on port 8082`);
+    console.log(`${green}✔${reset} Worker App served on its own origin: http://localhost:8082 (proxied to Metro :8081)`);
   });
-
   return server;
 }
 
@@ -242,7 +211,7 @@ async function main() {
   }
 
   // 4. Start Dedicated Worker App Server
-  const workerServer = startWorkerAppServer(lanIp);
+  const workerServer = startWorkerAppServer();
 
   // 5. Print Dashboard Links Banner
   console.log(`${bold}${green}========================================================================${reset}`);
@@ -253,7 +222,7 @@ async function main() {
   console.log(`  ${bold}🩺 Health Check:${reset}       http://localhost:4000/v1/health`);
   console.log(`  ${bold}🛡️  Admin Portal:${reset}       http://localhost:4000/admin/`);
   console.log(`  ${bold}🛒 Customer Web App:${reset}    http://localhost:8081  (or press 'w' below)`);
-  console.log(`  ${bold}👷 Worker Web App:${reset}      http://localhost:8082  (or http://localhost:8081/partner/login)`);
+  console.log(`  ${bold}👷 Worker Web App:${reset}      http://localhost:8082  (LAN: http://${lanHost}:8082)`);
   console.log(`  ${bold}📱 Worker Mobile App:${reset}   exp://${lanHost}:8081/--/partner/login`);
   console.log(`  ${bold}📥 Worker App Download:${reset} http://localhost:4000/download/worker (LAN: http://${lanHost}:4000/download/worker)`);
   console.log(`  ${bold}📦 Direct APK Download:${reset} http://localhost:4000/download/worker-app.apk`);

@@ -1,0 +1,213 @@
+{
+  "at": "2026-11-21T16:13:12.799Z",
+  "WORKER": "http://localhost:8092",
+  "results": [
+    {
+      "name": "worker origin / lands on /partner/login on the SAME origin",
+      "ok": true,
+      "detail": "http://localhost:8092/partner/login"
+    },
+    {
+      "name": "no navigation ever left the worker origin (so far)",
+      "ok": true,
+      "detail": "http://localhost:8092/partner/login"
+    },
+    {
+      "name": "demo account hint shown after requesting the code",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "login redirects to /partner/dashboard on the worker origin (not :8081)",
+      "ok": true,
+      "detail": "http://localhost:8092/partner/dashboard"
+    },
+    {
+      "name": "dashboard is labelled DEMO",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "refresh stays on worker dashboard",
+      "ok": true,
+      "detail": "http://localhost:8092/partner/dashboard"
+    },
+    {
+      "name": "refresh keeps the worker session",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "dashboard → Earnings stays on worker origin",
+      "ok": true,
+      "detail": "http://localhost:8092/partner/earnings?__EXPO_ROUTER_key=undefined-bPoL9BADvaemwm3LBIb2o"
+    },
+    {
+      "name": "dashboard → Job history stays on worker origin",
+      "ok": true,
+      "detail": "http://localhost:8092/partner/history"
+    },
+    {
+      "name": "deep link /partner/schedule opens in place",
+      "ok": true,
+      "detail": "http://localhost:8092/partner/schedule"
+    },
+    {
+      "name": "deep link to the active job opens in place",
+      "ok": true,
+      "detail": "http://localhost:8092/partner/active-job?bookingId=BK-DEMOW-TODAY"
+    },
+    {
+      "name": "customer route on worker origin → worker dashboard",
+      "ok": true,
+      "detail": "http://localhost:8092/partner/dashboard"
+    },
+    {
+      "name": "logout → /partner/login on worker origin",
+      "ok": true,
+      "detail": "http://localhost:8092/partner/login"
+    },
+    {
+      "name": "signed out: dashboard deep link → login",
+      "ok": true,
+      "detail": "http://localhost:8092/partner/login"
+    },
+    {
+      "name": "second login → dashboard on worker origin",
+      "ok": true,
+      "detail": "http://localhost:8092/partner/dashboard"
+    },
+    {
+      "name": "customer origin is not marked as the worker app",
+      "ok": true,
+      "detail": "null"
+    },
+    {
+      "name": "customer origin stays on customer routes",
+      "ok": true,
+      "detail": "http://localhost:8081/sign-in"
+    },
+    {
+      "name": "the whole worker journey never navigated to :8081",
+      "ok": true,
+      "detail": "9 navigations"
+    },
+    {
+      "name": "no uncaught page exceptions",
+      "ok": true,
+      "detail": ""
+    }
+  ],
+  "navigations": [
+    "http://localhost:8092/partner/login",
+    "http://localhost:8092/partner/dashboard",
+    "http://localhost:8092/partner/dashboard",
+    "http://localhost:8092/partner/dashboard",
+    "http://localhost:8092/partner/schedule",
+    "http://localhost:8092/partner/active-job?bookingId=BK-DEMOW-TODAY",
+    "http://localhost:8092/home",
+    "http://localhost:8092/partner/profile",
+    "http://localhost:8092/partner/dashboard",
+    "http://localhost:8081/"
+  ],
+  "events": {
+    "console": [
+      {
+        "type": "warning",
+        "text": "\"shadow*\" style props are deprecated. Use \"boxShadow\"."
+      },
+      {
+        "type": "warning",
+        "text": "\"textShadow*\" style props are deprecated. Use \"textShadow\"."
+      },
+      {
+        "type": "warning",
+        "text": "props.pointerEvents is deprecated. Use style.pointerEvents"
+      },
+      {
+        "type": "warning",
+        "text": "\"shadow*\" style props are deprecated. Use \"boxShadow\"."
+      },
+      {
+        "type": "warning",
+        "text": "\"textShadow*\" style props are deprecated. Use \"textShadow\"."
+      },
+      {
+        "type": "warning",
+        "text": "\"shadow*\" style props are deprecated. Use \"boxShadow\"."
+      },
+      {
+        "type": "warning",
+        "text": "\"textShadow*\" style props are deprecated. Use \"textShadow\"."
+      },
+      {
+        "type": "warning",
+        "text": "\"shadow*\" style props are deprecated. Use \"boxShadow\"."
+      },
+      {
+        "type": "warning",
+        "text": "\"textShadow*\" style props are deprecated. Use \"textShadow\"."
+      },
+      {
+        "type": "warning",
+        "text": "\"shadow*\" style props are deprecated. Use \"boxShadow\"."
+      },
+      {
+        "type": "warning",
+        "text": "\"textShadow*\" style props are deprecated. Use \"textShadow\"."
+      },
+      {
+        "type": "warning",
+        "text": "\"shadow*\" style props are deprecated. Use \"boxShadow\"."
+      },
+      {
+        "type": "warning",
+        "text": "\"textShadow*\" style props are deprecated. Use \"textShadow\"."
+      },
+      {
+        "type": "warning",
+        "text": "\"shadow*\" style props are deprecated. Use \"boxShadow\"."
+      },
+      {
+        "type": "warning",
+        "text": "\"textShadow*\" style props are deprecated. Use \"textShadow\"."
+      },
+      {
+        "type": "warning",
+        "text": "\"shadow*\" style props are deprecated. Use \"boxShadow\"."
+      },
+      {
+        "type": "warning",
+        "text": "\"textShadow*\" style props are deprecated. Use \"textShadow\"."
+      },
+      {
+        "type": "warning",
+        "text": "props.pointerEvents is deprecated. Use style.pointerEvents"
+      },
+      {
+        "type": "warning",
+        "text": "\"shadow*\" style props are deprecated. Use \"boxShadow\"."
+      },
+      {
+        "type": "warning",
+        "text": "\"textShadow*\" style props are deprecated. Use \"textShadow\"."
+      },
+      {
+        "type": "warning",
+        "text": "props.pointerEvents is deprecated. Use style.pointerEvents"
+      },
+      {
+        "type": "warning",
+        "text": "\"shadow*\" style props are deprecated. Use \"boxShadow\"."
+      },
+      {
+        "type": "warning",
+        "text": "\"textShadow*\" style props are deprecated. Use \"textShadow\"."
+      }
+    ],
+    "exceptions": [],
+    "csp": [],
+    "network": [],
+    "securityLog": []
+  }
+}

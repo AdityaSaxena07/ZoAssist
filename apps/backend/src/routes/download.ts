@@ -11,6 +11,18 @@ const require = createRequire(import.meta.url);
 
 const router = Router();
 
+/**
+ * Worker web app login URL. The worker app has its own origin (:8082 in local dev, served by
+ * scripts/worker-web-proxy.mjs) and must never be linked through the customer origin (:8081).
+ * WORKER_WEB_URL overrides it for deployed environments, e.g. https://partner.example.com.
+ */
+export function workerWebLoginUrl(host: string): string {
+  const configured = (process.env["WORKER_WEB_URL"] ?? "").trim().replace(/\/$/, "");
+  if (configured) return `${configured}/partner/login`;
+  const port = (process.env["WORKER_WEB_PORT"] ?? "").trim() || "8082";
+  return `http://${host}:${port}/partner/login`;
+}
+
 function getLanIp(): string {
   const interfaces = os.networkInterfaces();
   for (const name of Object.keys(interfaces)) {
@@ -106,8 +118,8 @@ router.get(["/", "/worker"], (req: Request, res: Response) => {
   const hostname = rawHost.split(":")[0];
   const ip = hostname === "localhost" || hostname === "127.0.0.1" ? getLanIp() : hostname;
 
-  const webUrl = `http://${ip}:8081/partner/login`;
-  const proxyUrl = `http://${ip}:8082`;
+  const webUrl = workerWebLoginUrl(ip || "localhost");
+  const proxyUrl = webUrl.replace(/\/partner\/login$/, "");
   const expoUrl = `exp://${ip}:8081/--/partner/login`;
   const apkDownloadUrl = `/download/worker-app.apk`;
 

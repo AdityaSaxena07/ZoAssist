@@ -14,6 +14,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { partnerApi, ApiError, type PartnerEarningsData } from "@/lib/api";
 import { usePartnerStore } from "@/store";
+import { StatusCard } from "@/ui/StatusCard";
 import { useRedirectWhen } from "@/lib/partner-redirect";
 import { formatBookingSchedule, humanizeStatus } from "@/lib/booking-status";
 import { earningsBreakdown, formatRupees } from "@/lib/partner-earnings";
@@ -31,7 +32,8 @@ import {
 
 export default function PartnerEarningsScreen() {
   const router = useRouter();
-  const { partnerToken, clearPartnerSession } = usePartnerStore();
+  const { partnerToken, clearPartnerSession, partner } = usePartnerStore();
+  const isDemo = Boolean(partner?.isDemoAccount);
   // Partner calls carry this token explicitly; a missing or blank token fails closed
   // (see the dashboard for why null is not cleared).
   const sessionToken = partnerToken?.trim() || null;
@@ -114,6 +116,15 @@ export default function PartnerEarningsScreen() {
           <Text style={styles.navTitle}>Earnings & Settlements</Text>
           <View style={{ width: 38 }} />
         </View>
+
+        {isDemo ? (
+          <StatusCard
+            tone="warning"
+            title="Demo account"
+            message="These earnings are simulated for demonstration. No money is paid out."
+            testID="demo-earnings-notice"
+          />
+        ) : null}
 
         {loading ? (
           <View style={styles.loaderWrap}>

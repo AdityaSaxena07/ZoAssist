@@ -19,7 +19,13 @@ import {
 } from "../lib/otp.js";
 import { normalizePhone, phoneMatchRegex } from "../lib/phone.js";
 import { signSessionToken } from "../lib/jwt-session.js";
-import { isProduction, isTestModeEnabled, isLocalDev } from "../lib/env-validator.js";
+import {
+  isProduction,
+  isTestModeEnabled,
+  isLocalDev,
+  isLocalDemoPartnerOtpAllowed,
+  DESIGNATED_DEMO_OTP,
+} from "../lib/env-validator.js";
 import { requireAuth, requireRole, requirePartnerAuth, type AuthRequest } from "../middleware/auth.js";
 import { getParam } from "../lib/params.js";
 import { addMinutesToTimeString, calculateExtensionPricing, checkPartnerAvailability } from "./bookings.js";
@@ -118,11 +124,14 @@ router.post("/auth/request-otp", async (req: AuthRequest, res: Response): Promis
       return;
     }
 
-    // Cryptographically random 6-digit code; partners never get a static code (AUTH-05)
+    // Cryptographically random 6-digit code; partners never get a static code (AUTH-05),
+    // except the seeded local DEMO worker (gated in isLocalDemoPartnerOtpAllowed). Even then the
+    // challenge is stored, expiring, attempt-limited and single-use like any other.
+    const demoLogin = isLocalDemoPartnerOtpAllowed(cleanPhone, partner as any);
     await storeOtpChallenge({
       phone: cleanPhone,
       purpose: OTP_PURPOSE.PARTNER_LOGIN,
-      code: generateOtpCode(),
+      code: demoLogin ? DESIGNATED_DEMO_OTP : generateOtpCode(),
       ttlMs: 10 * 60 * 1000,
       ip: req.ip ? String(req.ip) : null,
     });
@@ -134,8 +143,11 @@ router.post("/auth/request-otp", async (req: AuthRequest, res: Response): Promis
 
     res.json({
       success: true,
-      message: "Verification code sent to registered partner phone.",
+      message: demoLogin
+        ? "Demo worker account (local development only)."
+        : "Verification code sent to registered partner phone.",
       cooldownSec: OTP_RESEND_COOLDOWN_SECONDS,
+      ...(demoLogin ? { demoAccount: true } : {}),
     });
   } catch (err) {
     res.status(500).json({ error: "Failed to dispatch partner verification code." });
@@ -246,6 +258,7 @@ router.post("/auth/verify-otp", async (req: AuthRequest, res: Response): Promise
           isOnline: partner.isOnline ?? true,
           rating: partner.rating ?? null,
           primaryService: partner.primaryService,
+          isDemoAccount: (partner as any).isDemoAccount === true,
         },
         expiresAt: sessionExpiresAt.getTime(),
       },
@@ -925,6 +938,7 @@ router.get("/dashboard", requirePartnerAuth, async (req: AuthRequest, res: Respo
           reviewCount: realReviewCount,
           completedBookings: completedBookingsCount,
           lastOnlineAt: partner.lastOnlineAt,
+          isDemoAccount: (partner as any).isDemoAccount === true,
         },
         shift: {
           isOnline,

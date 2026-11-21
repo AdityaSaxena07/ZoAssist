@@ -1,0 +1,11 @@
+Seeding DEMO worker into database "zoassist_e2e" …
+DEMO worker ready: partner-demo-worker (+919000000001)
+  BK-DEMOW-TODAY       PARTNER_ASSIGNED  2026-11-21  start code 4701 · end code 1039
+  BK-DEMOW-TOMORROW    PARTNER_ASSIGNED  2026-11-22  start code 7268 · end code 1972
+  BK-DEMOW-HIST1       COMPLETED         2026-11-20
+  BK-DEMOW-HIST2       COMPLETED         2026-11-18
+  BK-DEMOW-HIST3       COMPLETED         2026-11-15
+  BK-DEMOW-HIST4       COMPLETED         2026-11-12
+
+Log in at the worker app (http://localhost:8082) with phone 90000 00001.
+The demo login needs ZOASSIST_TEST_MODE=true; see docs/engineering/local-demo-accounts.md.

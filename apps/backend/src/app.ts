@@ -26,7 +26,7 @@ import { userRouter, waitlistRouter, supportRouter } from "./routes/user.js";
 import { supportAgentRouter } from "./routes/support-agent.js";
 import demandPoolsRouter from "./routes/demand-pools.js";
 import { safetyRouter } from "./routes/safety.js";
-import downloadRouter from "./routes/download.js";
+import downloadRouter, { workerWebLoginUrl } from "./routes/download.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -291,8 +291,8 @@ export function createApp() {
   app.use("/v1/download", downloadRouter);
   app.get("/worker", (req: Request, res: Response) => {
     const rawHost = req.headers.host || "localhost:4000";
-    const host = rawHost.split(":")[0];
-    res.redirect(`http://${host}:8081/partner/login`);
+    const host = rawHost.split(":")[0] || "localhost";
+    res.redirect(workerWebLoginUrl(host));
   });
 
   // ─── 404 ──────────────────────────────────────────────────────────────────

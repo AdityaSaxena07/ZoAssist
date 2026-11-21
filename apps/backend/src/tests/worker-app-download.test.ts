@@ -3,6 +3,7 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import request from "supertest";
 import mongoose from "mongoose";
 import http from "node:http";
+import net from "node:net";
 import { createApp } from "../app.js";
 
 describe("Worker App & Download Endpoints", () => {
@@ -75,40 +76,109 @@ describe("Worker App & Download Endpoints", () => {
   });
 
   describe("4. Worker Web Launcher Redirect (/worker)", () => {
-    it("redirects /worker to the worker app login screen on port 8081", async () => {
+    // TSK-PAYMENT-WORKER-UX-001 P1: the worker app has its own origin (:8082); it must never be
+    // reached through the customer origin (:8081).
+    it("redirects /worker to the worker app's own origin, never the customer app port", async () => {
       const res = await request(app).get("/worker").set("host", "localhost:4000");
       expect(res.status).toBe(302);
-      expect(res.headers.location).toBe("http://localhost:8081/partner/login");
+      expect(res.headers.location).toBe("http://localhost:8082/partner/login");
+      expect(res.headers.location).not.toContain(":8081");
+    });
+
+    it("honours WORKER_WEB_URL for deployed worker origins", async () => {
+      const prev = process.env["WORKER_WEB_URL"];
+      process.env["WORKER_WEB_URL"] = "https://partner.zoassist.example/";
+      try {
+        const res = await request(app).get("/worker").set("host", "api.zoassist.example");
+        expect(res.headers.location).toBe("https://partner.zoassist.example/partner/login");
+      } finally {
+        if (prev === undefined) delete process.env["WORKER_WEB_URL"];
+        else process.env["WORKER_WEB_URL"] = prev;
+      }
     });
   });
 
-  describe("5. Port 8082 Dedicated Worker Proxy Server Contract", () => {
-    it("redirects root / to /partner/login on Expo Web", async () => {
-      // Simulate dev.mjs worker server
-      const workerHandler = (req: http.IncomingMessage, res: http.ServerResponse) => {
-        const url = new URL(req.url || "/", "http://localhost:8082");
-        if (url.pathname === "/download") {
-          res.writeHead(302, { Location: "http://localhost:4000/download/worker" });
+  describe("5. Port 8082 worker origin (scripts/worker-web-proxy.mjs)", () => {
+    it("is a same-origin proxy to Metro, not a redirect to :8081", async () => {
+      // @ts-expect-error untyped dev script (plain ESM)
+      const { createWorkerWebProxy } = await import("../../../../scripts/worker-web-proxy.mjs");
+
+      // Fake Metro: HTML shell, a JS asset, an absolute redirect, and a WebSocket echo.
+      const metro = http.createServer((req, res) => {
+        if (req.url === "/asset.js") {
+          res.writeHead(200, { "content-type": "application/javascript" });
+          res.end("console.log('bundle')");
+          return;
+        }
+        if (req.url === "/old") {
+          res.writeHead(302, { location: `http://127.0.0.1:${metroPort}/partner/dashboard` });
           res.end();
           return;
         }
-        res.writeHead(302, { Location: "http://localhost:8081/partner/login" });
-        res.end();
-      };
+        res.writeHead(200, { "content-type": "text/html" });
+        res.end(`<!doctype html><html><head><title>x</title></head><body>${req.url}|host=${req.headers.host}</body></html>`);
+      });
+      metro.on("upgrade", (_req, socket) => {
+        socket.write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n");
+        socket.on("data", (d: Buffer) => socket.write(d));
+      });
+      await new Promise<void>((r) => metro.listen(0, "127.0.0.1", r));
+      const metroPort = (metro.address() as any).port;
 
-      const server = http.createServer(workerHandler);
-      await new Promise<void>((resolve) => server.listen(0, resolve));
-      const port = (server.address() as any).port;
+      const proxy = createWorkerWebProxy({ metroPort, backendPort: 4000 });
+      await new Promise<void>((r) => proxy.listen(0, "127.0.0.1", r));
+      const port = (proxy.address() as any).port;
+      const base = `http://127.0.0.1:${port}`;
 
-      const res = await request(`http://127.0.0.1:${port}`).get("/");
-      expect(res.status).toBe(302);
-      expect(res.headers.location).toBe("http://localhost:8081/partner/login");
+      try {
+        // Entry: relative redirect, so the browser stays on the worker origin.
+        const root = await request(base).get("/");
+        expect(root.status).toBe(302);
+        expect(root.headers.location).toBe("/partner/login");
 
-      const downloadRes = await request(`http://127.0.0.1:${port}`).get("/download");
-      expect(downloadRes.status).toBe(302);
-      expect(downloadRes.headers.location).toBe("http://localhost:4000/download/worker");
+        // Deep link / refresh: served in place (200), never bounced to another port.
+        const page = await request(base).get("/partner/dashboard").set("accept", "text/html");
+        expect(page.status).toBe(200);
+        expect(page.text).toContain("/partner/dashboard|host=127.0.0.1:" + metroPort);
+        expect(page.text).toContain('window.__ZOASSIST_APP_ROLE__="worker"');
+        expect(page.text).toContain('window.__ZOASSIST_CUSTOMER_WEB_URL__="http://127.0.0.1:' + metroPort + '"');
 
-      server.close();
+        // Assets pass through untouched.
+        const asset = await request(base).get("/asset.js");
+        expect(asset.text).toBe("console.log('bundle')");
+        expect(asset.text).not.toContain("__ZOASSIST_APP_ROLE__");
+
+        // Absolute redirects from Metro are rewritten back onto this origin.
+        const old = await request(base).get("/old");
+        expect(old.headers.location).toBe("/partner/dashboard");
+
+        // Downloads are explicit cross-app links to the backend.
+        const dl = await request(base).get("/download").set("host", "localhost:8082");
+        expect(dl.headers.location).toBe("http://localhost:4000/download/worker");
+
+        // HMR WebSocket upgrade is tunnelled to Metro.
+        const echoed = await new Promise<string>((resolve, reject) => {
+          const sock = net.connect(port, "127.0.0.1", () => {
+            sock.write("GET /hot HTTP/1.1\r\nHost: localhost:8082\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n");
+          });
+          let buf = "";
+          sock.on("data", (d) => {
+            buf += d.toString();
+            if (buf.includes("101 Switching Protocols") && !buf.includes("ping")) sock.write("ping");
+            if (buf.includes("ping")) {
+              sock.destroy();
+              resolve(buf);
+            }
+          });
+          sock.on("error", reject);
+          setTimeout(() => reject(new Error("ws tunnel timeout")), 3000);
+        });
+        expect(echoed).toContain("101 Switching Protocols");
+        expect(echoed).toContain("ping");
+      } finally {
+        proxy.close();
+        metro.close();
+      }
     });
   });
 });

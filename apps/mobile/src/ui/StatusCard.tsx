@@ -1,6 +1,6 @@
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { FONTS, RADIUS, SPACE, TONE, TYPE, type Tone } from "./tokens";
+import { FONT_FAMILY as FONTS, RADIUS, SPACE, TONE, TYPE, type Tone } from "./scale";
 
 const ICONS: Record<Tone, keyof typeof Ionicons.glyphMap> = {
   success: "checkmark-circle",

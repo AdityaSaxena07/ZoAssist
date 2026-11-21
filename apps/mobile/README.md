@@ -26,6 +26,13 @@ npm run dev:mobile
 cd apps/mobile && npx expo start
 ```
 
+### Worker app and demo accounts
+
+`npm run dev` (repo root) also serves the **worker app on its own origin, http://localhost:8082**. It is a same-origin proxy to the Expo bundler, so worker login, refresh and deep links stay on 8082. Native worker builds can set `EXPO_PUBLIC_APP_ROLE=worker`.
+
+Local-only demo worker and demo customer logins, and the seed command, are in
+[docs/engineering/local-demo-accounts.md](../../docs/engineering/local-demo-accounts.md).
+
 ## Product and engineering boundaries
 
 - The app is a customer channel; commercial totals and serviceability are

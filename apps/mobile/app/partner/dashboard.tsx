@@ -12,6 +12,7 @@ import {
   AppState,
 } from "react-native";
 import { useRouter } from "expo-router";
+import { openCustomerApp } from "@/lib/app-role";
 import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { partnerApi, ApiError } from "@/lib/api";
@@ -24,6 +25,7 @@ import { formatLocality, formatRupees, formatTimeWindow, humanizeSlug } from "@/
 import { PartnerAcceptanceModal } from "@/ui/PartnerAcceptanceModal";
 import { useOfferCountdown } from "@/lib/offer-countdown";
 import { humanizeStatus } from "@/lib/booking-status";
+import { nextJobAction } from "@/lib/partner-next-action";
 import {
   BRAND,
   BRAND_DARK,
@@ -346,6 +348,8 @@ export default function PartnerDashboardScreen() {
   const weeklyEarningsLabel = formatRupees(Number(dashboardData?.weeklyStats?.earningsPaise || 0));
   const verificationStatus = partner?.verificationStatus || dashboardData?.partner?.verificationStatus || "APPROVED";
   const isApproved = verificationStatus === "APPROVED";
+  // Synthetic local-development account (seed/seed-demo-worker.ts): labelled everywhere.
+  const isDemo = Boolean(partner?.isDemoAccount || (dashboardData as any)?.partner?.isDemoAccount);
   const shiftDurationMinutes = dashboardData?.shift?.shiftDurationMinutes ?? 0;
   const nextScheduled = dashboardData?.nextScheduledAssignment;
   const alerts = dashboardData?.alerts || [];
@@ -430,12 +434,17 @@ export default function PartnerDashboardScreen() {
                       : verificationStatus.replace(/_/g, " ")}
                   </Text>
                 </View>
+                {isDemo ? (
+                  <View style={styles.demoBadge} accessibilityLabel="Demo account">
+                    <Text style={styles.demoBadgeText}>DEMO</Text>
+                  </View>
+                ) : null}
               </View>
             </TouchableOpacity>
 
             <TouchableOpacity
               style={styles.exitBtn}
-              onPress={() => router.replace("/(tabs)/home" as any)}
+              onPress={() => openCustomerApp(router)}
               accessibilityLabel="Exit to Customer Marketplace"
             >
               <Ionicons name="exit-outline" size={18} color={MUTED} />
@@ -471,10 +480,10 @@ export default function PartnerDashboardScreen() {
               </View>
               <Text style={styles.shiftSubtext}>
                 {isOnline
-                  ? "Available to receive concentric 45s dispatch offers."
+                  ? "You'll get new job offers near you."
                   : isApproved
-                  ? "Go online when ready to accept new customer bookings."
-                  : "Complete document & bank verification to activate on-duty shifts."}
+                  ? "Go online when you're ready for new jobs."
+                  : "Finish your documents and bank details to start taking jobs."}
               </Text>
             </View>
 
@@ -652,34 +661,41 @@ export default function PartnerDashboardScreen() {
           </TouchableOpacity>
         )}
 
-        {/* Active Job Card */}
-        {activeJob && (
-          <View style={styles.activeJobContainer}>
-            <View style={styles.activeJobHeaderRow}>
-              <View style={styles.activeJobStatusPill}>
-                <View style={styles.pulseDot} />
-                <Text style={styles.activeJobStatusText}>{humanizeStatus(activeJob.status)}</Text>
+        {/* Active Job Card: leads with the worker's single next step */}
+        {activeJob && (() => {
+          const next = nextJobAction(activeJob.status);
+          const where = formatLocality(activeJob.locality, activeJob.city) ?? "Address not available";
+          const when = formatTimeWindow(activeJob.scheduledWindow);
+          return (
+            <View style={styles.activeJobContainer} testID="active-job-card">
+              <View style={styles.activeJobHeaderRow}>
+                <View style={styles.activeJobStatusPill}>
+                  <View style={styles.pulseDot} />
+                  <Text style={styles.activeJobStatusText}>{humanizeStatus(activeJob.status)}</Text>
+                </View>
+                <Text style={styles.activeJobIdText}>#{activeJob.bookingId}</Text>
               </View>
-              <Text style={styles.activeJobIdText}>ID: {activeJob.bookingId}</Text>
+
+              <Text style={styles.activeJobNext} accessibilityRole="header">Next: {next.label.toLowerCase()}</Text>
+              <Text style={styles.activeJobHint}>{next.hint}</Text>
+              <Text style={styles.activeJobLocality}>
+                {where}
+                {when ? ` · ${when}` : ""}
+              </Text>
+
+              <TouchableOpacity
+                style={styles.continueJobBtn}
+                onPress={() => router.push("/partner/active-job" as any)}
+                activeOpacity={0.8}
+                accessibilityRole="button"
+                accessibilityHint="Opens the job to continue"
+              >
+                <Ionicons name="arrow-forward-circle" size={18} color="#FFFFFF" />
+                <Text style={styles.continueJobBtnText}>{next.label}</Text>
+              </TouchableOpacity>
             </View>
-
-            <Text style={styles.activeJobLocality}>
-              Destination: {formatLocality(activeJob.locality, activeJob.city) ?? "Address not available"}
-            </Text>
-            <Text style={styles.activeJobTime}>
-              Scheduled Window: {formatTimeWindow(activeJob.scheduledWindow) ?? "Not scheduled"}
-            </Text>
-
-            <TouchableOpacity
-              style={styles.continueJobBtn}
-              onPress={() => router.push("/partner/active-job" as any)}
-              activeOpacity={0.8}
-            >
-              <Ionicons name="navigate-circle" size={18} color="#FFFFFF" />
-              <Text style={styles.continueJobBtnText}>Open Job Dashboard</Text>
-            </TouchableOpacity>
-          </View>
-        )}
+          );
+        })()}
 
         {/* Next Scheduled Assignment Card */}
         {nextScheduled && !activeJob && (
@@ -699,24 +715,24 @@ export default function PartnerDashboardScreen() {
         )}
 
         {/* Performance & Activity Metrics */}
-        <Text style={styles.sectionHeader}>PERFORMANCE & STATS</Text>
+        <Text style={styles.sectionHeader}>YOUR NUMBERS</Text>
         <View style={styles.metricsRow}>
           <View style={styles.metricCard}>
             <Ionicons name="wallet-outline" size={20} color={BRAND} />
             <Text style={styles.metricValue}>{todayEarningsLabel}</Text>
-            <Text style={styles.metricLabel}>Earned Today</Text>
+            <Text style={styles.metricLabel}>Today</Text>
           </View>
 
           <View style={styles.metricCard}>
             <Ionicons name="trending-up-outline" size={20} color="#047857" />
             <Text style={styles.metricValue}>{weeklyEarningsLabel}</Text>
-            <Text style={styles.metricLabel}>This Week</Text>
+            <Text style={styles.metricLabel}>This week</Text>
           </View>
 
           <View style={styles.metricCard}>
             <Ionicons name="checkmark-done-circle-outline" size={20} color="#059669" />
             <Text style={styles.metricValue}>{todayCompletedCount}</Text>
-            <Text style={styles.metricLabel}>Completed</Text>
+            <Text style={styles.metricLabel}>Done today</Text>
           </View>
 
           <View
@@ -732,9 +748,14 @@ export default function PartnerDashboardScreen() {
             <Text style={styles.metricLabel}>{ratingView.label}</Text>
           </View>
         </View>
+        {isDemo ? (
+          <Text style={styles.demoCaption} accessibilityRole="text">
+            Demo account: these earnings are simulated. No money is paid out.
+          </Text>
+        ) : null}
 
         {/* Specialist Tools Menu */}
-        <Text style={styles.sectionHeader}>SPECIALIST TOOLS</Text>
+        <Text style={styles.sectionHeader}>MORE</Text>
         <View style={styles.menuContainer}>
           <TouchableOpacity
             style={styles.menuItem}
@@ -746,8 +767,8 @@ export default function PartnerDashboardScreen() {
               <Ionicons name="calendar-outline" size={18} color="#059669" />
             </View>
             <View style={styles.menuTextWrap}>
-              <Text style={styles.menuTitle}>Weekly Shifts & Availability</Text>
-              <Text style={styles.menuSub}>Configure working days, shifts, holidays and view booked slots</Text>
+              <Text style={styles.menuTitle}>Schedule</Text>
+              <Text style={styles.menuSub}>Working days, hours and time off</Text>
             </View>
             <Ionicons name="chevron-forward" size={16} color={MUTED} />
           </TouchableOpacity>
@@ -761,8 +782,8 @@ export default function PartnerDashboardScreen() {
               <Ionicons name="time-outline" size={18} color="#4F46E5" />
             </View>
             <View style={styles.menuTextWrap}>
-              <Text style={styles.menuTitle}>Job History & Completed Visits</Text>
-              <Text style={styles.menuSub}>Upcoming, active, and completed booking records</Text>
+              <Text style={styles.menuTitle}>Job history</Text>
+              <Text style={styles.menuSub}>Upcoming and past visits</Text>
             </View>
             <Ionicons name="chevron-forward" size={16} color={MUTED} />
           </TouchableOpacity>
@@ -776,8 +797,8 @@ export default function PartnerDashboardScreen() {
               <Ionicons name="bar-chart-outline" size={18} color={BRAND} />
             </View>
             <View style={styles.menuTextWrap}>
-              <Text style={styles.menuTitle}>Earnings, Splits & Payouts</Text>
-              <Text style={styles.menuSub}>80% split, statutory TDS withholding & settlement records</Text>
+              <Text style={styles.menuTitle}>Earnings & payouts</Text>
+              <Text style={styles.menuSub}>What you earned and when it is paid</Text>
             </View>
             <Ionicons name="chevron-forward" size={16} color={MUTED} />
           </TouchableOpacity>
@@ -791,8 +812,8 @@ export default function PartnerDashboardScreen() {
               <Ionicons name="person-outline" size={18} color="#7C3AED" />
             </View>
             <View style={styles.menuTextWrap}>
-              <Text style={styles.menuTitle}>Specialist Profile & KYC</Text>
-              <Text style={styles.menuSub}>Identity verification, bank details & service areas</Text>
+              <Text style={styles.menuTitle}>Profile & documents</Text>
+              <Text style={styles.menuSub}>Documents, bank details and areas</Text>
             </View>
             <Ionicons name="chevron-forward" size={16} color={MUTED} />
           </TouchableOpacity>
@@ -806,8 +827,8 @@ export default function PartnerDashboardScreen() {
               <Ionicons name="shield-checkmark-outline" size={18} color="#B45309" />
             </View>
             <View style={styles.menuTextWrap}>
-              <Text style={styles.menuTitle}>Safety & Incident Hotline</Text>
-              <Text style={styles.menuSub}>Emergency support and customer access reporting</Text>
+              <Text style={styles.menuTitle}>Safety & help</Text>
+              <Text style={styles.menuSub}>Emergency help and reporting a problem</Text>
             </View>
             <Ionicons name="chevron-forward" size={16} color={MUTED} />
           </TouchableOpacity>
@@ -827,6 +848,25 @@ export default function PartnerDashboardScreen() {
 }
 
 const styles = StyleSheet.create({
+  demoBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+    backgroundColor: "#FEF3C7",
+    borderWidth: 1,
+    borderColor: "#FDE68A",
+  },
+  demoBadgeText: { fontSize: 11, fontFamily: "Inter_800ExtraBold", color: "#92400E", letterSpacing: 0.6 },
+  demoCaption: {
+    marginTop: -4,
+    marginBottom: 16,
+    fontSize: 12,
+    lineHeight: 16,
+    color: "#92400E",
+    fontFamily: "Inter_500Medium",
+  },
+  activeJobNext: { fontSize: 20, lineHeight: 26, fontFamily: "Inter_800ExtraBold", color: "#0F172A", marginTop: 10 },
+  activeJobHint: { fontSize: 14, lineHeight: 20, fontFamily: "Inter_400Regular", color: "#334155", marginTop: 2, marginBottom: 8 },
   safeArea: {
     flex: 1,
     backgroundColor: SURFACE,
