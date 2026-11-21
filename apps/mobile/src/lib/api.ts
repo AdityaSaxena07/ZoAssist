@@ -8,6 +8,7 @@
 
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Platform } from "react-native";
+import { offlineManager } from "./offline-manager";
 
 // Development host LAN IP for physical device testing on local Wi-Fi:
 export const DEFAULT_LAN_API_URL = "http://192.168.1.6:4000/v1";
@@ -179,11 +180,42 @@ export async function getDeviceId(): Promise<string> {
 
 async function request<T>(
   path: string,
-  options?: RequestInit & { token?: string | undefined; timeoutMs?: number },
+  options?: RequestInit & {
+    token?: string | undefined;
+    timeoutMs?: number;
+    skipRetry?: boolean;
+    idempotencyKey?: string;
+  },
 ): Promise<T> {
   const isWeb = Platform.OS === "web";
-  const { token: explicitToken, timeoutMs = isWeb ? 5000 : 8000, ...fetchOptions } = options ?? {};
+  const {
+    token: explicitToken,
+    timeoutMs = isWeb ? 5000 : 8000,
+    skipRetry = false,
+    idempotencyKey: explicitIdempKey,
+    ...fetchOptions
+  } = options ?? {};
   const isPartnerPath = path.startsWith("/partner") || path.startsWith("partner/");
+  const isGet = !fetchOptions.method || fetchOptions.method.toUpperCase() === "GET";
+  const category = offlineManager.classifyOperation(path, fetchOptions.method);
+
+  // 1. Fail-closed safety check when offline
+  if (!offlineManager.isOnline()) {
+    if (category === "CRITICAL_NON_RETRYABLE") {
+      throw new ApiError(
+        "Payment and sensitive transactions cannot be performed offline. Please reconnect to the internet.",
+        0,
+        "OFFLINE_PAYMENT_BLOCKED",
+      );
+    }
+    if (category === "REQUIRES_REVALIDATION") {
+      throw new ApiError(
+        "This action requires real-time server inventory and pricing validation. Please reconnect to continue.",
+        0,
+        "OFFLINE_REVALIDATION_REQUIRED",
+      );
+    }
+  }
 
   let effectiveToken = explicitToken && explicitToken.trim().length > 0 ? explicitToken.trim() : null;
 
@@ -225,8 +257,6 @@ async function request<T>(
     }
   }
 
-  const isGet = !fetchOptions.method || fetchOptions.method.toUpperCase() === "GET";
-
   const headers: Record<string, string> = {
     ...(isGet ? {} : { "Content-Type": "application/json" }),
     ...(fetchOptions.headers as Record<string, string> | undefined),
@@ -240,44 +270,90 @@ async function request<T>(
     headers["x-device-model"] = isWeb ? "Web Browser" : `${Platform.OS} Device`;
   }
 
+  // Attach idempotency key to all mutations to prevent duplicate transactions
+  if (!isGet) {
+    headers["x-idempotency-key"] =
+      explicitIdempKey ||
+      headers["x-idempotency-key"] ||
+      `IDEMP-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
+  }
+
   if (effectiveToken) {
     headers["Authorization"] = `Bearer ${effectiveToken}`;
   }
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  // In-flight deduplication lock (prevents rapid double-taps on the same path & payload)
+  const dedupKey = `${fetchOptions.method || "GET"}:${path}:${fetchOptions.body ? String(fetchOptions.body) : ""}`;
 
-  try {
-    const baseUrl = getBaseUrl();
-    const response = await fetch(`${baseUrl}${path}`, {
-      ...fetchOptions,
-      headers,
-      signal: controller.signal,
-    });
+  return offlineManager.getInFlightLock(dedupKey, async () => {
+    let attempt = 0;
+    const maxAttempts = skipRetry || category === "CRITICAL_NON_RETRYABLE" ? 1 : 3;
 
-    const body = await response.json().catch(() => ({ error: "Empty response from server." }));
+    while (attempt < maxAttempts) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
 
-    if (!response.ok) {
-      throw new ApiError(
-        body.error ?? `Request failed with status ${response.status}`,
-        response.status,
-        body.code,
-        {
-          remainingAttempts: body.remainingAttempts,
-          data: body && typeof body === "object" ? body : undefined,
-        },
-      );
+      try {
+        const baseUrl = getBaseUrl();
+        const response = await fetch(`${baseUrl}${path}`, {
+          ...fetchOptions,
+          headers,
+          signal: controller.signal,
+        });
+
+        const body = await response.json().catch(() => ({ error: "Empty response from server." }));
+
+        if (!response.ok) {
+          const apiError = new ApiError(
+            body.error ?? `Request failed with status ${response.status}`,
+            response.status,
+            body.code,
+            {
+              remainingAttempts: body.remainingAttempts,
+              data: body && typeof body === "object" ? body : undefined,
+            },
+          );
+
+          // Check if transient 5xx error and we have retry budget remaining
+          if (offlineManager.isTransientError(apiError) && attempt + 1 < maxAttempts) {
+            attempt++;
+            const delay = offlineManager.calculateBackoffDelay(attempt - 1);
+            await new Promise((resolve) => setTimeout(resolve, delay));
+            continue;
+          }
+
+          throw apiError;
+        }
+
+        // Successful request confirms online connectivity
+        offlineManager.reportRequestOutcome(true);
+        return body as T;
+      } catch (err: any) {
+        // If abort timeout or network fetch failure
+        const isAbort = err?.name === "AbortError";
+        const isNetworkErr = err instanceof TypeError && err.message?.toLowerCase().includes("network");
+
+        offlineManager.reportRequestOutcome(false, err);
+
+        const normalizedError = isAbort
+          ? new ApiError("Network request timed out. Server is unreachable.", 408, "TIMEOUT")
+          : err;
+
+        if (offlineManager.isTransientError(normalizedError) && attempt + 1 < maxAttempts) {
+          attempt++;
+          const delay = offlineManager.calculateBackoffDelay(attempt - 1);
+          await new Promise((resolve) => setTimeout(resolve, delay));
+          continue;
+        }
+
+        throw normalizedError;
+      } finally {
+        clearTimeout(timer);
+      }
     }
 
-    return body as T;
-  } catch (err: any) {
-    if (err?.name === "AbortError") {
-      throw new ApiError("Network request timed out. Server is unreachable.", 408, "TIMEOUT");
-    }
-    throw err;
-  } finally {
-    clearTimeout(timer);
-  }
+    throw new ApiError("Network request failed after maximum retry attempts.", 504, "MAX_RETRIES_EXCEEDED");
+  });
 }
 
 // ─── Typed API methods ────────────────────────────────────────────────────────

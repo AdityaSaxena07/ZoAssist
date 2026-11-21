@@ -41,7 +41,7 @@ import {
   Inter_800ExtraBold,
 } from "@expo-google-fonts/inter";
 
-import { ZAErrorBoundary, ZoAssistSplashScreen } from "@/ui";
+import { ZAErrorBoundary, ZoAssistSplashScreen, OfflineBanner } from "@/ui";
 
 // Prevent auto-hiding splash until fonts + auth are ready
 SplashScreen.preventAutoHideAsync().catch(() => {});
@@ -315,6 +315,7 @@ export default function RootLayout() {
       <GestureHandlerRootView style={{ flex: 1 }}>
         <QueryClientProvider client={queryClient}>
           <StatusBar style="dark" />
+          <OfflineBanner />
           <Stack screenOptions={{ headerShown: false }}>
             <Stack.Screen name="index" />
             <Stack.Screen name="(tabs)" />

@@ -36,6 +36,7 @@ export {
 } from "./ZoAssistBrandLogo";
 export { ZoAssistSplashScreen } from "./ZoAssistSplashScreen";
 export { DemandPoolCard } from "./DemandPoolCard";
+export { OfflineBanner } from "./OfflineBanner";
 
 // ─── Design Tokens & Haptics (Decoupled in tokens.ts) ───────────────────────
 import {
