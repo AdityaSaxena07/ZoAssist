@@ -20,6 +20,7 @@ import { Assignment } from "../models/Assignment.js";
 import { PartnerProfile } from "../models/Other.js";
 import { PartnerKyc } from "../models/PartnerKyc.js";
 import { PartnerPayout } from "../models/Payout.js";
+import { PayoutLineItem } from "../models/PayoutLineItem.js";
 import { UserProfile } from "../models/UserProfile.js";
 import { AuditLog } from "../models/AuditLog.js";
 
@@ -91,6 +92,7 @@ describe("Admin ↔ worker ↔ customer synchronization (canonical booking IDs)"
     await PartnerProfile.deleteMany({ uid: /^ptr-syncadm-/ });
     await PartnerKyc.deleteMany({ partnerUid: /^ptr-syncadm-/ });
     await PartnerPayout.deleteMany({ partnerUid: /^ptr-syncadm-/ });
+    await PayoutLineItem.deleteMany({ partnerUid: /^ptr-syncadm-/ });
     await AuditLog.deleteMany({ entityId: /^SYNCADM-/ });
     await UserProfile.findOneAndUpdate({ uid: CUSTOMER }, { uid: CUSTOMER, displayName: "Sync Customer", phone: "+919800000301", profileType: "INDIVIDUAL", isPrimaryAccount: true }, { upsert: true });
     await seedWorker(WORKER_A, "Asha Worker");

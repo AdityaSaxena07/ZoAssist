@@ -65,6 +65,7 @@ import {
   adminTransitionRequiresNote,
 } from "./admin-booking-transitions.js";
 import { calculatePartnerJobEarnings } from "./partner.js";
+import { generatePartnerPayouts, isPayableBooking } from "../services/partner-earnings.js";
 import { maskAccountNumber } from "../models/PartnerKyc.js";
 import mongoose from "mongoose";
 
@@ -4002,7 +4003,10 @@ router.get(
 
       let workerEarningsPaise = 0;
       let completedServiceValuePaise = 0;
+      let payableCompletedCount = 0;
       for (const b of completedBookings) {
+        if (!isPayableBooking(b)) continue;
+        payableCompletedCount += 1;
         workerEarningsPaise += calculatePartnerJobEarnings(b).netEarningsPaise;
         completedServiceValuePaise += Number(b.totalPaise || 0);
       }
@@ -4031,10 +4035,10 @@ router.get(
             refundsRequested: sumBy(refundRequestedRows),
             refundsCompleted: refundCompleted,
             netCollected: { paise: Math.max(0, captured.paise - refundCompleted.paise), count: captured.count },
-            completedServiceValue: { paise: completedServiceValuePaise, count: completedBookings.length },
-            workerEarnings: { paise: workerEarningsPaise, count: completedBookings.length },
+            completedServiceValue: { paise: completedServiceValuePaise, count: payableCompletedCount },
+            workerEarnings: { paise: workerEarningsPaise, count: payableCompletedCount },
             // Signed on purpose: a negative value means worker earnings exceed booking value (a loss).
-            platformCommission: { paise: completedServiceValuePaise - workerEarningsPaise, count: completedBookings.length },
+            platformCommission: { paise: completedServiceValuePaise - workerEarningsPaise, count: payableCompletedCount },
             payoutsSettled: payoutsByStatus["PAID"] ?? { paise: 0, count: 0 },
             outstandingPayouts: {
               paise: outstandingPayoutPaise,
@@ -4289,87 +4293,10 @@ router.post(
     payoutGenerationInFlight = true;
     try {
       await connectMongo();
-      const existingPayouts = await PartnerPayout.find({}, { bookingIds: 1 }).lean();
-      const alreadyPaidOut = new Set<string>();
-      for (const ep of existingPayouts) for (const bid of ep.bookingIds || []) alreadyPaidOut.add(bid);
+      const result = await generatePartnerPayouts();
+      const payouts = result.generated || [];
+      const generatedCount = payouts.length;
 
-      // Never pay out on visits that brought in no money: test/demo bookings (isTestBooking,
-      // e.g. seed/seed-demo-worker.ts) and waived, refunded or failed payments.
-      const completedBookings = await Booking.find({
-        status: "COMPLETED",
-        "assignedPartner.partnerUid": { $exists: true, $ne: null },
-        isTestBooking: { $ne: true },
-        paymentStatus: { $nin: ["WAIVED", "REFUNDED", "FAILED"] },
-      }).lean();
-      const eligible = completedBookings.filter((b) => !alreadyPaidOut.has(b.bookingId));
-
-      if (eligible.length === 0) {
-        res.json({
-          data: {
-            generatedCount: 0,
-            totalNetPaise: 0,
-            payouts: [],
-            message: "All completed bookings have already been processed into payouts.",
-          },
-        });
-        return;
-      }
-
-      const byPartner = new Map<string, typeof eligible>();
-      for (const b of eligible) {
-        const pUid = b.assignedPartner?.partnerUid;
-        if (!pUid) continue;
-        if (!byPartner.has(pUid)) byPartner.set(pUid, []);
-        byPartner.get(pUid)!.push(b);
-      }
-
-      const generated: any[] = [];
-      const now = new Date();
-      for (const [partnerUid, list] of byPartner.entries()) {
-        let base = 0;
-        let incentives = 0;
-        let deductions = 0;
-        let net = 0;
-        let earliest = now;
-        let latest = new Date(0);
-        for (const b of list) {
-          const e = calculatePartnerJobEarnings(b);
-          base += e.baseFarePaise + e.extensionsFarePaise;
-          incentives += e.incentivesPaise;
-          deductions += e.deductionsPaise;
-          net += e.netEarningsPaise;
-          const dt = b.completedAt || b.createdAt || now;
-          if (dt < earliest) earliest = dt;
-          if (dt > latest) latest = dt;
-        }
-        const bookingIds = list.map((b) => b.bookingId).sort();
-        const digest = createHash("sha256").update(`${partnerUid}|${bookingIds.join(",")}`).digest("hex").slice(0, 12).toUpperCase();
-        const payoutId = `PO-${digest}`;
-        const kyc = await PartnerKyc.findOne({ partnerUid }).lean();
-        try {
-          const payout = await PartnerPayout.create({
-            payoutId,
-            partnerUid,
-            periodStart: earliest,
-            periodEnd: latest,
-            grossEarningsPaise: base,
-            incentivesPaise: incentives,
-            deductionsPaise: deductions,
-            netPayoutPaise: net,
-            completedJobsCount: list.length,
-            bookingIds,
-            status: "PENDING",
-            bankAccountMasked: kyc?.bankAccount?.maskedAccountNumber || null,
-            ifscCode: kyc?.bankAccount?.ifscCode || null,
-          });
-          generated.push(payout);
-        } catch (err: any) {
-          if (err?.code === 11000) continue; // identical payout already exists — idempotent no-op
-          throw err;
-        }
-      }
-
-      const totalNetPaise = generated.reduce((n, p) => n + (p.netPayoutPaise || 0), 0);
       await AuditLog.create({
         adminUid: req.adminUser?.uid ?? "unknown",
         adminEmail: req.adminUser?.email ?? null,
@@ -4377,16 +4304,28 @@ router.post(
         entityType: "PAYOUT",
         entityId: `BATCH-${Date.now()}`,
         details: {
-          generatedCount: generated.length,
-          totalBookingsIncluded: eligible.length,
-          totalNetPaise,
-          payoutIds: generated.map((p) => p.payoutId),
+          generatedCount,
+          totalNetPaise: result.totalNetPaise,
+          payoutIds: payouts.map((p: any) => p.payoutId),
+          legacyDuplicateBookingIds: result.legacyDuplicateBookingIds,
+          invalidBookingIds: result.invalidBookingIds,
+          recoveredPayoutIds: result.recoveredPayoutIds,
         },
         ip: req.ip ? String(req.ip) : null,
       });
 
-      res.status(201).json({ data: { generatedCount: generated.length, totalNetPaise, payouts: generated } });
+      res.status(201).json({
+        data: {
+          generatedCount,
+          totalNetPaise: result.totalNetPaise,
+          payouts,
+          legacyDuplicateBookingIds: result.legacyDuplicateBookingIds,
+          invalidBookingIds: result.invalidBookingIds,
+          recoveredPayoutIds: result.recoveredPayoutIds,
+        },
+      });
     } catch (err) {
+      console.error("[admin] payout generation error:", err);
       res.status(500).json({ error: "Failed to generate payouts." });
     } finally {
       payoutGenerationInFlight = false;

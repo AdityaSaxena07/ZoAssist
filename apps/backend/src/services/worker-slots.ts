@@ -2,6 +2,22 @@ import { randomBytes } from "node:crypto";
 import { WorkerSchedule, WorkerSlotReservation, type IWeeklyShift, type IDateOverride } from "../models/WorkerSlot.js";
 import { PartnerProfile } from "../models/Other.js";
 import { Booking } from "../models/Booking.js";
+import { WorkerDayLedger, workerDayLedgerKey } from "../models/WorkerDayLedger.js";
+
+/** Bookings that occupy their assigned worker's time. */
+const ACTIVE_BOOKING_STATUSES = ["PARTNER_ASSIGNED", "PARTNER_EN_ROUTE", "PARTNER_ARRIVED", "IN_PROGRESS"];
+const DEFAULT_WINDOW_MINUTES = 120;
+const MIN_ADVANCE_NOTICE_MINUTES = 30;
+const STANDARD_SLOT_STARTS = ["09:00", "11:00", "13:00", "15:00", "17:00"];
+/** Upper bound on optimistic retries for one worker's day under contention (each round commits ≥1 claim). */
+const MAX_CLAIM_ATTEMPTS = 12;
+const IST_OFFSET_MS = 330 * 60 * 1000; // India: UTC+05:30, no DST
+
+/** Today's calendar date and minute-of-day in India, independent of the server's TZ. */
+export function indiaClock(now: Date = new Date()): { dateKey: string; minutes: number } {
+  const ist = new Date(now.getTime() + IST_OFFSET_MS);
+  return { dateKey: ist.toISOString().slice(0, 10), minutes: ist.getUTCHours() * 60 + ist.getUTCMinutes() };
+}
 
 export function timeStringToMinutes(timeStr: string): number {
   const parts = timeStr.trim().split(":");
@@ -40,6 +56,10 @@ export interface ClaimSlotReservationParams {
   preferredPartnerUid?: string | undefined;
   customerUid?: string | undefined;
   holdMinutes?: number | undefined;
+  /** Reschedule: ignore this booking's own current reservation when testing for conflicts. */
+  excludeReservationId?: string | undefined;
+  /** Reschedule: ignore this booking's own active Booking record when testing for conflicts. */
+  excludeBookingId?: string | undefined;
 }
 
 export interface ClaimSlotReservationResult {
@@ -197,8 +217,135 @@ export function getWorkingShiftsForDate(
   return [];
 }
 
+interface OccupiedReservation {
+  reservationId: string;
+  windowStart: string;
+  windowEnd: string;
+  bufferStartMinutes: number;
+  bufferEndMinutes: number;
+}
+interface OccupiedBooking {
+  bookingId: string;
+  startMinutes: number;
+  endMinutes: number;
+}
+interface DayOccupancy {
+  reservations: OccupiedReservation[];
+  bookings: OccupiedBooking[];
+}
+interface OccupancyExclusions {
+  reservationId?: string | undefined;
+  bookingId?: string | undefined;
+}
+
 /**
- * Checks whether a given window fits inside a partner's shift and does not conflict with active reservations.
+ * Loads, in two queries total, every live hold/confirmed reservation and every active assigned booking
+ * for the given workers on one date.
+ */
+async function loadDayOccupancy(
+  partnerUids: string[],
+  date: string,
+  now: Date,
+  exclude: OccupancyExclusions = {},
+): Promise<Map<string, DayOccupancy>> {
+  const byPartner = new Map<string, DayOccupancy>();
+  for (const uid of partnerUids) byPartner.set(uid, { reservations: [], bookings: [] });
+  if (partnerUids.length === 0) return byPartner;
+
+  const reservationFilter: Record<string, unknown> = {
+    partnerUid: { $in: partnerUids },
+    date,
+    $or: [{ status: "CONFIRMED" }, { status: "HELD", heldUntil: { $gt: now } }],
+  };
+  if (exclude.reservationId) reservationFilter["reservationId"] = { $ne: exclude.reservationId };
+
+  const bookingFilter: Record<string, unknown> = {
+    "assignedPartner.partnerUid": { $in: partnerUids },
+    scheduledDate: date,
+    status: { $in: ACTIVE_BOOKING_STATUSES },
+  };
+  if (exclude.bookingId) bookingFilter["bookingId"] = { $ne: exclude.bookingId };
+
+  const [reservations, bookings] = await Promise.all([
+    WorkerSlotReservation.find(reservationFilter)
+      .select("reservationId partnerUid windowStart windowEnd bufferStartMinutes bufferEndMinutes")
+      .lean(),
+    Booking.find(bookingFilter)
+      .select("bookingId assignedPartner.partnerUid scheduledWindowStart scheduledWindowEnd")
+      .lean(),
+  ]);
+
+  for (const r of reservations as any[]) {
+    byPartner.get(r.partnerUid)?.reservations.push({
+      reservationId: r.reservationId,
+      windowStart: r.windowStart,
+      windowEnd: r.windowEnd,
+      bufferStartMinutes: r.bufferStartMinutes,
+      bufferEndMinutes: r.bufferEndMinutes,
+    });
+  }
+  for (const b of bookings as any[]) {
+    const uid = b.assignedPartner?.partnerUid;
+    const startMinutes = timeStringToMinutes(b.scheduledWindowStart || "09:00");
+    const declaredEnd = b.scheduledWindowEnd ? timeStringToMinutes(b.scheduledWindowEnd) : NaN;
+    // The booking's own window (it already includes any paid extension); 2 h if it has none.
+    const endMinutes = Number.isFinite(declaredEnd) && declaredEnd > startMinutes ? declaredEnd : startMinutes + DEFAULT_WINDOW_MINUTES;
+    byPartner.get(uid)?.bookings.push({ bookingId: b.bookingId, startMinutes, endMinutes });
+  }
+  return byPartner;
+}
+
+/**
+ * Pure availability decision for one worker and window against a loaded day occupancy.
+ * Buffer semantics (unchanged): the new window is widened by the worker's buffer on both sides, and is
+ * compared with each existing reservation's stored buffered window and each active booking widened by
+ * the same buffer.
+ */
+function evaluateWindow(
+  schedule: any,
+  date: string,
+  startMinutes: number,
+  endMinutes: number,
+  bufferMinutes: number,
+  occupancy: DayOccupancy | undefined,
+): { available: boolean; reason?: string } {
+  const shifts = getWorkingShiftsForDate(schedule, date);
+  if (shifts.length === 0) {
+    return { available: false, reason: "Specialist is not on duty on this date." };
+  }
+  const fitsInShift = shifts.some((shift) => {
+    return startMinutes >= timeStringToMinutes(shift.start) && endMinutes <= timeStringToMinutes(shift.end);
+  });
+  if (!fitsInShift) {
+    return { available: false, reason: "Requested window falls outside specialist's shift hours." };
+  }
+
+  const bufferStartMinutes = startMinutes - bufferMinutes;
+  const bufferEndMinutes = endMinutes + bufferMinutes;
+
+  const reservation = occupancy?.reservations.find(
+    (r) => r.bufferStartMinutes < bufferEndMinutes && r.bufferEndMinutes > bufferStartMinutes,
+  );
+  if (reservation) {
+    return {
+      available: false,
+      reason: `Conflict with existing reservation (${reservation.reservationId}) from ${reservation.windowStart} to ${reservation.windowEnd}.`,
+    };
+  }
+
+  const booking = occupancy?.bookings.find(
+    (b) => bufferStartMinutes < b.endMinutes + bufferMinutes && bufferEndMinutes > b.startMinutes - bufferMinutes,
+  );
+  if (booking) {
+    return { available: false, reason: `Conflict with active in-progress booking (${booking.bookingId}).` };
+  }
+
+  return { available: true };
+}
+
+/**
+ * Checks whether a given window fits inside a partner's shift and does not conflict with any live
+ * reservation or ANY of the partner's active bookings that day.
  */
 export async function isPartnerAvailableForWindow(
   partnerUid: string,
@@ -208,76 +355,61 @@ export async function isPartnerAvailableForWindow(
   endMinutes: number,
   bufferMinutes = 15,
   excludeReservationId?: string,
+  excludeBookingId?: string,
 ): Promise<{ available: boolean; reason?: string }> {
-  // 1. Shift check
-  const shifts = getWorkingShiftsForDate(schedule, date);
-  if (shifts.length === 0) {
-    return { available: false, reason: "Specialist is not on duty on this date." };
+  if (getWorkingShiftsForDate(schedule, date).length === 0) {
+    return evaluateWindow(schedule, date, startMinutes, endMinutes, bufferMinutes, undefined);
   }
-
-  const fitsInShift = shifts.some((shift) => {
-    const shiftStart = timeStringToMinutes(shift.start);
-    const shiftEnd = timeStringToMinutes(shift.end);
-    return startMinutes >= shiftStart && endMinutes <= shiftEnd;
+  const occupancy = await loadDayOccupancy([partnerUid], date, new Date(), {
+    reservationId: excludeReservationId,
+    bookingId: excludeBookingId,
   });
+  return evaluateWindow(schedule, date, startMinutes, endMinutes, bufferMinutes, occupancy.get(partnerUid));
+}
 
-  if (!fitsInShift) {
-    return { available: false, reason: "Requested window falls outside specialist's shift hours." };
-  }
-
-  // 2. Reservation & buffer overlap check
-  const bufferStartMinutes = startMinutes - bufferMinutes;
-  const bufferEndMinutes = endMinutes + bufferMinutes;
-  const now = new Date();
-
-  const query: any = {
+function defaultScheduleFor(partnerUid: string, serviceAreaId: string) {
+  return {
     partnerUid,
-    date,
-    status: { $in: ["HELD", "CONFIRMED"] },
-    $or: [
-      { status: "CONFIRMED" },
-      { status: "HELD", heldUntil: { $gt: now } },
-    ],
-    bufferStartMinutes: { $lt: bufferEndMinutes },
-    bufferEndMinutes: { $gt: bufferStartMinutes },
+    serviceAreaId,
+    isActive: true,
+    bufferMinutes: 15,
+    weeklySchedule: [0, 1, 2, 3, 4, 5, 6].map((day) => ({
+      dayOfWeek: day,
+      isWorking: day !== 0,
+      shifts: day !== 0 ? [{ start: "09:00", end: "19:00" }] : [],
+    })),
   };
+}
 
-  if (excludeReservationId) {
-    query.reservationId = { $ne: excludeReservationId };
+/** Every approved worker serving the area (by schedule or profile), with a schedule for each. */
+async function discoverAreaWorkers(
+  serviceAreaId: string,
+): Promise<{ partnerUids: string[]; scheduleMap: Map<string, any> }> {
+  const [schedules, profiles] = await Promise.all([
+    WorkerSchedule.find({ serviceAreaId, isActive: true }).lean(),
+    PartnerProfile.find({
+      verificationStatus: "APPROVED",
+      $or: [{ serviceAreaId }, { "serviceArea.id": serviceAreaId }, { zones: serviceAreaId }],
+    }).lean(),
+  ]);
+  const partnerUids: string[] = [];
+  const scheduleMap = new Map<string, any>();
+  for (const s of schedules) {
+    if (!scheduleMap.has(s.partnerUid)) partnerUids.push(s.partnerUid);
+    scheduleMap.set(s.partnerUid, s);
   }
-
-  const conflicting = await WorkerSlotReservation.findOne(query).lean();
-  if (conflicting) {
-    return {
-      available: false,
-      reason: `Conflict with existing reservation (${conflicting.reservationId}) from ${conflicting.windowStart} to ${conflicting.windowEnd}.`,
-    };
-  }
-
-  // 3. In-flight active booking check
-  const activeBooking = await Booking.findOne({
-    "assignedPartner.partnerUid": partnerUid,
-    scheduledDate: date,
-    status: { $in: ["PARTNER_ASSIGNED", "PARTNER_EN_ROUTE", "PARTNER_ARRIVED", "IN_PROGRESS"] },
-  }).lean();
-
-  if (activeBooking) {
-    const bookingDuration = (activeBooking as any).durationMinutes || 120;
-    const bStartMin = timeStringToMinutes(activeBooking.scheduledWindowStart || "09:00");
-    const bEndMin = bStartMin + bookingDuration;
-    if (bufferStartMinutes < bEndMin + bufferMinutes && bufferEndMinutes > bStartMin - bufferMinutes) {
-      return {
-        available: false,
-        reason: `Conflict with active in-progress booking (${activeBooking.bookingId}).`,
-      };
+  for (const p of profiles) {
+    if (!scheduleMap.has(p.uid)) {
+      partnerUids.push(p.uid);
+      scheduleMap.set(p.uid, defaultScheduleFor(p.uid, serviceAreaId));
     }
   }
-
-  return { available: true };
+  return { partnerUids, scheduleMap };
 }
 
 /**
  * Finds all conflict-free availability slots for a service area and date.
+ * Cost is constant in the number of workers: 2 discovery queries + 2 occupancy queries.
  */
 export async function findAvailableSlots(query: {
   serviceAreaId: string;
@@ -286,82 +418,37 @@ export async function findAvailableSlots(query: {
   serviceId?: string | undefined;
 }): Promise<SlotAvailabilityItem[]> {
   const { serviceAreaId, date } = query;
-  const durationMinutes = query.durationMinutes || 120; // 2 hours default
+  const durationMinutes = query.durationMinutes || DEFAULT_WINDOW_MINUTES;
 
-  // Discover all candidate specialists in this service area
-  const [schedules, profiles] = await Promise.all([
-    WorkerSchedule.find({ serviceAreaId, isActive: true }).lean(),
-    PartnerProfile.find({
-      verificationStatus: "APPROVED",
-      $or: [
-        { serviceAreaId },
-        { "serviceArea.id": serviceAreaId },
-        { zones: serviceAreaId },
-      ],
-    }).lean(),
-  ]);
-
-  const partnerUids = new Set<string>();
-  const scheduleMap = new Map<string, any>();
-
-  for (const s of schedules) {
-    partnerUids.add(s.partnerUid);
-    scheduleMap.set(s.partnerUid, s);
-  }
-  for (const p of profiles) {
-    partnerUids.add(p.uid);
-    if (!scheduleMap.has(p.uid)) {
-      scheduleMap.set(p.uid, {
-        partnerUid: p.uid,
-        serviceAreaId,
-        isActive: true,
-        bufferMinutes: 15,
-        weeklySchedule: [0, 1, 2, 3, 4, 5, 6].map((day) => ({
-          dayOfWeek: day,
-          isWorking: day !== 0,
-          shifts: day !== 0 ? [{ start: "09:00", end: "19:00" }] : [],
-        })),
-      });
-    }
-  }
-
-  // Current time evaluation to filter expired windows on same-day queries
+  const { partnerUids, scheduleMap } = await discoverAreaWorkers(serviceAreaId);
   const now = new Date();
-  const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-  const isToday = date === todayStr;
-  const currentMinutes = now.getHours() * 60 + now.getMinutes();
-  const MIN_ADVANCE_NOTICE_MINUTES = 30; // 30-minute advance notice window
+  const occupancy = await loadDayOccupancy(partnerUids, date, now);
 
-  // Standard slot start times
-  const standardStarts = ["09:00", "11:00", "13:00", "15:00", "17:00"];
+  // Same-day cutoff in India time (the service operates in IST whatever the server TZ is).
+  const india = indiaClock(now);
+  const isToday = date === india.dateKey;
+
   const results: SlotAvailabilityItem[] = [];
-
-  for (const start of standardStarts) {
+  for (const start of STANDARD_SLOT_STARTS) {
     const startMin = timeStringToMinutes(start);
-    // On same-day requests, skip slot windows that have already passed or start within 30 minutes
-    if (isToday && startMin <= currentMinutes + MIN_ADVANCE_NOTICE_MINUTES) {
-      continue;
-    }
+    // On same-day requests, skip windows that have started or start within the advance-notice period
+    if (isToday && startMin <= india.minutes + MIN_ADVANCE_NOTICE_MINUTES) continue;
 
     const endMin = startMin + durationMinutes;
-    const end = minutesToTimeString(endMin);
-
     const availablePartners: string[] = [];
-
     for (const uid of partnerUids) {
       const sched = scheduleMap.get(uid);
       const buffer = sched?.bufferMinutes ?? 15;
-      const check = await isPartnerAvailableForWindow(uid, sched, date, startMin, endMin, buffer);
-      if (check.available) {
+      if (evaluateWindow(sched, date, startMin, endMin, buffer, occupancy.get(uid)).available) {
         availablePartners.push(uid);
       }
     }
 
     results.push({
       windowStart: start,
-      windowEnd: end,
+      windowEnd: minutesToTimeString(endMin),
       durationMinutes,
-      capacity: partnerUids.size,
+      capacity: partnerUids.length,
       availableCapacity: availablePartners.length,
       candidatePartnerUids: availablePartners,
     });
@@ -370,136 +457,149 @@ export async function findAvailableSlots(query: {
   return results;
 }
 
+/** Current claim sequence of a worker's day, creating the ledger document on first use. */
+async function readDayLedgerSeq(partnerUid: string, date: string): Promise<number> {
+  const _id = workerDayLedgerKey(partnerUid, date);
+  try {
+    const doc = await WorkerDayLedger.findOneAndUpdate(
+      { _id },
+      { $setOnInsert: { partnerUid, date, seq: 0 } },
+      { upsert: true, returnDocument: "after" },
+    ).lean();
+    return (doc as any)?.seq ?? 0;
+  } catch (err: any) {
+    if (err?.code !== 11000) throw err; // concurrent first upsert of the same day: the document now exists
+    const doc = await WorkerDayLedger.findById(_id).lean();
+    return (doc as any)?.seq ?? 0;
+  }
+}
+
 /**
- * Atomically claims a conflict-free slot reservation with a temporary hold (10-minute hold TTL).
+ * Claims one worker's window with optimistic concurrency on the worker's day ledger:
+ *   read seq → verify availability (fresh) → insert HELD reservation → CAS seq → seq+1.
+ * Every successful claim commits through that CAS after its insert, so a claim that read the same seq can
+ * only commit if no other claim committed in between; a loser removes its hold and re-verifies, at which
+ * point the winner's hold is visible. Correctness does not depend on any process clock.
+ */
+async function claimWorkerWindow(args: {
+  partnerUid: string;
+  schedule: any;
+  bufferMinutes: number;
+  bookingId?: string | undefined;
+  serviceAreaId: string;
+  date: string;
+  windowStart: string;
+  windowEnd: string;
+  startMinutes: number;
+  endMinutes: number;
+  holdMinutes: number;
+  exclude: OccupancyExclusions;
+}): Promise<any | null> {
+  const { partnerUid, schedule, bufferMinutes, date, startMinutes, endMinutes } = args;
+  const ledgerId = workerDayLedgerKey(partnerUid, date);
+
+  for (let attempt = 0; attempt < MAX_CLAIM_ATTEMPTS; attempt++) {
+    const seq = await readDayLedgerSeq(partnerUid, date);
+    const now = new Date();
+    const occupancy = await loadDayOccupancy([partnerUid], date, now, args.exclude);
+    if (!evaluateWindow(schedule, date, startMinutes, endMinutes, bufferMinutes, occupancy.get(partnerUid)).available) {
+      return null;
+    }
+
+    const reservationId = `RES-${randomBytes(6).toString("hex").toUpperCase()}`;
+    let reservation: any;
+    try {
+      reservation = await WorkerSlotReservation.create({
+        reservationId,
+        bookingId: args.bookingId || null,
+        partnerUid,
+        serviceAreaId: args.serviceAreaId,
+        date,
+        windowStart: args.windowStart,
+        windowEnd: args.windowEnd,
+        startMinutes,
+        endMinutes,
+        bufferStartMinutes: startMinutes - bufferMinutes,
+        bufferEndMinutes: endMinutes + bufferMinutes,
+        status: "HELD",
+        heldUntil: new Date(now.getTime() + args.holdMinutes * 60 * 1000),
+      });
+    } catch (err) {
+      console.warn(`[worker-slots] hold insert failed for ${partnerUid} on ${date}:`, (err as Error)?.message);
+      return null;
+    }
+
+    const committed = await WorkerDayLedger.updateOne({ _id: ledgerId, seq }, { $inc: { seq: 1 } });
+    if (committed.modifiedCount === 1) {
+      return reservation.toObject();
+    }
+
+    // Another claim on this worker's day committed first: withdraw this hold and re-verify.
+    try {
+      await WorkerSlotReservation.deleteOne({ reservationId, status: "HELD" });
+    } catch (err) {
+      // The orphan hold blocks capacity only until heldUntil, and is never handed to a caller.
+      console.warn(`[worker-slots] could not withdraw losing hold ${reservationId}:`, (err as Error)?.message);
+      return null;
+    }
+    await new Promise((resolve) => setTimeout(resolve, Math.floor(Math.random() * 10)));
+  }
+
+  console.warn(`[worker-slots] claim for ${partnerUid} on ${date} gave up after ${MAX_CLAIM_ATTEMPTS} contended attempts`);
+  return null;
+}
+
+/**
+ * Claims a conflict-free slot reservation with a temporary hold (10-minute default hold TTL).
+ * Concurrency-safe across instances: see claimWorkerWindow.
  */
 export async function claimSlotReservation(
   params: ClaimSlotReservationParams,
 ): Promise<ClaimSlotReservationResult> {
   const { serviceAreaId, date, windowStart, preferredPartnerUid, bookingId } = params;
-  const durationMinutes = params.durationMinutes || 120;
+  const durationMinutes = params.durationMinutes || DEFAULT_WINDOW_MINUTES;
   const windowEnd = params.windowEnd || addMinutesToTime(windowStart, durationMinutes);
   const holdMinutes = params.holdMinutes || 10;
-
   const startMinutes = timeStringToMinutes(windowStart);
   const endMinutes = timeStringToMinutes(windowEnd);
+  const exclude: OccupancyExclusions = {
+    reservationId: params.excludeReservationId,
+    bookingId: params.excludeBookingId,
+  };
 
-  // Discover candidate specialists
-  const [schedules, profiles] = await Promise.all([
-    WorkerSchedule.find({ serviceAreaId, isActive: true }).lean(),
-    PartnerProfile.find({
-      verificationStatus: "APPROVED",
-      $or: [
-        { serviceAreaId },
-        { "serviceArea.id": serviceAreaId },
-        { zones: serviceAreaId },
-      ],
-    }).lean(),
-  ]);
-
-  const candidateUids: string[] = [];
-  const scheduleMap = new Map<string, any>();
-
-  for (const s of schedules) {
-    candidateUids.push(s.partnerUid);
-    scheduleMap.set(s.partnerUid, s);
-  }
-  for (const p of profiles) {
-    if (!candidateUids.includes(p.uid)) {
-      candidateUids.push(p.uid);
-    }
-    if (!scheduleMap.has(p.uid)) {
-      scheduleMap.set(p.uid, {
-        partnerUid: p.uid,
-        serviceAreaId,
-        isActive: true,
-        bufferMinutes: 15,
-        weeklySchedule: [0, 1, 2, 3, 4, 5, 6].map((day) => ({
-          dayOfWeek: day,
-          isWorking: day !== 0,
-          shifts: day !== 0 ? [{ start: "09:00", end: "19:00" }] : [],
-        })),
-      });
-    }
-  }
+  const { partnerUids: candidateUids, scheduleMap } = await discoverAreaWorkers(serviceAreaId);
 
   // Prioritize preferred partner if given
   if (preferredPartnerUid && candidateUids.includes(preferredPartnerUid)) {
-    const idx = candidateUids.indexOf(preferredPartnerUid);
-    candidateUids.splice(idx, 1);
+    candidateUids.splice(candidateUids.indexOf(preferredPartnerUid), 1);
     candidateUids.unshift(preferredPartnerUid);
   }
 
-  const now = new Date();
-  const heldUntil = new Date(now.getTime() + holdMinutes * 60 * 1000);
+  // Cheap batched pre-filter; each surviving candidate is re-verified inside its own claim.
+  const snapshot = await loadDayOccupancy(candidateUids, date, new Date(), exclude);
 
-  // Attempt to claim for the first available candidate
   for (const uid of candidateUids) {
-    const sched = scheduleMap.get(uid);
-    const bufferMinutes = sched?.bufferMinutes ?? 15;
-    const check = await isPartnerAvailableForWindow(uid, sched, date, startMinutes, endMinutes, bufferMinutes);
-    if (!check.available) {
+    const schedule = scheduleMap.get(uid);
+    const bufferMinutes = schedule?.bufferMinutes ?? 15;
+    if (!evaluateWindow(schedule, date, startMinutes, endMinutes, bufferMinutes, snapshot.get(uid)).available) {
       continue;
     }
-
-    const reservationId = `RES-${randomBytes(6).toString("hex").toUpperCase()}`;
-    const bufferStartMinutes = startMinutes - bufferMinutes;
-    const bufferEndMinutes = endMinutes + bufferMinutes;
-
-    try {
-      const reservation = await WorkerSlotReservation.create({
-        reservationId,
-        bookingId: bookingId || null,
-        partnerUid: uid,
-        serviceAreaId,
-        date,
-        windowStart,
-        windowEnd,
-        startMinutes,
-        endMinutes,
-        bufferStartMinutes,
-        bufferEndMinutes,
-        status: "HELD",
-        heldUntil,
-      });
-
-      // Double-check race collision: ensure no earlier overlapping reservation exists (deterministic millisecond + _id tie-breaker)
-      const conflicting = await WorkerSlotReservation.findOne({
-        partnerUid: uid,
-        date,
-        reservationId: { $ne: reservationId },
-        status: { $in: ["HELD", "CONFIRMED"] },
-        bufferStartMinutes: { $lt: bufferEndMinutes },
-        bufferEndMinutes: { $gt: bufferStartMinutes },
-        $and: [
-          {
-            $or: [
-              { status: "CONFIRMED" },
-              { status: "HELD", heldUntil: { $gt: now } },
-            ],
-          },
-          {
-            $or: [
-              { createdAt: { $lt: reservation.createdAt } },
-              { createdAt: reservation.createdAt, _id: { $lt: reservation._id } },
-            ],
-          },
-        ],
-      }).lean();
-
-      if (conflicting) {
-        // Concurrency collision! Release this attempt and try next candidate
-        await WorkerSlotReservation.deleteOne({ reservationId });
-        continue;
-      }
-
-      return {
-        success: true,
-        reservation: reservation.toObject(),
-      };
-    } catch {
-      // Insertion error or unique violation, try next candidate
-      continue;
+    const reservation = await claimWorkerWindow({
+      partnerUid: uid,
+      schedule,
+      bufferMinutes,
+      bookingId,
+      serviceAreaId,
+      date,
+      windowStart,
+      windowEnd,
+      startMinutes,
+      endMinutes,
+      holdMinutes,
+      exclude,
+    });
+    if (reservation) {
+      return { success: true, reservation };
     }
   }
 
@@ -595,12 +695,16 @@ export async function rescheduleSlotReservation(
 
   const targetAreaId = serviceAreaId || existing?.serviceAreaId || "greater-noida";
 
+  // The booking's own current hold/booking must not block its move; keep the same worker when possible.
   const newClaim = await claimSlotReservation({
     bookingId,
     serviceAreaId: targetAreaId,
     date: newDate,
     windowStart: newWindowStart,
     durationMinutes,
+    preferredPartnerUid: existing?.partnerUid,
+    excludeReservationId: existing?.reservationId,
+    excludeBookingId: bookingId,
   });
 
   if (!newClaim.success) {

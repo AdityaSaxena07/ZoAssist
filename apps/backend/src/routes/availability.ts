@@ -33,19 +33,20 @@ router.get("/", async (req: Request, res: Response): Promise<void> => {
   await connectMongo();
 
   const isObjId = mongoose.isValidObjectId(serviceAreaId);
-  let area = await ServiceArea.findOne({
+  const area = await ServiceArea.findOne({
     $or: [
       { cityId: serviceAreaId },
       ...(isObjId ? [{ _id: serviceAreaId }] : []),
     ],
   }).lean();
 
+  // Never substitute another area's slots for an unknown one (CDE-002).
   if (!area) {
-    area = await ServiceArea.findOne({ isActive: true, isPaused: false }).lean();
+    res.json({ data: [], reason: "SERVICE_AREA_NOT_FOUND" });
+    return;
   }
-
-  if (!area || !area.isActive || area.isPaused) {
-    res.json({ data: [] });
+  if (!area.isActive || area.isPaused) {
+    res.json({ data: [], reason: "SERVICE_AREA_UNAVAILABLE" });
     return;
   }
 
@@ -109,19 +110,20 @@ router.get("/worker-slots", async (req: Request, res: Response): Promise<void> =
   await connectMongo();
 
   const isObjId = mongoose.isValidObjectId(serviceAreaId);
-  let area = await ServiceArea.findOne({
+  const area = await ServiceArea.findOne({
     $or: [
       { cityId: serviceAreaId },
       ...(isObjId ? [{ _id: serviceAreaId }] : []),
     ],
   }).lean();
 
+  // Never substitute another area's slots for an unknown one (CDE-002).
   if (!area) {
-    area = await ServiceArea.findOne({ isActive: true, isPaused: false }).lean();
+    res.json({ data: [], reason: "SERVICE_AREA_NOT_FOUND" });
+    return;
   }
-
-  if (!area || !area.isActive || area.isPaused) {
-    res.json({ data: [] });
+  if (!area.isActive || area.isPaused) {
+    res.json({ data: [], reason: "SERVICE_AREA_UNAVAILABLE" });
     return;
   }
 
@@ -133,9 +135,10 @@ router.get("/worker-slots", async (req: Request, res: Response): Promise<void> =
     serviceId,
   });
 
+  // Public endpoint: expose capacity only, never which workers are free.
   res.json({
     success: true,
-    data: slots,
+    data: slots.map(({ candidatePartnerUids: _hidden, ...slot }) => slot),
   });
 });
 

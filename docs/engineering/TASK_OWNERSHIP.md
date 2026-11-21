@@ -248,3 +248,33 @@ One writer per area. Subagents edit only their listed files, do **not** commit, 
      - Monorepo TypeScript: 0 errors across backend, mobile, and shared workspaces.
   5. **Independent Review:**
      - Subagent Agent 5 (Independent Reviewer) issued formal **APPROVE** verdict with 0 defects.
+
+---
+
+## 13. Orchestrator Acceptance Decision: TSK-WORKER-SLOTS-002 / CDE-002 (2026-11-22)
+
+- **Task ID:** `TSK-WORKER-SLOTS-002` (also tracked as `CDE-002`)
+- **Title:** Scheduling & Capacity Engine Integrity, Clock-Skew OCC Sequence, India-Time Cutoffs & Admin Payout Integration
+- **Ownership Decision: ACCEPT**
+- **Verification Evidence:**
+  1. **Scheduling & Capacity Engine Integrity:**
+     - Created `apps/backend/src/models/WorkerDayLedger.ts` implementing atomic per-worker per-day sequence CAS optimistic concurrency control (`{ _id: "${partnerUid}|${date}", seq }`), providing clock-skew immunity and double-booking elimination.
+     - Updated `apps/backend/src/services/worker-slots.ts`:
+       - Integrated `indiaClock()` (UTC+05:30 offset) for same-day cutoffs, preventing expired slots from being offered on UTC/non-IST servers.
+       - Checked ALL active bookings for the worker on that date (`Booking.find` over `ACTIVE_BOOKING_STATUSES`) instead of `findOne`.
+       - Excluded booking's own reservation/booking from self-conflict checks during slot rescheduling.
+       - Converted `findAvailableSlots` to constant $O(1)$ query scaling (batched schedules, profiles, reservations, and active bookings into 4 queries upfront, eliminating N+1 query storm).
+     - Updated `apps/backend/src/routes/availability.ts`:
+       - Replaced silent service area fallback with explicit fail-safe returning `{ data: [], reason: "SERVICE_AREA_NOT_FOUND" }`.
+       - Stripped `candidatePartnerUids` from public worker-slots endpoint to prevent specialist identity scraping.
+  2. **Admin Payout Integration & Finance Summary:**
+     - Updated `apps/backend/src/routes/admin.ts`:
+       - Replaced legacy inline payout generator in `POST /v1/admin/payouts/generate` with authoritative `generatePartnerPayouts()` from `services/partner-earnings.ts`, enforcing unique `PayoutLineItem` claims per booking, idempotent replay, crash recovery lease, and full `AuditLog` logging with `legacyDuplicateBookingIds` and `invalidBookingIds`.
+       - Filtered `completedBookings` in `GET /v1/admin/finance/summary` with `isPayableBooking()` and used `payableCompletedCount` so finance summary matches worker earnings.
+  3. **Automated Test Results:**
+     - `scheduling-integrity.test.ts`: 10/10 PASS.
+     - `admin-marketplace-sync.test.ts`: 4/4 PASS.
+     - Monorepo Full Regression: Backend 68/68 files, 816/816 tests PASS; Mobile 50/50 suites, 433/433 tests PASS (Total 1,249/1,249 tests PASS, 100%).
+     - Monorepo TypeScript: 0 errors across backend, mobile, and shared workspaces (`tsc --noEmit`).
+  4. **Independent Review:**
+     - Subagent Agent 5 (Independent Reviewer, conversationId `a0cd770e-7410-4b26-92f0-0b26821386ad`) conducted audit and re-audit, issuing formal **FINAL VERDICT: APPROVE** with 0 open defects.
