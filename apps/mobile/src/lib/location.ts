@@ -135,8 +135,6 @@ export async function detectUserCoordinates(forceFresh = false): Promise<Detecte
   throw new Error("GEOLOCATION_NOT_SUPPORTED");
 }
 
-const API_BASE = getBaseUrl();
-
 export function cleanLocalityText(raw: string): string {
   if (!raw) return "";
   let s = raw
@@ -167,38 +165,48 @@ export function cleanLocalityText(raw: string): string {
   return s.replace(/\s+/g, " ").trim();
 }
 
+export function isAbortError(err: unknown): boolean {
+  const e = err as { name?: string; code?: string } | null;
+  return e?.name === "AbortError" || e?.code === "ABORTED";
+}
+
+function abortError(): Error {
+  const err = new Error("Reverse geocode request was cancelled.");
+  err.name = "AbortError";
+  return err;
+}
+
 /**
  * Live reverse geocoding via backend proxy (server-side Nominatim with database boundary fallback).
  * Raw numeric coordinates are NEVER returned or exposed as address text.
+ *
+ * If `signal` is aborted (the user moved the pin again) this rejects with an
+ * AbortError instead of resolving, so a superseded lookup can never overwrite the
+ * address of newer coordinates. A slow or failing backend still resolves to a
+ * safe generic descriptor after the 4.5s timeout, so the UI never spins forever.
  */
 export async function reverseGeocodeCoordinates(
   lat: number,
   lng: number,
   signal?: AbortSignal,
 ): Promise<GeocodedAddress> {
+  if (signal?.aborted) throw abortError();
   const cacheKey = `${lat.toFixed(4)},${lng.toFixed(4)}`;
   if (geocodeCache.has(cacheKey)) {
     return geocodeCache.get(cacheKey)!;
   }
 
   // 1. Primary: backend reverse-geocode proxy (authorized Nominatim + DB fallback)
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 4500);
+  const onParentAbort = () => controller.abort();
+  signal?.addEventListener("abort", onParentAbort);
   try {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 4500);
-
-    const onParentAbort = () => controller.abort();
-    if (signal) {
-      signal.addEventListener("abort", onParentAbort);
-    }
-
+    // Resolved per call (never frozen at import) so web always targets the current page host.
     const res = await fetch(
-      `${API_BASE}/service-areas/reverse-geocode?lat=${lat}&lng=${lng}`,
+      `${getBaseUrl()}/service-areas/reverse-geocode?lat=${lat}&lng=${lng}`,
       { signal: controller.signal },
     );
-    clearTimeout(timeoutId);
-    if (signal) {
-      signal.removeEventListener("abort", onParentAbort);
-    }
 
     if (res.ok) {
       const json = await res.json();
@@ -222,7 +230,12 @@ export async function reverseGeocodeCoordinates(
     }
   } catch {
     // If backend proxy fails or is offline, fall through to safe clean descriptor
+  } finally {
+    clearTimeout(timeoutId);
+    signal?.removeEventListener("abort", onParentAbort);
   }
+
+  if (signal?.aborted) throw abortError();
 
   // Pure generic safe descriptor — NEVER raw coordinates
   return {

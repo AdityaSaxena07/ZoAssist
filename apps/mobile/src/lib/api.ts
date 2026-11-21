@@ -15,22 +15,37 @@ export const DEFAULT_LAN_API_URL = "http://192.168.1.6:4000/v1";
 
 const rawEnvUrl = (process.env["EXPO_PUBLIC_API_URL"] ?? "http://localhost:4000/v1").replace(/\/$/, "");
 
-const LOCAL_API_HOST = /^(localhost|127\.0\.0\.1|192\.168\.\d{1,3}\.\d{1,3})$/;
+/**
+ * Loopback and RFC 1918 private IPv4 hosts: localhost, 127.x.x.x, 10.x.x.x,
+ * 172.16.x.x–172.31.x.x (e.g. a 172.20.10.x phone hotspot) and 192.168.x.x.
+ */
+const OCTET = "(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)";
+const LOCAL_API_HOST = new RegExp(
+  `^(?:localhost|127\\.${OCTET}\\.${OCTET}\\.${OCTET}|10\\.${OCTET}\\.${OCTET}\\.${OCTET}|172\\.(?:1[6-9]|2\\d|3[01])\\.${OCTET}\\.${OCTET}|192\\.168\\.${OCTET}\\.${OCTET})$`,
+  "i",
+);
+
+export function isLocalOrPrivateHost(host: string | undefined | null): boolean {
+  return !!host && LOCAL_API_HOST.test(host);
+}
 
 /**
- * Web API URL. A local API host (localhost, 127.0.0.1, 192.168.x.x) is swapped for
- * the page's own hostname, so the web app also works when opened from another
- * device on the LAN. The configured protocol, port and path are always kept, so
- * EXPO_PUBLIC_API_URL=http://localhost:4100/v1 reaches an isolated backend on
- * 4100. Any other URL (e.g. a deployed https API) is used exactly as configured.
+ * Web API URL. A local/private API host (localhost, 127.x, 10.x, 172.16–31.x,
+ * 192.168.x) is swapped for the page's own hostname, so the web app keeps working
+ * when the .env still points at an old LAN/hotspot IP, or when opened from another
+ * device on the LAN. The page's protocol is used when given; the configured port
+ * and path are always kept, so EXPO_PUBLIC_API_URL=http://localhost:4100/v1 reaches
+ * an isolated backend on 4100. Any other URL (e.g. a deployed https API) is used
+ * exactly as configured.
  */
-export function resolveWebApiUrl(envUrl: string, pageHostname?: string): string {
+export function resolveWebApiUrl(envUrl: string, pageHostname?: string, pageProtocol?: string): string {
   const trimmed = envUrl.replace(/\/$/, "");
   const match = /^(https?:)\/\/([^/:]+)(:\d+)?(\/.*)?$/i.exec(trimmed);
   if (!match) return trimmed;
   const [, protocol, host, port = "", path = ""] = match;
-  if (pageHostname && LOCAL_API_HOST.test(host!)) {
-    return `${protocol}//${pageHostname}${port}${path}`;
+  if (pageHostname && isLocalOrPrivateHost(host)) {
+    const effectiveProtocol = pageProtocol && /^https?:$/i.test(pageProtocol) ? pageProtocol.toLowerCase() : protocol;
+    return `${effectiveProtocol}//${pageHostname}${port}${path}`;
   }
   return trimmed;
 }
@@ -40,7 +55,7 @@ export function resolveWebApiUrl(envUrl: string, pageHostname?: string): string 
 export function getBaseUrl(): string {
   if (Platform.OS === "web") {
     const loc = typeof globalThis !== "undefined" ? (globalThis as any).location : undefined;
-    return resolveWebApiUrl(rawEnvUrl, loc?.hostname || undefined);
+    return resolveWebApiUrl(rawEnvUrl, loc?.hostname || undefined, loc?.protocol || undefined);
   }
   if (Platform.OS === "android" && (rawEnvUrl.includes("localhost") || rawEnvUrl.includes("127.0.0.1"))) {
     return DEFAULT_LAN_API_URL;
@@ -193,8 +208,12 @@ async function request<T>(
     timeoutMs = isWeb ? 5000 : 8000,
     skipRetry = false,
     idempotencyKey: explicitIdempKey,
+    signal: callerSignal,
     ...fetchOptions
   } = options ?? {};
+  if (callerSignal?.aborted) {
+    throw new ApiError("Request was cancelled.", 0, "ABORTED");
+  }
   const isPartnerPath = path.startsWith("/partner") || path.startsWith("partner/");
   const isGet = !fetchOptions.method || fetchOptions.method.toUpperCase() === "GET";
   const category = offlineManager.classifyOperation(path, fetchOptions.method);
@@ -308,13 +327,18 @@ async function request<T>(
   // In-flight deduplication lock (prevents rapid double-taps on the same path & payload)
   const dedupKey = `${fetchOptions.method || "GET"}:${path}:${fetchOptions.body ? String(fetchOptions.body) : ""}`;
 
-  return offlineManager.getInFlightLock(dedupKey, async () => {
+  const run = async (): Promise<T> => {
     let attempt = 0;
     const maxAttempts = skipRetry || category === "CRITICAL_NON_RETRYABLE" ? 1 : 3;
 
     while (attempt < maxAttempts) {
+      if (callerSignal?.aborted) {
+        throw new ApiError("Request was cancelled.", 0, "ABORTED");
+      }
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), timeoutMs);
+      const onCallerAbort = () => controller.abort();
+      callerSignal?.addEventListener("abort", onCallerAbort);
 
       try {
         const baseUrl = getBaseUrl();
@@ -352,6 +376,11 @@ async function request<T>(
         offlineManager.reportRequestOutcome(true);
         return body as T;
       } catch (err: any) {
+        // A caller-cancelled request (e.g. a superseded map lookup) is not a connectivity
+        // signal: never retry it and never report it to the offline manager.
+        if (callerSignal?.aborted) {
+          throw new ApiError("Request was cancelled.", 0, "ABORTED");
+        }
         // If abort timeout or network fetch failure
         const isAbort = err?.name === "AbortError";
         const isNetworkErr = err instanceof TypeError && err.message?.toLowerCase().includes("network");
@@ -372,11 +401,16 @@ async function request<T>(
         throw normalizedError;
       } finally {
         clearTimeout(timer);
+        callerSignal?.removeEventListener("abort", onCallerAbort);
       }
     }
 
     throw new ApiError("Network request failed after maximum retry attempts.", 504, "MAX_RETRIES_EXCEEDED");
-  });
+  };
+
+  // A cancellable request owns its lifecycle, so it must not join (or be joined by)
+  // another caller's in-flight promise.
+  return callerSignal ? run() : offlineManager.getInFlightLock(dedupKey, run);
 }
 
 // Register default offline executor so reconnected queues automatically drain through request()
@@ -393,8 +427,8 @@ offlineManager.registerDefaultExecutor(async (action) => {
 // ─── Typed API methods ────────────────────────────────────────────────────────
 
 export const api = {
-  get: <T>(path: string, token?: string) =>
-    request<T>(path, { method: "GET", ...(token ? { token } : {}) }),
+  get: <T>(path: string, token?: string, signal?: AbortSignal) =>
+    request<T>(path, { method: "GET", ...(token ? { token } : {}), ...(signal ? { signal } : {}) }),
 
   post: <T>(path: string, body: unknown, token?: string) =>
     request<T>(path, { method: "POST", body: JSON.stringify(body), ...(token ? { token } : {}) }),
@@ -780,9 +814,11 @@ export const societyApi = {
   },
   getById: (societyId: string) =>
     api.get<{ data: any }>(`/service-areas/societies/${societyId}`),
-  detect: (lat: number, lng: number) =>
+  detect: (lat: number, lng: number, signal?: AbortSignal) =>
     api.get<{ data: { insideSociety: boolean; society: any | null } }>(
       `/service-areas/detect-society?lat=${lat}&lng=${lng}`,
+      undefined,
+      signal,
     ),
 };
 

@@ -22,16 +22,31 @@ const magenta = '\x1b[35m';
 const bold = '\x1b[1m';
 const reset = '\x1b[0m';
 
+// Loopback + RFC 1918 private IPv4 ranges (mirrors isLocalOrPrivateHost in apps/mobile/src/lib/api.ts).
+const LOCAL_OR_PRIVATE_HOST =
+  /^(?:localhost|127\.\d{1,3}\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3})$/i;
+// Virtual adapters (Docker, VPNs, VMs) are unreachable from a phone on the same Wi-Fi.
+const VIRTUAL_IFACE = /^(?:docker|br-|veth|virbr|vboxnet|vmnet|utun|tun|tap|llw|awdl|bridge|zt|tailscale|wg)/i;
+
+function isPrivateLanIp(address) {
+  return LOCAL_OR_PRIVATE_HOST.test(address) && !address.startsWith('127.') && address !== 'localhost';
+}
+
+/** Best private LAN IPv4 of this machine (Wi-Fi/Ethernet first), or null when offline. */
 function getLanIp() {
   const interfaces = os.networkInterfaces();
+  const candidates = [];
   for (const name of Object.keys(interfaces)) {
+    if (VIRTUAL_IFACE.test(name)) continue;
     for (const netInfo of interfaces[name] || []) {
-      if (netInfo.family === 'IPv4' && !netInfo.internal) {
-        return netInfo.address;
-      }
+      if (netInfo.family !== 'IPv4' || netInfo.internal) continue;
+      if (!isPrivateLanIp(netInfo.address)) continue;
+      const preferred = /^(?:en\d|eth\d|wlan\d|wl|Wi-?Fi|Ethernet)/i.test(name);
+      candidates.push({ address: netInfo.address, preferred });
     }
   }
-  return '127.0.0.1';
+  candidates.sort((a, b) => Number(b.preferred) - Number(a.preferred));
+  return candidates[0]?.address ?? null;
 }
 
 function checkPortOpen(port, host = '127.0.0.1') {
@@ -86,22 +101,47 @@ async function ensureMongoDb() {
   }
 }
 
+/**
+ * Point the mobile app at this machine's backend.
+ *
+ * - `--local` or ZOASSIST_MOBILE_API_HOST=localhost: http://localhost:4000/v1 (web/simulator only).
+ * - ZOASSIST_MOBILE_API_HOST=<host>: that host.
+ * - default: the current private LAN IP (so Expo Go on a phone can reach the API), falling back
+ *   to localhost when the machine has no LAN.
+ *
+ * The web app swaps any local/private host for the page's own hostname at runtime, so a LAN
+ * value never breaks http://localhost:8081. A non-local URL (e.g. a deployed https API) that
+ * someone configured on purpose is never overwritten, and other .env lines are preserved.
+ */
 function syncMobileEnv(lanIp) {
   const envPath = path.join(mobileDir, '.env');
-  const apiUrl = `http://${lanIp}:4000/v1`;
+  const override = (process.env.ZOASSIST_MOBILE_API_HOST || '').trim();
+  const forceLocal = process.argv.includes('--local') || override.toLowerCase() === 'localhost';
+  const host = forceLocal ? 'localhost' : override || lanIp || 'localhost';
+  const apiUrl = `http://${host}:4000/v1`;
 
-  if (fs.existsSync(envPath)) {
-    let content = fs.readFileSync(envPath, 'utf-8');
-    if (content.includes('EXPO_PUBLIC_API_URL=')) {
-      content = content.replace(/EXPO_PUBLIC_API_URL=.*/g, `EXPO_PUBLIC_API_URL=${apiUrl}`);
-    } else {
-      content += `\nEXPO_PUBLIC_API_URL=${apiUrl}\n`;
+  const content = fs.existsSync(envPath) ? fs.readFileSync(envPath, 'utf-8') : '';
+  const lineMatch = /^EXPO_PUBLIC_API_URL=(.*)$/m.exec(content);
+
+  if (lineMatch && !override && !forceLocal) {
+    const current = lineMatch[1].trim();
+    const currentHost = /^https?:\/\/([^/:]+)/i.exec(current)?.[1];
+    if (current && (!currentHost || !LOCAL_OR_PRIVATE_HOST.test(currentHost))) {
+      console.log(`${green}✔${reset} Mobile config kept (non-local API): EXPO_PUBLIC_API_URL=${current}`);
+      return;
     }
-    fs.writeFileSync(envPath, content);
-  } else {
-    fs.writeFileSync(envPath, `EXPO_PUBLIC_API_URL=${apiUrl}\n`);
   }
-  console.log(`${green}✔${reset} Mobile config synced: EXPO_PUBLIC_API_URL=${apiUrl}`);
+
+  let next;
+  if (lineMatch) {
+    next = content.replace(/^EXPO_PUBLIC_API_URL=.*$/m, `EXPO_PUBLIC_API_URL=${apiUrl}`);
+  } else {
+    next = `${content}${content && !content.endsWith('\n') ? '\n' : ''}EXPO_PUBLIC_API_URL=${apiUrl}\n`;
+  }
+  if (next !== content) fs.writeFileSync(envPath, next);
+
+  const where = host === 'localhost' ? 'this machine only' : 'LAN devices + web';
+  console.log(`${green}✔${reset} Mobile config synced (${where}): EXPO_PUBLIC_API_URL=${apiUrl}`);
 }
 
 function waitForHealth(url, timeoutMs = 20000) {
@@ -124,10 +164,11 @@ function waitForHealth(url, timeoutMs = 20000) {
 }
 
 function startWorkerAppServer(lanIp) {
+  const lanHost = lanIp || 'localhost';
   const server = http.createServer((req, res) => {
     const hostHeader = req.headers.host || 'localhost:8082';
     const clientHost = hostHeader.split(':')[0];
-    const targetHost = (clientHost === 'localhost' || clientHost === '127.0.0.1') ? 'localhost' : lanIp;
+    const targetHost = (clientHost === 'localhost' || clientHost === '127.0.0.1') ? 'localhost' : lanHost;
     const url = new URL(req.url || '/', `http://${hostHeader}`);
 
     // Health / probe
@@ -165,6 +206,7 @@ function startWorkerAppServer(lanIp) {
 
 async function main() {
   const lanIp = getLanIp();
+  const lanHost = lanIp || 'localhost';
 
   console.log(`\n${bold}${cyan}========================================================================${reset}`);
   console.log(`${bold}${cyan}           🚀 INITIALIZING ZOASSIST LOCAL ENVIRONMENT                  ${reset}`);
@@ -178,10 +220,9 @@ async function main() {
 
   // 3. Start Backend
   console.log(`${yellow}⚡${reset} Starting backend on port 4000...`);
+  // Create the log directory before opening the stream (a fresh clone has no .cache/).
+  fs.mkdirSync(path.join(rootDir, '.cache'), { recursive: true });
   const backendLogStream = fs.createWriteStream(path.join(rootDir, '.cache', 'backend.log'), { flags: 'a' });
-  if (!fs.existsSync(path.join(rootDir, '.cache'))) {
-    fs.mkdirSync(path.join(rootDir, '.cache'), { recursive: true });
-  }
 
   const backendProc = spawn('npm', ['run', 'dev', '--workspace=apps/backend'], {
     cwd: rootDir,
@@ -208,13 +249,13 @@ async function main() {
   console.log(`${bold}${green}                     🌟 ZOASSIST SERVICES READY                         ${reset}`);
   console.log(`${bold}${green}========================================================================${reset}`);
   console.log(`  ${bold}📊 Database:${reset}           mongodb://127.0.0.1:27017/zoassist (Docker: zoassist-mongo)`);
-  console.log(`  ${bold}⚙️  Backend API:${reset}        http://localhost:4000/v1 (LAN: http://${lanIp}:4000/v1)`);
+  console.log(`  ${bold}⚙️  Backend API:${reset}        http://localhost:4000/v1 (LAN: http://${lanHost}:4000/v1)`);
   console.log(`  ${bold}🩺 Health Check:${reset}       http://localhost:4000/v1/health`);
   console.log(`  ${bold}🛡️  Admin Portal:${reset}       http://localhost:4000/admin/`);
   console.log(`  ${bold}🛒 Customer Web App:${reset}    http://localhost:8081  (or press 'w' below)`);
   console.log(`  ${bold}👷 Worker Web App:${reset}      http://localhost:8082  (or http://localhost:8081/partner/login)`);
-  console.log(`  ${bold}📱 Worker Mobile App:${reset}   exp://${lanIp}:8081/--/partner/login`);
-  console.log(`  ${bold}📥 Worker App Download:${reset} http://localhost:4000/download/worker (LAN: http://${lanIp}:4000/download/worker)`);
+  console.log(`  ${bold}📱 Worker Mobile App:${reset}   exp://${lanHost}:8081/--/partner/login`);
+  console.log(`  ${bold}📥 Worker App Download:${reset} http://localhost:4000/download/worker (LAN: http://${lanHost}:4000/download/worker)`);
   console.log(`  ${bold}📦 Direct APK Download:${reset} http://localhost:4000/download/worker-app.apk`);
   console.log(`${bold}${green}========================================================================${reset}\n`);
 

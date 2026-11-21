@@ -9,6 +9,7 @@ import {
   Text,
   ActivityIndicator,
   Platform,
+  Linking,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import Svg, { Polygon } from "react-native-svg";
@@ -18,55 +19,46 @@ interface LatLng {
   lng: number;
 }
 
-export type MapTileProvider =
-  | "CARTO_VOYAGER"
-  | "CARTO_POSITRON"
-  | "OPEN_STREET_MAP"
-  | "CARTO_DARK_MATTER";
+/**
+ * Keyless tile providers only. CARTO basemaps were removed: without an API key they
+ * stamp an "API KEY REQUIRED" watermark across the map canvas.
+ */
+export type MapTileProvider = "OPEN_STREET_MAP";
+
+export const DEFAULT_MAP_PROVIDER: MapTileProvider = "OPEN_STREET_MAP";
 
 export interface MapProviderConfig {
   name: MapTileProvider;
   urlTemplate: string;
+  /** Optional `{s}` rotation; empty when the template has no `{s}` placeholder. */
   subdomains: string[];
   attribution: string;
+  /** Link required by the provider's attribution terms. */
+  attributionUrl: string;
   maxZoom: number;
   minZoom: number;
 }
 
+export const OSM_TILE_URL_TEMPLATE = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
+export const OSM_ATTRIBUTION = "© OpenStreetMap contributors";
+export const OSM_COPYRIGHT_URL = "https://www.openstreetmap.org/copyright";
+
 export const MAP_PROVIDERS: Record<MapTileProvider, MapProviderConfig> = {
-  CARTO_VOYAGER: {
-    name: "CARTO_VOYAGER",
-    urlTemplate: "https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png",
-    subdomains: ["a", "b", "c", "d"],
-    attribution: "© CARTO © OpenStreetMap",
-    maxZoom: 19,
-    minZoom: 1,
-  },
-  CARTO_POSITRON: {
-    name: "CARTO_POSITRON",
-    urlTemplate: "https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png",
-    subdomains: ["a", "b", "c", "d"],
-    attribution: "© CARTO © OpenStreetMap",
-    maxZoom: 19,
-    minZoom: 1,
-  },
   OPEN_STREET_MAP: {
     name: "OPEN_STREET_MAP",
-    urlTemplate: "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
-    subdomains: ["a", "b", "c"],
-    attribution: "© OpenStreetMap contributors",
-    maxZoom: 19,
-    minZoom: 1,
-  },
-  CARTO_DARK_MATTER: {
-    name: "CARTO_DARK_MATTER",
-    urlTemplate: "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png",
-    subdomains: ["a", "b", "c", "d"],
-    attribution: "© CARTO © OpenStreetMap",
+    // OSM's canonical single host; the legacy a/b/c subdomains are deprecated.
+    urlTemplate: OSM_TILE_URL_TEMPLATE,
+    subdomains: [],
+    attribution: OSM_ATTRIBUTION,
+    attributionUrl: OSM_COPYRIGHT_URL,
     maxZoom: 19,
     minZoom: 1,
   },
 };
+
+export function getMapProvider(provider?: MapTileProvider | string | null): MapProviderConfig {
+  return MAP_PROVIDERS[(provider ?? DEFAULT_MAP_PROVIDER) as MapTileProvider] ?? MAP_PROVIDERS[DEFAULT_MAP_PROVIDER];
+}
 
 export function resolveTileUrl(
   provider: MapProviderConfig,
@@ -76,7 +68,7 @@ export function resolveTileUrl(
   isRetina = false,
 ): string {
   const subdomains = provider.subdomains;
-  const sub = subdomains[Math.abs(x + y) % subdomains.length] || "a";
+  const sub = subdomains.length > 0 ? subdomains[Math.abs(x + y) % subdomains.length]! : "";
   const r = isRetina ? "@2x" : "";
   return provider.urlTemplate
     .replace("{s}", sub)
@@ -85,6 +77,11 @@ export function resolveTileUrl(
     .replace("{y}", String(y))
     .replace("{r}", r);
 }
+
+/** Cap on remembered failed tile keys so a long session cannot grow the set unbounded. */
+const MAX_FAILED_TILE_KEYS = 256;
+/** Never show the initial loading spinner for longer than this. */
+const LOADING_SPINNER_MAX_MS = 4000;
 
 export interface ExternalMapNavigationOptions {
   latitude: number;
@@ -164,10 +161,30 @@ export function InteractiveTileMap({
   polygonBoundary,
   partnerMarker,
   destinationMarker,
-  provider = "OPEN_STREET_MAP",
+  provider = DEFAULT_MAP_PROVIDER,
 }: InteractiveTileMapProps) {
   const [zoom, setZoom] = useState(initialZoom);
   const [layoutSize, setLayoutSize] = useState({ width: 0, height: 0 });
+  const providerConfig = getMapProvider(provider);
+
+  // Tiles that failed to load are rendered as plain placeholders (no retry loop),
+  // and the user gets a non-blocking notice instead of a spinner that never ends.
+  const [failedTiles, setFailedTiles] = useState<ReadonlySet<string>>(() => new Set());
+  const [spinnerTimedOut, setSpinnerTimedOut] = useState(false);
+
+  useEffect(() => {
+    const t = setTimeout(() => setSpinnerTimedOut(true), LOADING_SPINNER_MAX_MS);
+    return () => clearTimeout(t);
+  }, []);
+
+  const handleTileError = useCallback((key: string) => {
+    setFailedTiles((prev) => {
+      if (prev.has(key)) return prev;
+      const next = new Set(prev.size >= MAX_FAILED_TILE_KEYS ? [] : prev);
+      next.add(key);
+      return next;
+    });
+  }, []);
 
   // Center coordinate state in world pixels
   const centerLatRef = useRef(center.lat);
@@ -271,7 +288,6 @@ export function InteractiveTileMap({
     const minY = Math.floor((worldCenterY - screenHalfH - 100) / TILE_SIZE);
     const maxY = Math.floor((worldCenterY + screenHalfH + 100) / TILE_SIZE);
 
-    const providerConfig = MAP_PROVIDERS[provider] || MAP_PROVIDERS.OPEN_STREET_MAP;
     const maxCoord = Math.pow(2, zoom);
     const tileList: Array<{
       key: string;
@@ -299,7 +315,10 @@ export function InteractiveTileMap({
     }
 
     return tileList;
-  }, [currentCenter, zoom, layoutSize, provider]);
+  }, [currentCenter, zoom, layoutSize, providerConfig]);
+
+  const allVisibleTilesFailed =
+    tiles.length > 0 && tiles.every((t) => failedTiles.has(t.key));
 
   // Project GeoJSON society polygon coordinates to screen pixel points
   const polygonPointsString = useMemo(() => {
@@ -377,20 +396,25 @@ export function InteractiveTileMap({
           },
         ]}
       >
-        {tiles.map((t) => (
-          <Image
-            key={t.key}
-            source={{ uri: t.url }}
-            style={[
-              styles.tile,
-              {
-                left: t.left,
-                top: t.top,
-              },
-            ]}
-            resizeMode="cover"
-          />
-        ))}
+        {tiles.map((t) =>
+          failedTiles.has(t.key) ? (
+            <View key={t.key} style={[styles.tile, { left: t.left, top: t.top }]} />
+          ) : (
+            <Image
+              key={t.key}
+              source={{ uri: t.url }}
+              style={[
+                styles.tile,
+                {
+                  left: t.left,
+                  top: t.top,
+                },
+              ]}
+              resizeMode="cover"
+              onError={() => handleTileError(t.key)}
+            />
+          ),
+        )}
 
         {/* Micro-Geofenced Society Boundary Polygon Overlay */}
         {polygonPointsString && (
@@ -451,7 +475,7 @@ export function InteractiveTileMap({
       </Animated.View>
 
       {/* Loading overlay while layout or tiles initialize */}
-      {layoutSize.width === 0 && (
+      {layoutSize.width === 0 && !spinnerTimedOut && (
         <View style={styles.loadingBox}>
           <ActivityIndicator size="small" color="#0D5C58" />
         </View>
@@ -478,12 +502,26 @@ export function InteractiveTileMap({
         </TouchableOpacity>
       </View>
 
-      {/* Attribution Watermark */}
-      <View style={styles.attributionBadge}>
-        <Text style={styles.attributionText}>
-          {(MAP_PROVIDERS[provider] || MAP_PROVIDERS.OPEN_STREET_MAP).attribution}
-        </Text>
-      </View>
+      {/* Non-blocking notice when the basemap cannot be reached */}
+      {allVisibleTilesFailed && (
+        <View pointerEvents="none" style={styles.tileErrorBanner} accessibilityRole="alert">
+          <Ionicons name="cloud-offline-outline" size={14} color="#92400E" />
+          <Text style={styles.tileErrorText}>
+            Map tiles could not load. You can still place the pin or enter your address.
+          </Text>
+        </View>
+      )}
+
+      {/* Provider attribution (required by OpenStreetMap tile usage terms) */}
+      <TouchableOpacity
+        style={styles.attributionBadge}
+        onPress={() => void Linking.openURL(providerConfig.attributionUrl).catch(() => {})}
+        accessibilityRole="link"
+        accessibilityLabel={`Map data ${providerConfig.attribution}`}
+        activeOpacity={0.7}
+      >
+        <Text style={styles.attributionText}>{providerConfig.attribution}</Text>
+      </TouchableOpacity>
     </View>
   );
 }
@@ -547,6 +585,27 @@ const styles = StyleSheet.create({
     paddingHorizontal: 6,
     paddingVertical: 2,
     borderRadius: 4,
+  },
+  tileErrorBanner: {
+    position: "absolute",
+    top: 16,
+    left: 16,
+    right: 70,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    backgroundColor: "#FFFBEB",
+    borderWidth: 1,
+    borderColor: "#FDE68A",
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  tileErrorText: {
+    flex: 1,
+    fontSize: 11,
+    color: "#92400E",
+    fontFamily: "Inter_500Medium",
   },
   attributionText: {
     fontSize: 9,

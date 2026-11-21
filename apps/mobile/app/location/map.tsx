@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useMemo } from "react";
+import React, { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import {
   View,
   Text,
@@ -9,7 +9,6 @@ import {
   Modal,
   ActivityIndicator,
   Platform,
-  Alert,
 } from "react-native";
 import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
@@ -21,8 +20,29 @@ import { BRAND, INK, LINE, MUTED, SURFACE, PrimaryButton, triggerHaptic, Interac
 import {
   detectUserCoordinates,
   reverseGeocodeCoordinates,
+  isAbortError,
 } from "@/lib/location";
+import { OSM_TILE_URL_TEMPLATE, OSM_ATTRIBUTION, OSM_COPYRIGHT_URL } from "@/ui/InteractiveTileMap";
 import type { SavedAddress } from "@zoassist/shared";
+
+/** Quiet period after the last pan/move before an address lookup is sent. */
+const MAP_LOOKUP_DEBOUNCE_MS = 280;
+const ACQUIRING_TEXT = "Acquiring live address...";
+
+function coordKey(lat: number, lng: number): string {
+  return `${lat.toFixed(6)},${lng.toFixed(6)}`;
+}
+
+function isValidCoordinate(lat: unknown, lng: unknown): lat is number {
+  return (
+    typeof lat === "number" &&
+    typeof lng === "number" &&
+    Number.isFinite(lat) &&
+    Number.isFinite(lng) &&
+    Math.abs(lat) <= 90 &&
+    Math.abs(lng) <= 180
+  );
+}
 
 export default function InteractiveMapScreen() {
   const router = useRouter();
@@ -64,6 +84,8 @@ export default function InteractiveMapScreen() {
       .replace(/,\s*Gautam Buddha Nagar\b/gi, "")
       .replace(/,\s*India\b/gi, "")
       .replace(/\s+/g, " ")
+      .replace(/(?:\s*,)+/g, ",") // collapse empty segments like "a, , b"
+      .replace(/^[\s,]+|[\s,]+$/g, "") // backend may send ", Greater Noida, ..." when locality is empty
       .trim();
 
     return cleaned || fallback;
@@ -99,7 +121,7 @@ export default function InteractiveMapScreen() {
             .join(", ") + (selectedAddress.pinCode ? ` - ${selectedAddress.pinCode}` : ""),
           "Selected Location",
         )
-      : "Acquiring live address...",
+      : ACQUIRING_TEXT,
   });
 
   const [isResolving, setIsResolving] = useState(false);
@@ -119,54 +141,129 @@ export default function InteractiveMapScreen() {
   const [contactPhone, setContactPhone] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
 
-  const abortControllerRef = useRef<AbortController | null>(null);
-  const debounceTimerRef = useRef<any>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
-  // Reverse geocode whenever coordinates change (100% live API data)
-  const fetchAddress = async (lat: number, lng: number) => {
+  // Latest-selection-wins: every lookup gets a sequence number and an AbortController.
+  // A newer pan aborts the previous lookup, and only the newest one may write state.
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lookupSeqRef = useRef(0);
+  /** Coordinate (6 dp) of the newest scheduled/sent lookup, to drop repeat notifications. */
+  const lastLookupKeyRef = useRef<string | null>(null);
+  const mountedRef = useRef(true);
+  const autoFilledSocietyRef = useRef<{ name: string; instructions: string } | null>(null);
+
+  const cancelPendingLookup = useCallback(() => {
+    if (debounceTimerRef.current) {
+      clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
     if (abortControllerRef.current) {
       abortControllerRef.current.abort();
+      abortControllerRef.current = null;
     }
-    const controller = new AbortController();
-    abortControllerRef.current = controller;
+  }, []);
 
-    setIsResolving(true);
-    try {
-      const geocoded = await reverseGeocodeCoordinates(lat, lng, controller.signal);
-      setResolvedAddress(geocoded);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      cancelPendingLookup();
+    };
+  }, [cancelPendingLookup]);
+
+  const applySocietyResult = useCallback((society: any | null) => {
+    if (society) {
+      setDetectedSociety(society);
+      const instructions = society.defaultGateInstructions ?? "";
+      autoFilledSocietyRef.current = { name: society.name ?? "", instructions };
+      if (society.name) setSocietyOrBuilding(society.name);
+      if (instructions) setServiceInstructions(instructions);
+      return;
+    }
+    setDetectedSociety(null);
+    // Pin left the society: drop only values we auto-filled, never the user's own typing.
+    const prev = autoFilledSocietyRef.current;
+    if (prev) {
+      setSocietyOrBuilding((cur) => (cur === prev.name ? "" : cur));
+      setServiceInstructions((cur) => (prev.instructions && cur === prev.instructions ? "" : cur));
+      autoFilledSocietyRef.current = null;
+    }
+  }, []);
+
+  // Reverse geocode + society detection for one coordinate (100% live API data)
+  const fetchAddress = useCallback(
+    async (lat: number, lng: number) => {
+      if (abortControllerRef.current) abortControllerRef.current.abort();
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+      lastLookupKeyRef.current = coordKey(lat, lng);
+      const seq = ++lookupSeqRef.current;
+      const isLatest = () => mountedRef.current && seq === lookupSeqRef.current && !controller.signal.aborted;
+
+      setIsResolving(true);
+      const geocodeTask = reverseGeocodeCoordinates(lat, lng, controller.signal)
+        .then((geocoded) => {
+          if (isLatest()) setResolvedAddress(geocoded);
+        })
+        .catch((err) => {
+          // Aborted = superseded by a newer pin position; anything else keeps the last address.
+          if (!isAbortError(err) && isLatest()) {
+            setNotice("Could not look up this address. You can still enter it manually.");
+          }
+        });
 
       // Detect if pin resides inside a verified gated society polygon
-      societyApi
-        .detect(lat, lng)
+      const societyTask = societyApi
+        .detect(lat, lng, controller.signal)
         .then((res) => {
-          if (res.data?.insideSociety && res.data.society) {
-            const soc = res.data.society;
-            setDetectedSociety(soc);
-            setSocietyOrBuilding(soc.name);
-            if (soc.defaultGateInstructions) {
-              setServiceInstructions(soc.defaultGateInstructions);
-            }
-          } else {
-            setDetectedSociety(null);
-          }
+          if (!isLatest()) return;
+          applySocietyResult(res.data?.insideSociety && res.data.society ? res.data.society : null);
         })
-        .catch(() => {});
-    } catch {
-      // Retain existing state on abort
-    } finally {
-      setIsResolving(false);
-    }
-  };
+        .catch(() => {
+          // Society detection is an enhancement; failure or cancellation must not block the user.
+        });
+
+      await Promise.allSettled([geocodeTask, societyTask]);
+      if (isLatest()) {
+        setIsResolving(false);
+        abortControllerRef.current = null;
+      }
+    },
+    [applySocietyResult],
+  );
+
+  // Called on every pan/move: cancel the in-flight lookup now, send a new one once the map settles.
+  const scheduleLookup = useCallback(
+    (lat: number, lng: number) => {
+      // The same centre re-reported (e.g. Leaflet's moveend after an iframe resize) is not a
+      // new selection: re-querying it would cancel/restart a valid lookup and can loop.
+      const key = coordKey(lat, lng);
+      if (key === lastLookupKeyRef.current) return;
+      lastLookupKeyRef.current = key;
+      cancelPendingLookup();
+      lookupSeqRef.current++; // invalidate any response already on its way back
+      setCoords({ lat, lng });
+      setIsResolving(true);
+      setNotice(null);
+      debounceTimerRef.current = setTimeout(() => {
+        debounceTimerRef.current = null;
+        void fetchAddress(lat, lng);
+      }, MAP_LOOKUP_DEBOUNCE_MS);
+    },
+    [cancelPendingLookup, fetchAddress],
+  );
 
   const iframeRef = useRef<any>(null);
-  const webViewRef = useRef<any>(null);
 
-  // Use GPS / browser / IP to fly to real current location
+  // Use GPS / browser location to fly to real current location
   const handleUseCurrentLocation = async (isInitialMount = false) => {
     setIsGpsLoading(true);
-    setIsResolving(true);
+    setNotice(null);
     try {
       const loc = await detectUserCoordinates();
+      if (!mountedRef.current) return;
+      cancelPendingLookup();
       setCoords({ lat: loc.latitude, lng: loc.longitude });
       if (!isInitialMount) {
         triggerHaptic("medium");
@@ -178,12 +275,24 @@ export default function InteractiveMapScreen() {
         );
       }
       await fetchAddress(loc.latitude, loc.longitude);
-    } catch {
-      if (!isInitialMount) {
-        Alert.alert("Notice", "Could not detect GPS location. Please drag the pin to your address.");
+    } catch (err: any) {
+      if (!mountedRef.current) return;
+      setNotice(
+        err?.message === "LOCATION_PERMISSION_DENIED"
+          ? "Location permission is off. Drag the map to your address or enter it manually."
+          : "Could not detect your location. Drag the map to your address or enter it manually.",
+      );
+      // Never leave "Acquiring live address..." on screen once GPS has given up. We do not
+      // reverse-geocode the default centre: that would present a city the user is not in.
+      if (isInitialMount) {
+        setResolvedAddress((prev) =>
+          prev.fullFormatted === ACQUIRING_TEXT
+            ? { ...prev, displayTitle: "Select your location", fullFormatted: "Drag the map to your address or confirm to enter it manually" }
+            : prev,
+        );
       }
     } finally {
-      setIsGpsLoading(false);
+      if (mountedRef.current) setIsGpsLoading(false);
     }
   };
 
@@ -195,39 +304,29 @@ export default function InteractiveMapScreen() {
     } else {
       void handleUseCurrentLocation(true);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Listen to map pan events from Leaflet iframe with debouncing
+  // Listen to map pan events from the Leaflet iframe (web only)
   useEffect(() => {
     if (Platform.OS !== "web") return;
-    const handleMsg = (e: any) => {
-      if (e.data && e.data.type === "ZOASSIST_MAP_CENTER") {
-        const nextLat = Number(e.data.lat.toFixed(6));
-        const nextLng = Number(e.data.lng.toFixed(6));
-        setCoords({ lat: nextLat, lng: nextLng });
-        setIsResolving(true);
-
-        if (debounceTimerRef.current) {
-          clearTimeout(debounceTimerRef.current);
-        }
-        debounceTimerRef.current = setTimeout(() => {
-          void fetchAddress(nextLat, nextLng);
-        }, 280);
-      }
-    };
     const g = globalThis as any;
-    if (g.window) {
-      g.window.addEventListener("message", handleMsg);
-      return () => {
-        g.window.removeEventListener("message", handleMsg);
-        if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
-        if (abortControllerRef.current) abortControllerRef.current.abort();
-      };
-    }
-  }, []);
+    if (!g.window) return;
+    const handleMsg = (e: any) => {
+      // Only trust messages from our own map iframe.
+      if (!iframeRef.current || e.source !== iframeRef.current.contentWindow) return;
+      const data = e.data;
+      if (!data || data.type !== "ZOASSIST_MAP_CENTER") return;
+      if (!isValidCoordinate(data.lat, data.lng)) return;
+      scheduleLookup(Number(data.lat.toFixed(6)), Number((data.lng as number).toFixed(6)));
+    };
+    g.window.addEventListener("message", handleMsg);
+    return () => g.window.removeEventListener("message", handleMsg);
+  }, [scheduleLookup]);
 
   // Save the address and update universal location store
   const handleSaveAddress = async () => {
+    if (isSaving) return;
     if (!flatOrHouse.trim()) {
       setFormError("Please enter your flat, house, or floor number.");
       return;
@@ -288,7 +387,11 @@ export default function InteractiveMapScreen() {
       triggerHaptic("success");
 
       if (data.isServiceable) {
-        router.back();
+        if (router.canGoBack()) {
+          router.back();
+        } else {
+          router.replace("/(tabs)/home");
+        }
       } else {
         router.replace("/coming-soon");
       }
@@ -311,13 +414,33 @@ export default function InteractiveMapScreen() {
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
     html, body, #map { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #f1f5f9; cursor: grab; }
     html, body, #map:active { cursor: grabbing; }
-    .leaflet-control-attribution, .leaflet-control-zoom { display: none !important; }
+    .leaflet-control-zoom { display: none !important; }
+    .leaflet-control-attribution { font: 10px/1.4 -apple-system, sans-serif; background: rgba(255,255,255,0.8) !important; }
+    #map-error { display: none; position: absolute; top: 12px; left: 12px; right: 12px; z-index: 1000;
+      padding: 8px 10px; border-radius: 10px; background: #fffbeb; border: 1px solid #fde68a;
+      color: #92400e; font: 12px/1.4 -apple-system, sans-serif; pointer-events: none; }
   </style>
 </head>
 <body>
   <div id="map"></div>
+  <div id="map-error" role="alert">Map tiles could not load. You can still confirm the location and enter your address.</div>
   <script>
+    function showMapError() {
+      var el = document.getElementById('map-error');
+      if (el) el.style.display = 'block';
+    }
+    function hideMapError() {
+      var el = document.getElementById('map-error');
+      if (el) el.style.display = 'none';
+    }
+  </script>
+  <script>
+    if (typeof L === 'undefined') { showMapError(); throw new Error('Leaflet failed to load'); }
+    var lastNotified = null;
     function notifyCenter(lat, lng) {
+      var key = lat.toFixed(6) + ',' + lng.toFixed(6);
+      if (key === lastNotified) return; // e.g. moveend fired by a container resize
+      lastNotified = key;
       var payload = JSON.stringify({ type: 'ZOASSIST_MAP_CENTER', lat: lat, lng: lng });
       if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
         window.ReactNativeWebView.postMessage(payload);
@@ -332,13 +455,21 @@ export default function InteractiveMapScreen() {
       center: [${coords.lat}, ${coords.lng}],
       zoom: 16,
       zoomControl: false,
-      attributionControl: false
+      attributionControl: true
     });
-    L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
+    map.attributionControl.setPrefix(false);
+    // OpenStreetMap standard tiles: keyless, no watermark; attribution is mandatory.
+    var tiles = L.tileLayer(${JSON.stringify(OSM_TILE_URL_TEMPLATE)}, {
       maxZoom: 19,
-      subdomains: 'abcd',
-      attribution: '© CARTO © OpenStreetMap'
+      attribution: ${JSON.stringify(`<a href="${OSM_COPYRIGHT_URL}" target="_blank" rel="noopener noreferrer">${OSM_ATTRIBUTION}</a>`)}
     }).addTo(map);
+    var tileLoaded = false;
+    var tileErrors = 0;
+    tiles.on('tileload', function() { tileLoaded = true; tileErrors = 0; hideMapError(); });
+    tiles.on('tileerror', function() {
+      tileErrors++;
+      if (!tileLoaded || tileErrors >= 4) showMapError();
+    });
 
     var moveTimeout;
     map.on('moveend', function() {
@@ -414,14 +545,7 @@ export default function InteractiveMapScreen() {
           <InteractiveTileMap
             center={coords}
             polygonBoundary={detectedSociety?.boundary?.coordinates?.[0]}
-            onCenterChange={(newCoords) => {
-              setCoords(newCoords);
-              setIsResolving(true);
-              if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
-              debounceTimerRef.current = setTimeout(() => {
-                void fetchAddress(newCoords.lat, newCoords.lng);
-              }, 280);
-            }}
+            onCenterChange={(newCoords) => scheduleLookup(newCoords.lat, newCoords.lng)}
             initialZoom={16}
             style={{ flex: 1, width: "100%", height: "100%" }}
           />
@@ -444,6 +568,22 @@ export default function InteractiveMapScreen() {
           </View>
           <View style={styles.pinShadow} />
         </View>
+
+        {/* Non-blocking notice (GPS / lookup problems); never a modal Alert */}
+        {notice && (
+          <View style={styles.noticeBanner} accessibilityRole="alert">
+            <Ionicons name="information-circle" size={16} color="#92400E" />
+            <Text style={styles.noticeText}>{notice}</Text>
+            <TouchableOpacity
+              onPress={() => setNotice(null)}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              accessibilityRole="button"
+              accessibilityLabel="Dismiss notice"
+            >
+              <Ionicons name="close" size={16} color="#92400E" />
+            </TouchableOpacity>
+          </View>
+        )}
 
         {/* Locate Me GPS Button */}
         <TouchableOpacity
@@ -473,7 +613,9 @@ export default function InteractiveMapScreen() {
               <Text style={styles.addressTitle} numberOfLines={1}>
                 {cleanAddressDisplay(resolvedAddress.displayTitle, "Selected Location")}
               </Text>
-              {isResolving && <ActivityIndicator size="small" color={BRAND} />}
+              <View style={styles.resolvingSlot}>
+                {(isResolving || isGpsLoading) && <ActivityIndicator size="small" color={BRAND} />}
+              </View>
             </View>
             <Text style={styles.addressSub} numberOfLines={2}>
               {cleanAddressDisplay(
@@ -502,7 +644,9 @@ export default function InteractiveMapScreen() {
               <View>
                 <Text style={styles.modalTitle}>Complete Address Details</Text>
                 <Text style={styles.modalSubtitle} numberOfLines={1}>
-                  {resolvedAddress.locality}, {resolvedAddress.city} {resolvedAddress.pinCode}
+                  {[resolvedAddress.locality, [resolvedAddress.city, resolvedAddress.pinCode].filter(Boolean).join(" ")]
+                    .filter(Boolean)
+                    .join(", ") || "Pinned location · enter your address below"}
                 </Text>
               </View>
               <TouchableOpacity
@@ -681,6 +825,24 @@ const styles = StyleSheet.create({
   headerSubtitle: { fontSize: 11, fontFamily: "Inter_400Regular", color: MUTED, marginTop: 1 },
 
   mapArea: { flex: 1, position: "relative", backgroundColor: "#E2E8F0" },
+  // Constant footprint: showing/hiding the spinner must not resize the map iframe.
+  resolvingSlot: { width: 20, height: 20, alignItems: "center", justifyContent: "center" },
+  noticeBanner: {
+    position: "absolute",
+    left: 16,
+    right: 16,
+    bottom: 76,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 12,
+    backgroundColor: "#FFFBEB",
+    borderWidth: 1,
+    borderColor: "#FDE68A",
+  },
+  noticeText: { flex: 1, fontSize: 12, fontFamily: "Inter_500Medium", color: "#92400E" },
   mobileMapPlaceholder: {
     flex: 1,
     justifyContent: "center",
@@ -782,7 +944,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  addressTitle: { fontSize: 15, fontFamily: "Inter_700Bold", color: INK },
+  addressTitle: { flexShrink: 1, fontSize: 15, fontFamily: "Inter_700Bold", color: INK },
   addressSub: { fontSize: 12, fontFamily: "Inter_400Regular", color: MUTED, marginTop: 2, lineHeight: 16 },
   resolvingText: { fontSize: 13, fontFamily: "Inter_500Medium", color: BRAND },
 
