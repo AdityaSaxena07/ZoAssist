@@ -837,7 +837,7 @@ VIEWS.analytics = {
         </div>
         <div class="page-actions">
           <label for="an-timeframe" class="xs strong muted">Timeframe:</label>
-          <select class="input input-sm" id="an-timeframe" data-action="setAnalyticsTimeframe">
+          <select class="input input-sm" id="an-timeframe" data-change-action="setAnalyticsTimeframe">
             <option value="day" ${tf === "day" ? "selected" : ""}>Today (00:00 IST)</option>
             <option value="week" ${tf === "week" ? "selected" : ""}>This Week</option>
             <option value="month" ${tf === "month" ? "selected" : ""}>This Month</option>
@@ -2862,10 +2862,6 @@ const ACTIONS = Object.freeze({
   closeNav: () => closeNav(),
   toggleNavGroup: (_el, name) => toggleNavGroup(name),
   dialogTab: (_el, tabId) => dialogTab(tabId),
-  setAnalyticsTimeframe: (el) => {
-    VIEWS.analytics.timeframe = el.value;
-    load(VIEWS.analytics, { silent: false });
-  },
   // Bookings & dispatch
   openBooking: (_el, id) => openBooking(id),
   bookingStatus: (_el, status) => setState(VIEWS.bookings, { status, page: 1 }),
@@ -2943,6 +2939,10 @@ const INPUT_ACTIONS = Object.freeze({
 });
 
 const CHANGE_ACTIONS = Object.freeze({
+  setAnalyticsTimeframe: (el) => {
+    VIEWS.analytics.timeframe = el.value;
+    load(VIEWS.analytics, { silent: false });
+  },
   bookingStatus: (el) => setState(VIEWS.bookings, { status: el.value, page: 1 }),
   bookingPayment: (el) => setState(VIEWS.bookings, { paymentStatus: el.value, page: 1 }),
   catalogueCategory: (el) => setState(VIEWS.catalogue, { categoryId: el.value, page: 1 }),
