@@ -1219,6 +1219,10 @@ router.post("/jobs/:bookingId/accept", requirePartnerAuth, async (req: AuthReque
       {
         bookingId,
         status: { $in: ["CONFIRMED", "PARTNER_ASSIGNED"] },
+        $or: [
+          { "assignedPartner.partnerUid": partnerUid },
+          { "assignedPartner.partnerUid": { $in: [null, undefined] } },
+        ],
       },
       {
         $set: {
@@ -1486,6 +1490,10 @@ async function handleVerifyOtp(req: AuthRequest, res: Response): Promise<void> {
       bookingId: transitioned.bookingId,
     });
     await LocationSession.updateMany({ bookingId, partnerUid }, { $set: { status: "STOPPED" } }).catch(() => {});
+    await PartnerProfile.updateOne(
+      { uid: partnerUid },
+      { $set: { activeAssignment: null, dutyState: "AVAILABLE" } },
+    ).catch(() => {});
     res.json({ success: true, newStatus: "COMPLETED", completedAt: stamp.toISOString() });
     return;
   } catch (err) {
@@ -1669,6 +1677,20 @@ router.post("/location", requirePartnerAuth, async (req: AuthRequest, res: Respo
       updateFields["estimatedArrivalMinutes"] = estimatedArrivalMinutes;
     }
     await Booking.findOneAndUpdate({ bookingId }, { $set: updateFields });
+
+    await PartnerProfile.updateOne(
+      { uid: partnerUid },
+      {
+        $set: {
+          location: {
+            type: "Point",
+            coordinates: [longitude, latitude],
+          },
+          locationUpdatedAt: new Date(),
+          lastOnlineAt: new Date(),
+        },
+      },
+    ).catch(() => {});
 
     res.json({ success: true, recordedAt: new Date().toISOString() });
   } catch (err) {
@@ -1870,6 +1892,7 @@ async function handlePartnerAvailabilityToggle(req: AuthRequest, res: Response):
     (partner as any).availabilityStatus = nextStatus;
     if (isOnline) {
       (partner as any).lastOnlineAt = new Date();
+      (partner as any).locationUpdatedAt = new Date();
     }
     await partner.save();
 

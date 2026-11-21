@@ -26,7 +26,7 @@ import { PartnerKyc } from "../models/PartnerKyc.js";
 import { PartnerPayout } from "../models/Payout.js";
 import { UserProfile } from "../models/UserProfile.js";
 import { SafetyIncident } from "../models/SafetyIncident.js";
-import { autoAssignPartner } from "../services/partner-assignment.js";
+import { autoAssignPartner, getDispatchMetrics } from "../services/partner-assignment.js";
 import { partnerReviewStats } from "../services/partner-metrics.js";
 import {
   computeProductMetrics,
@@ -646,6 +646,16 @@ router.get("/analytics/summary", requireAdminPermission("overview:read"), async 
   res.json({
     success: true,
     data: summary,
+  });
+});
+
+// GET /v1/admin/dispatch/metrics — Live Dispatch Engine Metrics (Master Spec Domain 5.2 / Part 26)
+router.get("/dispatch/metrics", requireAdminPermission("overview:read"), async (_req: Request, res: Response): Promise<void> => {
+  await connectMongo();
+  const metrics = await getDispatchMetrics();
+  res.json({
+    success: true,
+    data: metrics,
   });
 });
 

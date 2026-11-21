@@ -28,6 +28,20 @@ export function calculateDistanceKm(
   return R * c;
 }
 
+/**
+ * Maximum acceptable age for a specialist's GPS location before being flagged as stale (15 minutes).
+ * Fresh locations are strictly prioritized in distance ring candidate ranking.
+ */
+export const MAX_LOCATION_STALENESS_MS = 15 * 60 * 1000;
+
+/**
+ * Realistic urban road travel model (Master Spec Domain 5.2):
+ * 20 km/h average urban speed with 5 minutes base preparation/traffic buffer.
+ */
+export function calculateRoadEtaMinutes(distanceKm: number): number {
+  return Math.max(5, Math.ceil((distanceKm / 20) * 60) + 5);
+}
+
 export interface AutoAssignResult {
   success: boolean;
   partner?: {
@@ -35,10 +49,14 @@ export interface AutoAssignResult {
     name: string;
     phone: string;
     rating: number | null;
+    verificationStatus?: string;
     assignedAt: Date;
     distanceKm: number;
+    estimatedEtaMinutes?: number;
     searchRing: string;
     assignmentExpiresAt?: Date;
+    isLocationFresh?: boolean;
+    locationAgeMs?: number;
   };
   reason?: string;
 }
@@ -84,13 +102,76 @@ export async function autoAssignPartner(
     };
   }
 
+  const now = new Date();
+
+  // If already actively offered within 45s window to the assigned partner, return active offer
+  const existingOffer = await Assignment.findOne({
+    bookingId: booking.bookingId,
+    status: "OFFERED",
+    assignmentExpiresAt: { $gt: now },
+  }).lean();
+
+  if (existingOffer && booking.assignedPartner?.partnerUid === existingOffer.partnerUid) {
+    return {
+      success: true,
+      partner: {
+        partnerUid: booking.assignedPartner.partnerUid,
+        name: booking.assignedPartner.name || "Verified Specialist",
+        phone: booking.assignedPartner.phone || "",
+        rating: booking.assignedPartner.rating ?? null,
+        assignedAt: existingOffer.offeredAt || new Date(),
+        distanceKm: 1.2,
+        searchRing: "Immediate Area (< 3km)",
+        assignmentExpiresAt: existingOffer.assignmentExpiresAt,
+      },
+    };
+  }
+
+  const now = new Date();
+
+  // If already actively offered within 45s window to the assigned partner, return active offer
+  const existingOffer = await Assignment.findOne({
+    bookingId: booking.bookingId,
+    status: "OFFERED",
+    assignmentExpiresAt: { $gt: now },
+  }).lean();
+
+  if (existingOffer && booking.assignedPartner?.partnerUid === existingOffer.partnerUid) {
+    return {
+      success: true,
+      partner: {
+        partnerUid: booking.assignedPartner.partnerUid,
+        name: booking.assignedPartner.name || "Verified Specialist",
+        phone: booking.assignedPartner.phone || "",
+        rating: booking.assignedPartner.rating ?? null,
+        assignedAt: existingOffer.offeredAt ? new Date(existingOffer.offeredAt) : new Date(),
+        distanceKm: 1.2,
+        searchRing: "Immediate Area (< 3km)",
+        ...(existingOffer.assignmentExpiresAt
+          ? { assignmentExpiresAt: new Date(existingOffer.assignmentExpiresAt) }
+          : {}),
+      },
+    };
+  }
+
   // Check past assignments for this booking to exclude previously rejected or expired candidates
   const pastAssignments = await Assignment.find({
     bookingId: booking.bookingId,
     status: { $in: ["REJECTED", "EXPIRED"] },
   }).distinct("partnerUid");
 
-  const allExcluded = new Set([...excludePartnerUids, ...pastAssignments.map(String)]);
+  // Multi-Offer Concurrency Defense: Exclude specialists who currently hold an active, unexpired 45s offer on another booking
+  const activeOtherOffers = await Assignment.find({
+    status: "OFFERED",
+    assignmentExpiresAt: { $gt: now },
+    bookingId: { $ne: booking.bookingId },
+  }).distinct("partnerUid");
+
+  const allExcluded = new Set([
+    ...excludePartnerUids,
+    ...pastAssignments.map(String),
+    ...activeOtherOffers.map(String),
+  ]);
 
   const targetLat = booking.address?.latitude ?? 28.474;
   const targetLon = booking.address?.longitude ?? 77.503;
@@ -98,10 +179,10 @@ export async function autoAssignPartner(
   // Extract service categories requested
   const requiredServiceSlugs = booking.items.map((i: any) => i.serviceId);
 
-  // Find all approved and online service partners (ZA-PAR-003)
+  // Find all approved and explicitly online service partners (ZA-PAR-003)
   const approvedPartners = await PartnerProfile.find({
     verificationStatus: "APPROVED",
-    isOnline: { $ne: false },
+    isOnline: true,
     uid: { $nin: Array.from(allExcluded) },
   }).lean();
 
@@ -150,42 +231,79 @@ export async function autoAssignPartner(
     pool = approvedPartners;
   }
 
-  // Compute distance for each candidate
+  // Compute distance and evaluate location staleness for each candidate
   const scoredCandidates = pool.map((p: any) => {
     const coords = p.location?.coordinates ?? [77.503, 28.474];
     const partnerLon = coords[0] ?? 77.503;
     const partnerLat = coords[1] ?? 28.474;
     const distanceKm = calculateDistanceKm(targetLat, targetLon, partnerLat, partnerLon);
 
+    const locationTimestamp =
+      p.locationUpdatedAt || p.lastOnlineAt || p.updatedAt || new Date(0);
+    const rawTime = new Date(locationTimestamp).getTime();
+    const locationAgeMs = Number.isFinite(rawTime)
+      ? Math.max(0, now.getTime() - rawTime)
+      : Infinity;
+    const isLocationFresh = locationAgeMs <= MAX_LOCATION_STALENESS_MS;
+    const estimatedEtaMinutes = calculateRoadEtaMinutes(distanceKm);
+    const completedCount = p.completedBookings ?? 0;
+
     return {
       partner: p,
       distanceKm: Math.round(distanceKm * 10) / 10,
+      estimatedEtaMinutes,
       rating: p.rating ?? null,
+      completedBookings: completedCount,
+      isLocationFresh,
+      locationAgeMs,
     };
   });
+
+  // Sort candidate comparator:
+  // 1. Fresh location over stale location (freshness priority)
+  // 2. Rating descending (nulls treated as unranked 0) when difference is significant (> 0.1)
+  // 3. Workload rotation & fairness: lower completed jobs gets priority
+  // 4. Proximity / Road ETA ascending
+  const compareCandidates = (
+    a: (typeof scoredCandidates)[0],
+    b: (typeof scoredCandidates)[0],
+  ) => {
+    if (a.isLocationFresh !== b.isLocationFresh) {
+      return a.isLocationFresh ? -1 : 1;
+    }
+    const ratingDiff = (b.rating ?? 0) - (a.rating ?? 0);
+    if (Math.abs(ratingDiff) > 0.1) {
+      return ratingDiff;
+    }
+    const workloadDiff = a.completedBookings - b.completedBookings;
+    if (workloadDiff !== 0) {
+      return workloadDiff;
+    }
+    return a.distanceKm - b.distanceKm;
+  };
 
   // Define concentric search rings
   const ring1 = scoredCandidates.filter((c) => c.distanceKm <= 3.0);
   const ring2 = scoredCandidates.filter((c) => c.distanceKm > 3.0 && c.distanceKm <= 7.0);
-  const ring3 = scoredCandidates.filter((c) => c.distanceKm > 7.0);
+  const ring3 = scoredCandidates.filter((c) => c.distanceKm > 7.0 && c.distanceKm <= 15.0);
 
   let selectedCandidate: (typeof scoredCandidates)[0] | null = null;
   let searchRing = "Immediate Area (< 3km)";
 
   if (ring1.length > 0) {
-    // Sort by rating descending, then distance ascending
-    ring1.sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0) || a.distanceKm - b.distanceKm);
+    ring1.sort(compareCandidates);
     selectedCandidate = ring1[0]!;
     searchRing = "Immediate Area (< 3km)";
   } else if (ring2.length > 0) {
-    ring2.sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0) || a.distanceKm - b.distanceKm);
+    ring2.sort(compareCandidates);
     selectedCandidate = ring2[0]!;
     searchRing = "Neighborhood Cluster (3 - 7km)";
   } else if (ring3.length > 0) {
-    ring3.sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0) || a.distanceKm - b.distanceKm);
+    ring3.sort(compareCandidates);
     selectedCandidate = ring3[0]!;
     searchRing = "Expanded Service Range (7 - 15km)";
   } else if (scoredCandidates.length > 0) {
+    scoredCandidates.sort(compareCandidates);
     selectedCandidate = scoredCandidates[0]!;
     searchRing = "Service Area Standby Specialist";
   }
@@ -195,7 +313,6 @@ export async function autoAssignPartner(
   }
 
   const p = selectedCandidate.partner;
-  const now = new Date();
   const expiresAt = new Date(now.getTime() + 45000); // 45 seconds server-authoritative TTL
 
   const assignedData = {
@@ -206,11 +323,32 @@ export async function autoAssignPartner(
     verificationStatus: "APPROVED",
   };
 
-  booking.assignedPartner = assignedData;
-  if (booking.status === "CONFIRMED") {
-    booking.status = "PARTNER_ASSIGNED";
+  // Atomic Compare-And-Swap (CAS) on Booking:
+  // Protects against concurrent auto-assign calls or mid-flight cancellations/status changes
+  const updatedBooking = await Booking.findOneAndUpdate(
+    {
+      bookingId: booking.bookingId,
+      status: { $in: ["CONFIRMED", "PARTNER_ASSIGNED"] },
+      $or: [
+        { "assignedPartner.partnerUid": { $in: [null, undefined] } },
+        { "assignedPartner.partnerUid": p.uid },
+      ],
+    },
+    {
+      $set: {
+        assignedPartner: assignedData,
+        status: "PARTNER_ASSIGNED",
+      },
+    },
+    { returnDocument: "after" },
+  );
+
+  if (!updatedBooking) {
+    return {
+      success: false,
+      reason: "Booking was concurrently claimed or cancelled before assignment offer could be attached.",
+    };
   }
-  await booking.save();
 
   const assignmentId = `ASG-${randomBytes(6).toString("hex").toUpperCase()}`;
   await Assignment.findOneAndUpdate(
@@ -238,14 +376,23 @@ export async function autoAssignPartner(
     { upsert: true, returnDocument: "after" },
   );
 
+  // Link active assignment on partner profile for fast telemetry and double-offer defense
+  await PartnerProfile.updateOne(
+    { uid: p.uid, dutyState: "AVAILABLE" },
+    { $set: { activeAssignment: assignmentId } },
+  ).catch(() => {});
+
   return {
     success: true,
     partner: {
       ...assignedData,
       assignedAt: now,
       distanceKm: selectedCandidate.distanceKm,
+      estimatedEtaMinutes: selectedCandidate.estimatedEtaMinutes,
       searchRing,
       assignmentExpiresAt: expiresAt,
+      isLocationFresh: selectedCandidate.isLocationFresh,
+      locationAgeMs: selectedCandidate.locationAgeMs,
     },
   };
 }
@@ -253,6 +400,7 @@ export async function autoAssignPartner(
 /**
  * Automatically reassigns a booking to the next best available partner,
  * excluding any partners who previously received or rejected offers for this booking.
+ * Transitions booking status to ASSIGNMENT_FAILED if all concentric rings and candidates are exhausted.
  */
 export async function reassignBooking(
   bookingId: string,
@@ -277,6 +425,16 @@ export async function reassignBooking(
     },
   );
 
+  // Clear active assignment on partner profiles for expired offers
+  for (const offer of pastOffers) {
+    if (offer.partnerUid) {
+      await PartnerProfile.updateOne(
+        { uid: offer.partnerUid, activeAssignment: offer.assignmentId },
+        { $set: { activeAssignment: null, dutyState: "AVAILABLE" } },
+      ).catch(() => {});
+    }
+  }
+
   // Reset booking assignedPartner
   await Booking.findOneAndUpdate(
     { bookingId, status: { $in: ["CONFIRMED", "PARTNER_ASSIGNED"] } },
@@ -284,7 +442,22 @@ export async function reassignBooking(
   );
 
   // Re-run dispatch excluding all previously offered partners
-  return autoAssignPartner(bookingId, pastPartnerUids);
+  const result = await autoAssignPartner(bookingId, pastPartnerUids);
+
+  if (!result.success) {
+    // All concentric rings exhausted! Mark booking status ASSIGNMENT_FAILED for operational escalation
+    await Booking.findOneAndUpdate(
+      { bookingId, status: "CONFIRMED" },
+      {
+        $set: {
+          status: "ASSIGNMENT_FAILED",
+          assignedPartner: null,
+        },
+      },
+    );
+  }
+
+  return result;
 }
 
 /**
@@ -334,6 +507,12 @@ export async function sweepExpiredOffers(): Promise<number> {
 
     if (updated) {
       sweptCount++;
+      if (assignment.partnerUid) {
+        await PartnerProfile.updateOne(
+          { uid: assignment.partnerUid, activeAssignment: assignment.assignmentId },
+          { $set: { activeAssignment: null, dutyState: "AVAILABLE" } },
+        ).catch(() => {});
+      }
       await reassignBooking(assignment.bookingId, "DISPATCH_TIMEOUT").catch(() => {});
     }
   }
@@ -462,4 +641,58 @@ export function stopAssignmentSweeper(): void {
     clearInterval(sweeperInterval);
     sweeperInterval = null;
   }
+}
+
+export interface DispatchMetrics {
+  activeInFlightOffers: number;
+  totalAssignments: number;
+  byStatus: Record<string, number>;
+  acceptanceRatePercent: number;
+  exhaustedAssignmentsFailed: number;
+  timestamp: string;
+}
+
+/**
+ * Aggregates live dispatch engine metrics and SLA performance for admin observability.
+ */
+export async function getDispatchMetrics(): Promise<DispatchMetrics> {
+  const [counts, activeOffers, totalBookingsFailed] = await Promise.all([
+    Assignment.aggregate([
+      {
+        $group: {
+          _id: "$status",
+          count: { $sum: 1 },
+        },
+      },
+    ]),
+    Assignment.countDocuments({
+      status: "OFFERED",
+      assignmentExpiresAt: { $gt: new Date() },
+    }),
+    Booking.countDocuments({ status: "ASSIGNMENT_FAILED" }),
+  ]);
+
+  const metricsByStatus: Record<string, number> = {};
+  for (const item of counts) {
+    if (item._id) {
+      metricsByStatus[item._id] = item.count;
+    }
+  }
+
+  const totalOffers =
+    (metricsByStatus["OFFERED"] || 0) +
+    (metricsByStatus["ACCEPTED"] || 0) +
+    (metricsByStatus["REJECTED"] || 0) +
+    (metricsByStatus["EXPIRED"] || 0);
+  const accepted = metricsByStatus["ACCEPTED"] || 0;
+  const acceptanceRate = totalOffers > 0 ? Math.round((accepted / totalOffers) * 1000) / 10 : 0;
+
+  return {
+    activeInFlightOffers: activeOffers,
+    totalAssignments: Object.values(metricsByStatus).reduce((a, b) => a + b, 0),
+    byStatus: metricsByStatus,
+    acceptanceRatePercent: acceptanceRate,
+    exhaustedAssignmentsFailed: totalBookingsFailed,
+    timestamp: new Date().toISOString(),
+  };
 }

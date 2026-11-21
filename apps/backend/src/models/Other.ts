@@ -41,6 +41,7 @@ const partnerProfileSchema = new Schema(
       type: { type: String, enum: ["Point"], default: "Point" },
       coordinates: { type: [Number], default: [77.503, 28.474] },
     },
+    locationUpdatedAt: { type: Date, default: Date.now, index: true },
     serviceRadiusKm: { type: Number, default: 15 },
     reviewerUid: { type: String },
     reviewedAt: { type: Date },

@@ -30,6 +30,7 @@ export const ADMIN_ROUTE_RULES: readonly AdminRouteRule[] = Object.freeze([
   { method: "GET", path: "/system/status", permission: "overview:read" },
   { method: "GET", path: "/analytics/metrics", permission: "overview:read" },
   { method: "GET", path: "/analytics/summary", permission: "overview:read" },
+  { method: "GET", path: "/dispatch/metrics", permission: "overview:read" },
 
   // Catalogue & pricing
   { method: "GET", path: "/services", permission: "catalogue:read" },

@@ -202,6 +202,9 @@ describe("TSK-065: Domain 8 — Master Specification Full-Lifecycle End-to-End A
       { upsert: true, returnDocument: "after" },
     );
     testSlotId = slot!._id.toString();
+    // Isolate partner online state so autoAssignPartner during payment verification (Step 4)
+    // does not prematurely assign a background seed partner before Step 5-6
+    await PartnerProfile.updateMany({}, { $set: { isOnline: false } });
   });
 
   afterAll(async () => {
