@@ -154,5 +154,31 @@ Effective immediately, to ensure zero collisions, zero accidental rollbacks, and
   - `TSK-PTR-AUTH-ISOLATION` (High): Prevent customer token fallback in `request()` when calling unauthenticated partner endpoints. **RESOLVED** via `isPartnerPath` token isolation and fail-closed handling in `apps/mobile/src/lib/api.ts`.
   - `TSK-PTR-API-CLIENT-RECONCILE` (Medium): Reconcile Claude Code working-tree partner helper properties in `api.ts` with `partner-api-client.test.tsx`. **RESOLVED** via `ApiError.data`, `durationMinutes` in `requestExtension`, and `bearingDegrees`/`speedKmph` in `updateLocation`.
 
+---
+
+## 9. Orchestrator Acceptance Decision: TSK-MAP-REPAIR-001 (2026-11-21, Antigravity)
+
+- **Authority:** Chief Orchestrator (Antigravity).
+- **Target:** ZoAssist Map Rendering, MapLibre Setup & Location Picker Recovery (`2b31cf7`).
+- **Files Under Ownership:**
+  - `apps/mobile/app/location/map.tsx`
+  - `apps/mobile/src/ui/InteractiveTileMap.tsx`
+  - `apps/mobile/src/lib/api.ts`
+  - `apps/mobile/src/lib/location.ts`
+  - `apps/mobile/src/__tests__/map-provider.test.ts`
+  - `scripts/dev.mjs`
+- **Ownership Decision: ACCEPT**
+- **Verification Evidence:**
+  1. **Basemap & Watermark Elimination:** Migrated from broken keyless CARTO tiles to canonical OpenStreetMap raster tiles (`tile.openstreetmap.org`). Compliant attribution linking to `https://www.openstreetmap.org/copyright` rendered on both web and native. CARTO watermarks completely eliminated.
+  2. **Backend Host Resolution (`ERR_CONNECTION_REFUSED`):** `resolveWebApiUrl` updated to recognize all RFC 1918 subnets (`127.0.0.0/8`, `10.0.0.0/8`, `172.16.0.0/12` including `172.20.10.4`, `192.168.0.0/16`) and map them to the active page host on web. `getBaseUrl()` resolved dynamically per call in `location.ts`.
+  3. **Cancellable Lookups & Latest-Selection-Wins:** Added `AbortController` cancellation to in-flight reverse geocoding and `societyApi.detect(lat, lng)`. Monotonic sequence ID guards prevent stale responses from overwriting newer map selections.
+  4. **Request Storm Elimination:** Sizing jitter resolved by giving `resolvingSlot` a fixed 20x20 footprint, stopping iframe resizing when the spinner toggles. Deduplication on both iframe and screen side stops the continuous re-query loop.
+  5. **Automated Test Results:**
+     - `map-provider.test.ts`: 42/42 PASS.
+     - Mobile regression suite: 42/42 suites, 361/361 tests PASS.
+     - TypeScript check: 0 errors across mobile and backend (`tsc --noEmit`).
+  6. **Independent Review:** Subagent Agent 5 (Independent Map & QA Reviewer) issued formal **APPROVE** verdict across all 10 evaluation criteria.
+
+
 
 
