@@ -87,6 +87,9 @@ export const ADMIN_ROUTE_RULES: readonly AdminRouteRule[] = Object.freeze([
   { method: "GET", path: "/plans", permission: "subscriptions:read" },
   { method: "POST", path: "/plans", permission: "subscriptions:write" },
   { method: "GET", path: "/subscriptions", permission: "subscriptions:read" },
+  { method: "POST", path: "/subscriptions/:id/cancel", permission: "subscriptions:write" },
+  { method: "POST", path: "/subscriptions/:id/pause", permission: "subscriptions:write" },
+  { method: "POST", path: "/subscriptions/:id/resume", permission: "subscriptions:write" },
 
   // Bookings & dispatch
   { method: "GET", path: "/bookings", permission: "dispatch:read" },
@@ -96,6 +99,12 @@ export const ADMIN_ROUTE_RULES: readonly AdminRouteRule[] = Object.freeze([
   { method: "POST", path: "/bookings/:bookingId/unassign", permission: "dispatch:write" },
   { method: "POST", path: "/bookings/:bookingId/status", permission: "dispatch:write" },
   { method: "GET", path: "/dispatch/overview", permission: "dispatch:read" },
+
+  // Lifecycle recovery & durable outbox (TSK-LIFECYCLE-RECOVERY-001)
+  { method: "GET", path: "/recovery/tasks", permission: "dispatch:read" },
+  { method: "GET", path: "/recovery/summary", permission: "dispatch:read" },
+  { method: "POST", path: "/recovery/reconcile-now", permission: "dispatch:write" },
+  { method: "POST", path: "/recovery/tasks/:taskId/retry", permission: "dispatch:write" },
 
   // Customers
   { method: "GET", path: "/customers", permission: "support:read" },

@@ -18,6 +18,14 @@ import { PromotionalDeviceEligibility } from "../models/PromotionalDeviceEligibi
 import { DeviceSession } from "../models/DeviceSession.js";
 import { reassignPromotionalDevice } from "../services/coupon-engine.js";
 import { ServicePlan, Subscription } from "../models/Subscription.js";
+import {
+  SubscriptionLifecycleError,
+  cancelSubscription,
+  pauseSubscription,
+  resumeSubscription,
+  normalizeCancellationReason,
+  type SubscriptionLifecycleAction,
+} from "../services/subscription-lifecycle.js";
 import { Booking } from "../models/Booking.js";
 import { Payment } from "../models/Payment.js";
 import { Assignment } from "../models/Assignment.js";
@@ -26,6 +34,8 @@ import { PartnerKyc } from "../models/PartnerKyc.js";
 import { PartnerPayout } from "../models/Payout.js";
 import { UserProfile } from "../models/UserProfile.js";
 import { SafetyIncident } from "../models/SafetyIncident.js";
+import { LifecycleRecoveryTask } from "../models/LifecycleRecoveryTask.js";
+import { reconcileMarketplaceLifecycle } from "../services/lifecycle-reconciliation.js";
 import { autoAssignPartner, getDispatchMetrics, isPaymentSettled } from "../services/partner-assignment.js";
 import {
   SETTINGS_REGISTRY,
@@ -2063,6 +2073,66 @@ router.get("/subscriptions", requireAdminAuth, async (_req: Request, res: Respon
   res.json({ data: subs });
 });
 
+// Admin lifecycle controls (TSK-SUBSCRIPTION-EXTENSION-LIFECYCLE-001). Same CAS transitions as the
+// customer routes (services/subscription-lifecycle.ts), without the owner scope, and audited.
+const SUBSCRIPTION_AUDIT_ACTIONS: Record<
+  SubscriptionLifecycleAction,
+  "SUBSCRIPTION_CANCELLED" | "SUBSCRIPTION_PAUSED" | "SUBSCRIPTION_RESUMED"
+> = {
+  CANCEL: "SUBSCRIPTION_CANCELLED",
+  PAUSE: "SUBSCRIPTION_PAUSED",
+  RESUME: "SUBSCRIPTION_RESUMED",
+};
+
+function adminSubscriptionLifecycleHandler(action: SubscriptionLifecycleAction) {
+  return async (req: AdminRequest, res: Response): Promise<void> => {
+    const subscriptionId = getParam(req, "id");
+    try {
+      await connectMongo();
+      const reason =
+        action === "CANCEL" ? normalizeCancellationReason(req.body?.reason, "Cancelled by ZoAssist operations") : null;
+      const result =
+        action === "CANCEL"
+          ? await cancelSubscription(subscriptionId, {}, reason!)
+          : action === "PAUSE"
+            ? await pauseSubscription(subscriptionId, {})
+            : await resumeSubscription(subscriptionId, {});
+
+      await AuditLog.create({
+        adminUid: req.adminUser?.uid ?? "unknown",
+        adminEmail: req.adminUser?.email ?? null,
+        action: SUBSCRIPTION_AUDIT_ACTIONS[action],
+        entityType: "SUBSCRIPTION",
+        entityId: subscriptionId,
+        details: {
+          affectedVisitsCount: result.affectedVisitsCount,
+          ...(result.skippedVisitsCount !== undefined ? { skippedVisitsCount: result.skippedVisitsCount } : {}),
+          ...(reason ? { reason } : {}),
+          customerUid: result.subscription["userId"] ?? null,
+        },
+        before: { status: result.before["status"] },
+        after: {
+          status: result.subscription["status"],
+          ...(reason ? { cancellationReason: reason } : {}),
+        },
+        ip: req.ip ? String(req.ip) : null,
+      });
+
+      res.json({ data: result.subscription, affectedVisitsCount: result.affectedVisitsCount });
+    } catch (err) {
+      if (err instanceof SubscriptionLifecycleError) {
+        res.status(err.httpStatus).json({ error: err.message, code: err.code, currentStatus: err.currentStatus });
+        return;
+      }
+      res.status(500).json({ error: "Failed to update subscription." });
+    }
+  };
+}
+
+router.post("/subscriptions/:id/cancel", requireAdminPermission("subscriptions:write"), adminSubscriptionLifecycleHandler("CANCEL"));
+router.post("/subscriptions/:id/pause", requireAdminPermission("subscriptions:write"), adminSubscriptionLifecycleHandler("PAUSE"));
+router.post("/subscriptions/:id/resume", requireAdminPermission("subscriptions:write"), adminSubscriptionLifecycleHandler("RESUME"));
+
 // ─── Promotion Banners Admin ──────────────────────────────────────────────────
 
 router.get("/banners", requireAdminAuth, async (_req: Request, res: Response): Promise<void> => {
@@ -2675,6 +2745,148 @@ router.post("/bookings/:bookingId/status", requireAdminPermission("dispatch:writ
 
   res.json({ data: { bookingId, status, previousStatus: prevStatus, allowedTransitions: allowedAdminTransitions(status) } });
 });
+
+// ─── Lifecycle Recovery & Durable Outbox (TSK-LIFECYCLE-RECOVERY-001) ───────────
+
+// GET /v1/admin/recovery/tasks — list outbox recovery tasks with filtering & pagination
+router.get(
+  "/recovery/tasks",
+  requireAdminPermission("dispatch:read"),
+  async (req: Request, res: Response): Promise<void> => {
+    await connectMongo();
+    const status = req.query["status"] as string | undefined;
+    const taskType = req.query["taskType"] as string | undefined;
+    const page = Math.max(1, parseInt(String(req.query["page"] || 1), 10) || 1);
+    const limit = Math.min(100, Math.max(1, parseInt(String(req.query["limit"] || 50), 10) || 50));
+
+    const filter: Record<string, unknown> = {};
+    if (status && status !== "ALL") {
+      filter["status"] = status;
+    }
+    if (taskType && taskType !== "ALL") {
+      filter["taskType"] = taskType;
+    }
+
+    const [tasks, total] = await Promise.all([
+      LifecycleRecoveryTask.find(filter)
+        .sort({ createdAt: -1 })
+        .skip((page - 1) * limit)
+        .limit(limit)
+        .lean(),
+      LifecycleRecoveryTask.countDocuments(filter),
+    ]);
+
+    res.json({
+      success: true,
+      data: {
+        tasks,
+        total,
+        page,
+        limit,
+        pages: Math.ceil(total / limit),
+      },
+    });
+  },
+);
+
+// GET /v1/admin/recovery/summary — summary metrics of outbox tasks by status
+router.get(
+  "/recovery/summary",
+  requireAdminPermission("dispatch:read"),
+  async (_req: Request, res: Response): Promise<void> => {
+    await connectMongo();
+    const [pending, processing, completed, deadLetter, total] = await Promise.all([
+      LifecycleRecoveryTask.countDocuments({ status: "PENDING" }),
+      LifecycleRecoveryTask.countDocuments({ status: "PROCESSING" }),
+      LifecycleRecoveryTask.countDocuments({ status: "COMPLETED" }),
+      LifecycleRecoveryTask.countDocuments({ status: "DEAD_LETTER" }),
+      LifecycleRecoveryTask.countDocuments({}),
+    ]);
+
+    res.json({
+      success: true,
+      data: {
+        pending,
+        processing,
+        completed,
+        deadLetter,
+        total,
+      },
+    });
+  },
+);
+
+// POST /v1/admin/recovery/reconcile-now — trigger on-demand lifecycle reconciliation & outbox cycle
+router.post(
+  "/recovery/reconcile-now",
+  requireAdminPermission("dispatch:write"),
+  async (req: AdminRequest, res: Response): Promise<void> => {
+    await connectMongo();
+    const result = await reconcileMarketplaceLifecycle();
+
+    await AuditLog.create({
+      adminUid: req.adminUser?.uid ?? "unknown",
+      adminEmail: req.adminUser?.email ?? null,
+      action: "RECOVERY_RECONCILIATION_TRIGGERED",
+      entityType: "DISPATCH",
+      entityId: "marketplace-recovery",
+      after: result,
+      ip: req.ip ? String(req.ip) : null,
+    }).catch(() => {});
+
+    res.json({
+      success: true,
+      data: result,
+    });
+  },
+);
+
+// POST /v1/admin/recovery/tasks/:taskId/retry — retry a dead-lettered or failed recovery task
+router.post(
+  "/recovery/tasks/:taskId/retry",
+  requireAdminPermission("dispatch:write"),
+  async (req: AdminRequest, res: Response): Promise<void> => {
+    await connectMongo();
+    const taskId = getParam(req, "taskId");
+
+    const task = await LifecycleRecoveryTask.findOneAndUpdate(
+      { taskId },
+      {
+        $set: {
+          status: "PENDING",
+          attempts: 0,
+          nextRunAt: new Date(),
+          lockedAt: null,
+          lockedBy: null,
+        },
+      },
+      { returnDocument: "after" },
+    ).lean();
+
+    if (!task) {
+      res.status(404).json({
+        error: "Recovery task not found.",
+        code: "RECOVERY_TASK_NOT_FOUND",
+      });
+      return;
+    }
+
+    await AuditLog.create({
+      adminUid: req.adminUser?.uid ?? "unknown",
+      adminEmail: req.adminUser?.email ?? null,
+      action: "RECOVERY_TASK_RETRIED",
+      entityType: "LIFECYCLE_RECOVERY_TASK",
+      entityId: taskId,
+      after: { taskId, status: "PENDING" },
+      ip: req.ip ? String(req.ip) : null,
+    }).catch(() => {});
+
+    res.json({
+      success: true,
+      data: task,
+    });
+  },
+);
 
 // ─── Partners Roster Admin ────────────────────────────────────────────────────
 

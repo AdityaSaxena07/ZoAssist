@@ -34,6 +34,7 @@ import {
   generateGatePassCode,
   syncSocietyPassOnReschedule,
 } from "../services/society-pass.js";
+import { enqueueRecoveryTask } from "../services/lifecycle-reconciliation.js";
 
 const router = Router();
 
@@ -545,12 +546,60 @@ router.post("/:bookingId/extensions", requireAuth, async (req: AuthRequest, res:
   });
 });
 
-// POST /v1/bookings/:bookingId/extensions/:extensionId/approve — approve pending extension
+/**
+ * Explains why a pending-extension CAS matched nothing, using a fresh read of the booking.
+ * Returns the response to send (idempotent 200 when the extension already reached `doneStatus`).
+ */
+async function explainExtensionCasMiss(
+  idParam: string,
+  customerUid: string,
+  extensionId: string,
+  doneStatus: "APPROVED" | "REJECTED",
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  const current = await Booking.findOne(customerBookingQuery(idParam, customerUid)).lean();
+  if (!current) return { status: 404, body: { error: "Booking not found." } };
+  const ext = (current as any).extensions?.find((e: any) => e.extensionId === extensionId);
+  if (!ext) return { status: 404, body: { error: "Extension request not found." } };
+  if (ext.status === doneStatus) {
+    return {
+      status: 200,
+      body: {
+        data: {
+          bookingId: current.bookingId,
+          extension: ext,
+          message: doneStatus === "APPROVED" ? "Extension is already approved." : "Extension request was already declined.",
+          idempotent: true,
+        },
+      },
+    };
+  }
+  if (ext.status !== "PENDING") {
+    return {
+      status: 409,
+      body: { error: `This extension request is already ${String(ext.status).toLowerCase()}.`, code: "EXTENSION_NOT_PENDING", extensionStatus: ext.status },
+    };
+  }
+  if (current.status !== "IN_PROGRESS") {
+    return {
+      status: 409,
+      body: { error: `Extensions can only be answered while the service is in progress (current status: ${current.status}).`, code: "BOOKING_NOT_IN_PROGRESS", bookingStatus: current.status },
+    };
+  }
+  return {
+    status: 409,
+    body: { error: "The service window changed since this extension was requested. Please ask your specialist to request it again.", code: "EXTENSION_STALE" },
+  };
+}
+
+// POST /v1/bookings/:bookingId/extensions/:extensionId/approve — customer approves a partner's pending extension.
+// One atomic compare-and-set: the booking must be IN_PROGRESS, the extension still PENDING and the service
+// window unchanged since the request. Duplicate taps are idempotent (200), never double-charged.
 router.post("/:bookingId/extensions/:extensionId/approve", requireAuth, async (req: AuthRequest, res: Response): Promise<void> => {
   await connectMongo();
   const idParam = getParam(req, "bookingId");
   const extParam = getParam(req, "extensionId");
-  const booking = await Booking.findOne(customerBookingQuery(idParam, req.user!.uid));
+  const customerUid = req.user!.uid;
+  const booking = await Booking.findOne(customerBookingQuery(idParam, customerUid)).lean();
 
   if (!booking) {
     res.status(404).json({ error: "Booking not found." });
@@ -563,28 +612,101 @@ router.post("/:bookingId/extensions/:extensionId/approve", requireAuth, async (r
     return;
   }
 
-  if (ext.status === "APPROVED") {
-    res.json({ data: { message: "Extension is already approved.", extension: ext } });
+  if (ext.status === "PENDING") {
+    // Record the pre-extension window end exactly once (pipeline update reads the live value).
+    await Booking.updateOne(
+      { _id: booking._id, originalScheduledWindowEnd: null },
+      [{ $set: { originalScheduledWindowEnd: "$scheduledWindowEnd" } }],
+      { updatePipeline: true },
+    );
+
+    const additionalPaise = Number(ext.additionalPaise) || 0;
+    const serviceFeePaise = Number(ext.serviceFeePaise) || 0;
+    const updated = await Booking.findOneAndUpdate(
+      {
+        ...customerBookingQuery(idParam, customerUid),
+        status: "IN_PROGRESS",
+        scheduledWindowEnd: ext.previousWindowEnd,
+        extensions: { $elemMatch: { extensionId: extParam, status: "PENDING" } },
+      },
+      {
+        $set: {
+          "extensions.$.status": "APPROVED",
+          "extensions.$.approvedAt": new Date(),
+          scheduledWindowEnd: ext.newWindowEnd,
+        },
+        $inc: {
+          totalExtensionMinutes: Number(ext.durationMinutes) || 0,
+          subtotalPaise: additionalPaise,
+          serviceFeePaise,
+          totalPaise: additionalPaise + serviceFeePaise,
+        },
+      },
+      { returnDocument: "after" },
+    ).lean();
+
+    if (updated) {
+      const approved = (updated as any).extensions.find((e: any) => e.extensionId === extParam);
+      res.json({
+        data: {
+          bookingId: updated.bookingId,
+          extension: approved,
+          scheduledWindowEnd: updated.scheduledWindowEnd,
+          totalExtensionMinutes: updated.totalExtensionMinutes,
+          subtotalPaise: updated.subtotalPaise,
+          serviceFeePaise: updated.serviceFeePaise,
+          totalPaise: updated.totalPaise,
+          message: "Extension approved. Your service window has been extended.",
+        },
+      });
+      return;
+    }
+  }
+
+  const outcome = await explainExtensionCasMiss(idParam, customerUid, extParam, "APPROVED");
+  res.status(outcome.status).json(outcome.body);
+});
+
+const extensionDeclineSchema = z.object({ reason: z.string().max(250).optional() });
+
+// POST /v1/bookings/:bookingId/extensions/:extensionId/decline — customer declines a partner's pending extension.
+// Atomic CAS on the PENDING extension; booking totals and the service window are untouched.
+router.post("/:bookingId/extensions/:extensionId/decline", requireAuth, async (req: AuthRequest, res: Response): Promise<void> => {
+  const parsed = extensionDeclineSchema.safeParse(req.body ?? {});
+  if (!parsed.success) {
+    res.status(400).json({ error: "Invalid decline reason (max 250 characters).", details: parsed.error.flatten().fieldErrors });
+    return;
+  }
+  await connectMongo();
+  const idParam = getParam(req, "bookingId");
+  const extParam = getParam(req, "extensionId");
+  const customerUid = req.user!.uid;
+  const rejectionReason = parsed.data.reason?.trim() || "Customer declined extension";
+
+  const updated = await Booking.findOneAndUpdate(
+    {
+      ...customerBookingQuery(idParam, customerUid),
+      status: "IN_PROGRESS",
+      extensions: { $elemMatch: { extensionId: extParam, status: "PENDING" } },
+    },
+    {
+      $set: {
+        "extensions.$.status": "REJECTED",
+        "extensions.$.rejectedAt": new Date(),
+        "extensions.$.rejectionReason": rejectionReason,
+      },
+    },
+    { returnDocument: "after" },
+  ).lean();
+
+  if (updated) {
+    const ext = (updated as any).extensions.find((e: any) => e.extensionId === extParam);
+    res.json({ data: { bookingId: updated.bookingId, extension: ext, message: "Extension request declined." } });
     return;
   }
 
-  ext.status = "APPROVED";
-  if (!booking.originalScheduledWindowEnd) {
-    booking.originalScheduledWindowEnd = booking.scheduledWindowEnd;
-  }
-  booking.scheduledWindowEnd = ext.newWindowEnd;
-  booking.totalExtensionMinutes = (booking.totalExtensionMinutes || 0) + ext.durationMinutes;
-  booking.subtotalPaise += ext.additionalPaise;
-  booking.serviceFeePaise += ext.serviceFeePaise;
-  booking.totalPaise = booking.subtotalPaise - (booking.discountPaise || 0) + booking.serviceFeePaise;
-  await booking.save();
-
-  res.json({
-    data: {
-      bookingId: booking.bookingId,
-      extension: ext,
-    },
-  });
+  const outcome = await explainExtensionCasMiss(idParam, customerUid, extParam, "REJECTED");
+  res.status(outcome.status).json(outcome.body);
 });
 
 // POST /v1/bookings — create booking
@@ -984,6 +1106,33 @@ router.post("/:bookingId/cancel", requireAuth, async (req: AuthRequest, res: Res
     });
     return;
   }
+
+  // Durable recovery outbox journal: Enqueue compensating operations immediately
+  // upon atomic cancellation CAS transition so that even if the server crashes mid-flight,
+  // background reconciliation guarantees complete cleanup and asset restoration.
+  enqueueRecoveryTask({
+    taskType: "SLOT_RELEASE",
+    entityId: booking.bookingId,
+    payload: { availabilitySlotId: booking.availabilitySlotId },
+  }).catch(() => {});
+
+  if (booking.appliedUserPassId) {
+    enqueueRecoveryTask({
+      taskType: "PASS_RESTORATION",
+      entityId: booking.bookingId,
+    }).catch(() => {});
+  }
+
+  enqueueRecoveryTask({
+    taskType: "SOCIETY_PASS_SYNC",
+    entityId: booking.bookingId,
+  }).catch(() => {});
+
+  enqueueRecoveryTask({
+    taskType: "COUPON_REVERT",
+    entityId: booking.bookingId,
+  }).catch(() => {});
+
   // Expire society gate pass if present
   await expireSocietyPass(booking.bookingId);
   // Restore a redeemed visit pass exactly once (any payment state; see services/pass-restoration.ts).

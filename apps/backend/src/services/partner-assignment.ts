@@ -1,4 +1,5 @@
 import { Booking } from "../models/Booking.js";
+import { Payment } from "../models/Payment.js";
 import { PartnerProfile } from "../models/Other.js";
 import { Assignment } from "../models/Assignment.js";
 import { AvailabilitySlot } from "../models/Catalogue.js";
@@ -10,6 +11,8 @@ import { isProduction, isTestModeEnabled } from "../lib/env-validator.js";
 import { getSetting } from "./platform-settings.js";
 import { restorePassVisitOnce } from "./pass-restoration.js";
 import { createOrUpdateSocietyPass } from "./society-pass.js";
+import { settleCapturedPayment } from "./payment-settlement.js";
+import { reconcileMarketplaceLifecycle } from "./lifecycle-reconciliation.js";
 
 /**
  * Haversine formula to compute great-circle distance between two coordinates in kilometers.
@@ -578,6 +581,22 @@ export async function sweepExpiredPendingBookings(maxAgeMs?: number): Promise<nu
 
   let sweptCount = 0;
   for (const b of expiredBookings) {
+    // Sentry: If a payment was actually captured or authorized for this booking (e.g. client disconnect
+    // or delayed webhook), NEVER cancel the booking! Auto-settle and confirm the booking instead.
+    const capturedPayment = await Payment.findOne({
+      bookingId: b.bookingId,
+      status: { $in: ["CAPTURED", "AUTHORIZED"] },
+    }).lean();
+
+    if (capturedPayment?.providerOrderId && capturedPayment?.providerPaymentId) {
+      await settleCapturedPayment({
+        providerOrderId: capturedPayment.providerOrderId,
+        providerPaymentId: capturedPayment.providerPaymentId,
+        source: "reconcile",
+      }).catch(() => {});
+      continue;
+    }
+
     // Compare-and-set: a payment confirmed after the find above must win. Never overwrite a
     // booking that left PENDING_PAYMENT (review finding #3).
     const swept = await Booking.updateOne(
@@ -673,11 +692,13 @@ export function startAssignmentSweeper(intervalMs = 10000): void {
   sweepExpiredPendingBookings().catch(() => {});
   sweepExpiredHeldSlots().catch(() => {});
   reconcileCancelledBookingAssignments().catch(() => {});
+  reconcileMarketplaceLifecycle().catch(() => {});
   sweeperInterval = setInterval(() => {
     sweepExpiredOffers().catch(() => {});
     sweepExpiredPendingBookings().catch(() => {});
     sweepExpiredHeldSlots().catch(() => {});
     reconcileCancelledBookingAssignments().catch(() => {});
+    reconcileMarketplaceLifecycle().catch(() => {});
   }, intervalMs);
   if (sweeperInterval.unref) {
     sweeperInterval.unref();
