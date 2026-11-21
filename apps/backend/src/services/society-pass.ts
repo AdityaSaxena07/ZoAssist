@@ -216,6 +216,53 @@ export async function expireSocietyPass(bookingId: string): Promise<void> {
   ).catch(() => {});
 }
 
+/** Synchronizes validity windows and partner details for society pass on booking reschedule */
+export async function syncSocietyPassOnReschedule(booking: any): Promise<any | null> {
+  if (!booking) return null;
+  const pass = await SocietyPass.findOne({ bookingId: booking.bookingId });
+  if (!pass) return null;
+
+  // Calculate new validity window based on rescheduled dates
+  let validFrom = new Date();
+  let validUntil = new Date(Date.now() + 24 * 3600 * 1000);
+  if (booking.scheduledDate && booking.scheduledWindowStart) {
+    const fromStr = `${booking.scheduledDate}T${booking.scheduledWindowStart}:00.000Z`;
+    const parsedFrom = new Date(fromStr);
+    if (!isNaN(parsedFrom.getTime())) {
+      validFrom = parsedFrom;
+    }
+  }
+  if (booking.scheduledDate && (booking.scheduledWindowEnd || booking.scheduledWindowStart)) {
+    const endStr = `${booking.scheduledDate}T${booking.scheduledWindowEnd || booking.scheduledWindowStart}:00.000Z`;
+    const parsedEnd = new Date(endStr);
+    if (!isNaN(parsedEnd.getTime())) {
+      validUntil = new Date(parsedEnd.getTime() + 2 * 3600 * 1000);
+    }
+  }
+
+  pass.validFrom = validFrom;
+  pass.validUntil = validUntil;
+
+  // If assignedPartner was reset on booking, reset on pass
+  if (!booking.assignedPartner?.partnerUid) {
+    pass.partnerUid = null;
+    pass.partnerName = null;
+    pass.partnerPhone = null;
+  } else {
+    pass.partnerUid = booking.assignedPartner.partnerUid;
+    pass.partnerName = booking.assignedPartner.name || pass.partnerName;
+    pass.partnerPhone = booking.assignedPartner.phone || pass.partnerPhone;
+  }
+
+  if (pass.status === "EXPIRED" || pass.status === "GATE_CLEARED") {
+    pass.status = "PRE_APPROVED";
+    pass.gateClearedAt = null as any;
+  }
+
+  await pass.save();
+  return pass;
+}
+
 /** Formats pass payload for worker app (doorstep-safe) */
 export function formatPassForWorker(pass: any, isRevealed: boolean = false): any {
   if (!pass) return null;

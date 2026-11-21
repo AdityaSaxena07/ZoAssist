@@ -32,6 +32,7 @@ import {
   createOrUpdateSocietyPass,
   expireSocietyPass,
   generateGatePassCode,
+  syncSocietyPassOnReschedule,
 } from "../services/society-pass.js";
 
 const router = Router();
@@ -214,7 +215,21 @@ router.post("/:bookingId/gate-pass", requireAuth, async (req: AuthRequest, res: 
   if (towerOrBlock !== undefined) pass.towerOrBlock = towerOrBlock;
   if (gateInstructions !== undefined) pass.gateInstructions = gateInstructions;
   if (regenerateCode) {
+    const COOLDOWN_SECONDS = 30;
+    if (pass.codeRegeneratedAt) {
+      const elapsedSeconds = (Date.now() - new Date(pass.codeRegeneratedAt).getTime()) / 1000;
+      if (elapsedSeconds < COOLDOWN_SECONDS) {
+        const retryAfter = Math.ceil(COOLDOWN_SECONDS - elapsedSeconds);
+        res.status(429).json({
+          error: `Please wait ${retryAfter} seconds before regenerating the gate pass code.`,
+          code: "CODE_REGENERATION_RATE_LIMITED",
+          retryAfterSeconds: retryAfter,
+        });
+        return;
+      }
+    }
     pass.gatePassCode = generateGatePassCode();
+    pass.codeRegeneratedAt = new Date();
   }
 
   await pass.save();
@@ -942,21 +957,33 @@ router.post("/", requireAuth, async (req: AuthRequest, res: Response): Promise<v
 router.post("/:bookingId/cancel", requireAuth, async (req: AuthRequest, res: Response): Promise<void> => {
   await connectMongo();
   const idParam = getParam(req, "bookingId");
-  const booking = await Booking.findOne(customerBookingQuery(idParam, req.user!.uid));
-
-  if (!booking) {
-    res.status(404).json({ error: "Booking not found." });
-    return;
-  }
+  const query = customerBookingQuery(idParam, req.user!.uid);
 
   const cancellable: string[] = ["PENDING_PAYMENT", "CONFIRMED", "PARTNER_ASSIGNED"];
-  if (!cancellable.includes(booking.status)) {
-    res.status(409).json({ error: `Booking cannot be cancelled from status "${booking.status}".` });
+
+  // Atomic Compare-And-Swap (CAS) state transition prevents race conditions with concurrent worker updates
+  const booking = (await Booking.findOneAndUpdate(
+    {
+      ...query,
+      status: { $in: cancellable },
+    } as any,
+    { $set: { status: "CANCELLED" } },
+    { returnDocument: "after" },
+  )) as any;
+
+  if (!booking) {
+    const existing = await Booking.findOne(query).lean();
+    if (!existing) {
+      res.status(404).json({ error: "Booking not found." });
+      return;
+    }
+    res.status(409).json({
+      error: `Booking cannot be cancelled from status "${existing.status}".`,
+      code: "BOOKING_NOT_CANCELLABLE",
+      currentStatus: existing.status,
+    });
     return;
   }
-
-  booking.status = "CANCELLED";
-  await booking.save();
   // Expire society gate pass if present
   await expireSocietyPass(booking.bookingId);
   // Restore a redeemed visit pass exactly once (any payment state; see services/pass-restoration.ts).
@@ -1268,44 +1295,79 @@ router.post("/:bookingId/reschedule", requireAuth, async (req: AuthRequest, res:
     booking.assignedPartner = null as any;
   }
 
-  booking.scheduledDate = newDate;
-  booking.scheduledWindowStart = newWindowStart;
-  booking.scheduledWindowEnd = newWindowEnd;
-  booking.originalScheduledWindowEnd = newWindowEnd;
-  booking.totalExtensionMinutes = 0;
-  booking.extensions = [] as any;
-  if (newSlotId) {
-    booking.availabilitySlotId = newSlotId;
+  const disallowedStatuses = ["PARTNER_ARRIVED", "IN_PROGRESS", "COMPLETED", "CANCELLED", "REFUNDED", "REFUND_PENDING"];
+  const updatedBooking = (await Booking.findOneAndUpdate(
+    {
+      _id: booking._id,
+      status: { $nin: disallowedStatuses },
+    } as any,
+    {
+      $set: {
+        scheduledDate: newDate,
+        scheduledWindowStart: newWindowStart,
+        scheduledWindowEnd: newWindowEnd,
+        originalScheduledWindowEnd: newWindowEnd,
+        totalExtensionMinutes: 0,
+        extensions: [],
+        availabilitySlotId: newSlotId || booking.availabilitySlotId,
+        rescheduledAt: new Date(),
+        rescheduleCount: (booking.rescheduleCount || 0) + 1,
+        ...(hadAssignedPartner ? { assignedPartner: null } : {}),
+        ...((booking.status === "ASSIGNMENT_FAILED" || hadAssignedPartner) ? { status: "CONFIRMED" } : {}),
+      },
+    },
+    { returnDocument: "after" },
+  )) as any;
+
+  if (!updatedBooking) {
+    // Conflict occurred during reschedule processing (e.g. partner arrived or booking cancelled concurrently)
+    if (newSlotId && mongoose.isValidObjectId(newSlotId)) {
+      await AvailabilitySlot.findByIdAndUpdate(newSlotId, {
+        $inc: { bookedCount: -1 },
+      }).catch(() => {});
+      if (booking.availabilitySlotId && mongoose.isValidObjectId(booking.availabilitySlotId)) {
+        await AvailabilitySlot.findByIdAndUpdate(booking.availabilitySlotId, {
+          $inc: { bookedCount: 1 },
+        }).catch(() => {});
+      }
+    }
+    await releaseSlotReservation(booking.bookingId, "RESCHEDULE_CONFLICT_ROLLBACK").catch(() => {});
+
+    const fresh = await Booking.findById(booking._id).lean();
+    res.status(409).json({
+      error: fresh?.status === "PARTNER_ARRIVED"
+        ? "Specialist has already arrived at your doorstep. Rescheduling is no longer available."
+        : `Booking cannot be rescheduled in ${fresh?.status || "current"} status.`,
+      code: fresh?.status === "PARTNER_ARRIVED" ? "PARTNER_ALREADY_ARRIVED" : "BOOKING_NOT_RESCHEDULABLE",
+    });
+    return;
   }
-  booking.rescheduledAt = new Date();
-  booking.rescheduleCount = (booking.rescheduleCount || 0) + 1;
-  if (booking.status === "ASSIGNMENT_FAILED" || hadAssignedPartner) {
-    booking.status = "CONFIRMED";
-  }
-  await booking.save();
+
+  // Synchronize society gate pass validity window and partner state
+  await syncSocietyPassOnReschedule(updatedBooking).catch(() => {});
 
   // If confirmed and paid, trigger autoAssignPartner for the new schedule
-  if (booking.status === "CONFIRMED" && (booking.paymentStatus === "PAID" || booking.paymentStatus === "WAIVED" || booking.paymentStatus === "PASS_COVERED")) {
-    autoAssignPartner(booking.bookingId).catch(() => {});
+  if (updatedBooking.status === "CONFIRMED" && (updatedBooking.paymentStatus === "PAID" || updatedBooking.paymentStatus === "WAIVED" || updatedBooking.paymentStatus === "PASS_COVERED")) {
+    autoAssignPartner(updatedBooking.bookingId).catch(() => {});
   }
 
   dispatchLifecycleNotification({
     type: "BOOKING_CONFIRMED",
-    recipientUid: booking.customerUid,
-    bookingId: booking.bookingId,
+    recipientUid: updatedBooking.customerUid,
+    bookingId: updatedBooking.bookingId,
   });
 
   res.json({
     success: true,
     data: {
-      id: booking.bookingId,
-      bookingId: booking.bookingId,
-      status: booking.status,
-      scheduledDate: booking.scheduledDate,
-      scheduledWindowStart: booking.scheduledWindowStart,
-      scheduledWindowEnd: booking.scheduledWindowEnd,
-      scheduledWindow: `${booking.scheduledWindowStart} - ${booking.scheduledWindowEnd}`,
-      rescheduleCount: booking.rescheduleCount,
+      id: updatedBooking.bookingId,
+      bookingId: updatedBooking.bookingId,
+      status: updatedBooking.status,
+      scheduledDate: updatedBooking.scheduledDate,
+      scheduledWindowStart: updatedBooking.scheduledWindowStart,
+      scheduledWindowEnd: updatedBooking.scheduledWindowEnd,
+      scheduledWindow: `${updatedBooking.scheduledWindowStart} - ${updatedBooking.scheduledWindowEnd}`,
+      rescheduleCount: updatedBooking.rescheduleCount,
     },
   });
 });

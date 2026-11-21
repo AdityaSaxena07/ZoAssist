@@ -2,6 +2,7 @@ import { Booking } from "../models/Booking.js";
 import { Payment } from "../models/Payment.js";
 import { autoAssignPartner } from "./partner-assignment.js";
 import { confirmSlotReservation } from "./worker-slots.js";
+import { createOrUpdateSocietyPass } from "./society-pass.js";
 import { dispatchLifecycleNotification } from "../lib/notification-service.js";
 
 /**
@@ -168,6 +169,7 @@ export async function settleCapturedPayment(input: SettleCaptureInput): Promise<
   if (confirmed) {
     await confirmSlotReservation(confirmed.bookingId).catch(() => {});
     await autoAssignPartner(confirmed.bookingId).catch(() => {});
+    createOrUpdateSocietyPass(confirmed).catch(() => {});
     dispatchLifecycleNotification({
       type: "BOOKING_CONFIRMED",
       recipientUid: confirmed.customerUid,

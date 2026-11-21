@@ -18,6 +18,7 @@ export interface ISocietyPassDocument extends Document {
   gateInstructions: string;
   status: "PRE_APPROVED" | "GATE_CLEARED" | "EXPIRED";
   gateClearedAt: Date | null;
+  codeRegeneratedAt?: Date | null;
   validFrom: Date;
   validUntil: Date;
   createdAt: Date;
@@ -52,6 +53,7 @@ const societyPassSchema = new Schema<ISocietyPassDocument>(
       index: true,
     },
     gateClearedAt: { type: Date, default: null },
+    codeRegeneratedAt: { type: Date, default: null },
     validFrom: { type: Date, required: true },
     validUntil: { type: Date, required: true },
   },
