@@ -101,7 +101,7 @@ export default function SignInScreen() {
   const params = useLocalSearchParams<{ returnTo?: string }>();
   const { setAuthSession } = useAuthStore();
 
-  const isDev = __DEV__ || process.env["NODE_ENV"] !== "production";
+  const isDev = __DEV__ || process.env.NODE_ENV !== "production";
 
   const [step, setStep] = useState<"PHONE" | "OTP">("PHONE");
   const [selectedCountry, setSelectedCountry] = useState(SUPPORTED_COUNTRIES[0]!);

@@ -18,7 +18,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { formatINR } from "@zoassist/shared";
-import { bookingApi, paymentApi, availabilityApi } from "@/lib/api";
+import { bookingApi, paymentApi, availabilityApi, BASE_URL } from "@/lib/api";
 import { isGatewayUnavailableError, loadRazorpayWebCheckout, payForBooking, type GatewayOrder } from "@/lib/checkout-payment";
 import { useAuthStore } from "@/store";
 import { InteractiveTileMap, errorMessage } from "@/ui";
@@ -477,7 +477,7 @@ Status: ${booking.status}`;
       bookingId: booking?.bookingId,
       role: "customer",
       customerUid: uid,
-      apiBaseUrl: process.env["EXPO_PUBLIC_API_URL"] || "http://localhost:4000/v1",
+      apiBaseUrl: BASE_URL, // resolved per platform (web host / Android LAN), never a raw localhost on a phone
       authToken: firebaseToken,
     });
   };

@@ -17,7 +17,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { useQuery } from "@tanstack/react-query";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { formatINR } from "@zoassist/shared";
-import { bookingApi, supportApi, type SupportChatResponse } from "@/lib/api";
+import { bookingApi, supportApi, type SupportChatResponse, BASE_URL } from "@/lib/api";
 import { useAuthStore } from "@/store";
 import { BRAND, INK, LINE, MUTED } from "@/ui";
 import { triggerEmergencyDialer } from "@/lib/safety";
@@ -424,7 +424,7 @@ export default function SupportScreen() {
             bookingId: selectedBookingId,
             role: "customer",
             customerUid: uid,
-            apiBaseUrl: process.env["EXPO_PUBLIC_API_URL"] || "http://localhost:4000/v1",
+            apiBaseUrl: BASE_URL, // resolved per platform (web host / Android LAN), never a raw localhost on a phone
             authToken: firebaseToken,
           });
         }}
