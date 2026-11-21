@@ -236,7 +236,8 @@ router.post("/", requireAuth, async (req: AuthRequest, res: Response): Promise<v
     }
     const endDateStr = end.toISOString().split("T")[0]!;
 
-    const testMode = isTestModeEnabled();
+    // No test-mode activation (review #2): a plan is never ACTIVE/WAIVED without payment.
+    // It stays PENDING until a verified payment activates it.
     const subscription = new Subscription({
       userId,
       planId: plan._id,
@@ -244,7 +245,7 @@ router.post("/", requireAuth, async (req: AuthRequest, res: Response): Promise<v
       serviceId: plan.serviceId,
       address,
       serviceAreaId,
-      status: testMode ? "ACTIVE" : "PENDING",
+      status: "PENDING",
       startDate,
       endDate: endDateStr,
       preferredSlot,
@@ -253,7 +254,7 @@ router.post("/", requireAuth, async (req: AuthRequest, res: Response): Promise<v
       visitsTotal: plan.totalVisits,
       visitsCompleted: 0,
       pricePaise: finalPricePaise,
-      paymentStatus: testMode ? "WAIVED" : "PENDING",
+      paymentStatus: "PENDING",
     });
 
     await subscription.save();

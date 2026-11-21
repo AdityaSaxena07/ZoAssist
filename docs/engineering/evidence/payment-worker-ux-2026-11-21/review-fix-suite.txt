@@ -1,0 +1,5 @@
+# Review-fix full backend run (Sat Nov 21 22:15:29 IST 2026)
+ Test Files  1 failed | 59 passed (60)
+      Tests  6 failed | 729 passed (735)
+Only failures: marketplace-synchronization.test.ts Workflow 1 (6 tests). They fail identically on df26574 (the baseline before this task) and on 8e4ec90, when run after ~22:00 IST. Time-of-day dependent, pre-existing, not caused by this task.
+mobile: 47 suites / 405 tests PASS

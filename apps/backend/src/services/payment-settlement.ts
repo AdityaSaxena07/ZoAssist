@@ -178,6 +178,16 @@ export async function settleCapturedPayment(input: SettleCaptureInput): Promise<
   }
 
   const fresh = await Booking.findOne({ bookingId: booking.bookingId });
+  // Repeat of a capture this booking already settled (late webhook / retried verify) after the
+  // booking moved on (e.g. cancelled, refund pending): a no-op, never a refund flag (finding #4).
+  if (
+    fresh &&
+    payment.status === "CAPTURED" &&
+    payment.providerPaymentId === input.providerPaymentId &&
+    String((fresh as any).paymentId ?? "") === payment._id.toString()
+  ) {
+    return { ok: true, bookingId: fresh.bookingId, bookingStatus: fresh.status, transitioned: false };
+  }
   if (fresh && (PAID_ACTIVE_BOOKING_STATUSES as readonly string[]).includes(fresh.status)) {
     if (fresh.paymentStatus !== "PAID") {
       await Booking.updateOne(

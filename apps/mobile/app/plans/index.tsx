@@ -280,7 +280,7 @@ export default function PlansScreen() {
 
     setIsSubmitting(true);
     try {
-      await subscriptionsApi.create(
+      const created = await subscriptionsApi.create(
         {
           planId: (activePlan as any)._id || activePlan.id,
           startDate: startDateStr,
@@ -296,9 +296,12 @@ export default function PlansScreen() {
       const chosenSpecialist = selectedSpecialist;
       setActivePlan(null);
 
+      const isActive = (created as any)?.data?.subscription?.status === "ACTIVE";
       Alert.alert(
-        "Subscription Confirmed",
-        `Your subscription to "${activePlan.name}" is confirmed!\n\n${
+        isActive ? "Subscription confirmed" : "Subscription requested",
+        isActive
+          ? `Your subscription to "${activePlan.name}" is active.`
+          : `We've saved your request for "${activePlan.name}". It starts once payment is confirmed; our team will contact you to complete it.\n\n${
           chosenSpecialist
             ? `Dedicated Specialist: ${chosenSpecialist.name} (${chosenSpecialist.gender === "FEMALE" ? "Female" : "Male"}, ${chosenSpecialist.rating} ★)\nDirect support will contact you for slot schedule.`
             : "A verified specialist closest to your area is being assigned for your trial visits."

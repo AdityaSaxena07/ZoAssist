@@ -11,6 +11,14 @@ import http from "node:http";
 import net from "node:net";
 
 const ROLE_MARKER = "<!--zoassist-app-role-->";
+// Host header: hostname or IPv4 (optionally :port). Anything else is refused, so a crafted Host
+// can neither break out of the injected <script> nor crash the dev server (review #8).
+const HOST_RE = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*|\d{1,3}(?:\.\d{1,3}){3})(?::\d{1,5})?$/i;
+
+/** JSON that is safe inside an inline <script> (no "</script>", "<!--", U+2028/9 breakouts). */
+function scriptJson(value) {
+  return JSON.stringify(value).replace(/</g, "\\u003c").replace(/>/g, "\\u003e").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
+}
 
 /**
  * @param {{ port?: number, metroPort?: number, metroHost?: string, backendPort?: number,
@@ -23,12 +31,26 @@ export function createWorkerWebProxy(opts = {}) {
   const customerWebUrl = opts.customerWebUrl ?? ((clientHost) => `http://${clientHost}:${metroPort}`);
 
   const roleScript = (clientHost) =>
-    `${ROLE_MARKER}<script>window.__ZOASSIST_APP_ROLE__="worker";window.__ZOASSIST_CUSTOMER_WEB_URL__=${JSON.stringify(
+    `${ROLE_MARKER}<script>window.__ZOASSIST_APP_ROLE__="worker";window.__ZOASSIST_CUSTOMER_WEB_URL__=${scriptJson(
       customerWebUrl(clientHost),
     )};</script>`;
 
   const server = http.createServer((req, res) => {
+    try {
+      handle(req, res);
+    } catch (err) {
+      if (!res.headersSent) res.writeHead(500, { "content-type": "text/plain" });
+      res.end("Worker app proxy error.");
+    }
+  });
+
+  function handle(req, res) {
     const hostHeader = req.headers.host || "localhost";
+    if (!HOST_RE.test(hostHeader)) {
+      res.writeHead(400, { "content-type": "text/plain" });
+      res.end("Bad Host header.");
+      return;
+    }
     const clientHost = hostHeader.replace(/:\d+$/, "");
     const url = new URL(req.url || "/", `http://${hostHeader}`);
 
@@ -95,7 +117,7 @@ export function createWorkerWebProxy(opts = {}) {
       res.end(`Worker app bundler (Metro on :${metroPort}) is not reachable yet. Start Expo, then refresh.`);
     });
     req.pipe(upstream);
-  });
+  }
 
   // WebSocket upgrade (Metro HMR / dev client messages): raw TCP tunnel to Metro.
   server.on("upgrade", (req, socket, head) => {

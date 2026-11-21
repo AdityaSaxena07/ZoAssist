@@ -146,6 +146,12 @@ async function openWeb(order: GatewayOrder, deps: CheckoutDeps): Promise<Gateway
   });
 }
 
+/** Trims and ends the text with a full stop so joined messages read correctly. */
+function sentence(text: string): string {
+  const t = text.trim();
+  return t && !/[.!?]$/.test(t) ? `${t}.` : t;
+}
+
 async function openNative(order: GatewayOrder, deps: CheckoutDeps): Promise<GatewayResult> {
   const mod = deps.loadNativeCheckout();
   const RazorpayCheckout = mod?.default ?? mod;
@@ -160,9 +166,13 @@ async function openNative(order: GatewayOrder, deps: CheckoutDeps): Promise<Gate
     return { type: "success", response: response ?? {} };
   } catch (err: any) {
     const description = String(err?.description ?? err?.error?.description ?? "");
-    const cancelled = err?.code === 0 || err?.code === 2 || /cancel/i.test(description);
-    if (cancelled) return { type: "dismissed", lastFailure: null };
-    return { type: "error", message: description || "The payment could not be completed." };
+    // Numeric SDK error codes differ by platform (a network error can share a "cancel" code), so
+    // only an explicit cancellation counts as one; anything else never claims "not charged".
+    if (/cancel/i.test(description)) return { type: "dismissed", lastFailure: null };
+    return {
+      type: "error",
+      message: `${sentence(description) || "The payment could not be completed."} If money left your account, it will show in My Bookings or be refunded.`,
+    };
   }
 }
 
@@ -197,9 +207,14 @@ export async function payForBooking(order: GatewayOrder, deps: CheckoutDeps): Pr
       message: "We're confirming your payment with the bank. Your booking will update in My Bookings shortly.",
     };
   } catch (err: any) {
-    // A definitive server rejection (bad signature, booking expired) is reported as-is.
+    // The gateway said the payment succeeded, so money may have moved even when the server
+    // rejects it (e.g. the booking expired and the capture was flagged for refund). Never offer
+    // "pay again" here: report the server's message as a pending outcome (review #9).
     if (err?.status && err.status >= 400 && err.status < 500 && err.status !== 401 && err.status !== 408 && err.status !== 429) {
-      return { kind: "failed", message: err?.message || "We couldn't confirm this payment." };
+      return {
+        kind: "verification_pending",
+        message: `${sentence(String(err?.message || "")) || "We couldn't confirm this payment."} Don't pay again. If you were charged, it will be refunded.`,
+      };
     }
     if (deps.reconcile) {
       try {

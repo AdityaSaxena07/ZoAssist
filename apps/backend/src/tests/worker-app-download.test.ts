@@ -156,6 +156,19 @@ describe("Worker App & Download Endpoints", () => {
         const dl = await request(base).get("/download").set("host", "localhost:8082");
         expect(dl.headers.location).toBe("http://localhost:4000/download/worker");
 
+        // A crafted Host can neither break out of the injected <script> nor crash the proxy.
+        const evil = await new Promise<string>((resolve) => {
+          const sock = net.connect(port, "127.0.0.1", () =>
+            sock.write("GET /partner/login HTTP/1.1\r\nHost: evil.com/</script><script>alert(1)</script>\r\nAccept: text/html\r\nConnection: close\r\n\r\n"),
+          );
+          let buf = "";
+          sock.on("data", (d) => (buf += d.toString()));
+          sock.on("end", () => resolve(buf));
+        });
+        expect(evil.split("\r\n")[0]).toContain("400");
+        expect(evil).not.toContain("<script>alert(1)");
+        expect(proxy.listening).toBe(true);
+
         // HMR WebSocket upgrade is tunnelled to Metro.
         const echoed = await new Promise<string>((resolve, reject) => {
           const sock = net.connect(port, "127.0.0.1", () => {

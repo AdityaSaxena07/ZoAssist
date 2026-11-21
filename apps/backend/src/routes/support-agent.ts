@@ -12,7 +12,7 @@ import { requireAuth, type AuthRequest } from "../middleware/auth.js";
 import { autoAssignPartner } from "../services/partner-assignment.js";
 import { revertCouponRedemption } from "../services/coupon-engine.js";
 import { createRazorpayRefund, isRazorpayConfigured } from "../lib/razorpay.js";
-import { isTestModeEnabled } from "../lib/env-validator.js";
+import { isLocalDev, isTestModeEnabled } from "../lib/env-validator.js";
 import { formatINR } from "@zoassist/shared";
 
 export const supportAgentRouter = Router();
@@ -285,10 +285,13 @@ supportAgentRouter.post("/chat", requireAuth, async (req: AuthRequest, res: Resp
 
         if (payment) {
           let refundId = `rfnd_test_${Date.now()}`;
-          let refundSuccess = true;
+          // Never record a refund that did not happen: outside local development a refund
+          // succeeds only when the gateway accepted it (review #7).
+          const simulate = isLocalDev() && (isTestModeEnabled() || !isRazorpayConfigured());
+          let refundSuccess = simulate;
 
-          const testMode = isTestModeEnabled();
-          if (isRazorpayConfigured() && !testMode) {
+          if (!simulate && isRazorpayConfigured()) {
+            refundSuccess = true;
             try {
               const pId = payment.providerPaymentId || payment.gatewayPaymentId;
               if (pId) {

@@ -3892,8 +3892,17 @@ router.post(
         return;
       }
 
-      const testMode = isTestModeEnabled();
-      const liveGateway = isRazorpayConfigured() && !testMode;
+      // With credentials configured the refund always executes on the gateway (sandbox or live).
+      // A simulated refund is allowed ONLY in local development (seeded demo payments have no
+      // gateway record); anywhere else a missing gateway is refused, never faked (review #7).
+      // Simulated only in local development (test mode or no gateway); never staging/production.
+      const simulate = isExplicitDevOrTest() && (isTestModeEnabled() || !isRazorpayConfigured());
+      const liveGateway = !simulate && isRazorpayConfigured();
+      if (!simulate && !liveGateway) {
+        await Payment.updateOne({ _id: claimed._id }, { $set: { refundStatus: "NONE" } });
+        res.status(503).json({ error: "The payment gateway is not configured, so no refund can be issued.", code: "PAYMENT_GATEWAY_NOT_CONFIGURED" });
+        return;
+      }
       let refundId = `rfnd_sim_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
       let gatewayStatus: string = "simulated";
 
@@ -4738,10 +4747,8 @@ router.put("/settings", requireAdminPermission("settings:write"), async (req: Ad
   }
   await connectMongo();
   const actor = req.adminUser?.uid ?? "unknown";
-  try {
-    const applied = await updateSettings(parsed.data.changes, parsed.data.expectedVersions ?? {}, actor);
-    for (const c of applied) {
-      await AuditLog.create({
+  const audit = async (c: { key: string; before: unknown; after: unknown }) =>
+      AuditLog.create({
         adminUid: actor,
         adminEmail: req.adminUser?.email ?? null,
         action: "SETTINGS_UPDATED",
@@ -4752,7 +4759,9 @@ router.put("/settings", requireAdminPermission("settings:write"), async (req: Ad
         details: { reason: parsed.data.reason || null },
         ip: req.ip ? String(req.ip) : null,
       });
-    }
+  try {
+    const applied = await updateSettings(parsed.data.changes, parsed.data.expectedVersions ?? {}, actor);
+    for (const c of applied) await audit(c);
     res.json({ data: { applied } });
   } catch (err) {
     if (err instanceof SettingsValidationError) {
@@ -4760,7 +4769,15 @@ router.put("/settings", requireAdminPermission("settings:write"), async (req: Ad
       return;
     }
     if (err instanceof SettingsConflictError) {
-      res.status(409).json({ error: err.message, code: "SETTINGS_VERSION_CONFLICT", keys: err.keys });
+      for (const c of err.applied) await audit(c);
+      res.status(409).json({
+        error: err.applied.length
+          ? `Someone else changed ${err.keys.join(", ")} at the same time. ${err.applied.length} other change(s) were saved; reload to review.`
+          : err.message,
+        code: "SETTINGS_VERSION_CONFLICT",
+        keys: err.keys,
+        applied: err.applied.map((c) => c.key),
+      });
       return;
     }
     throw err;

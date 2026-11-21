@@ -29,6 +29,16 @@ const SUPER = as("SUPER_ADMIN");
 const AREA = "set-test-area";
 const CUSTOMER = "cust-settings-001";
 
+/** Current versions for the given keys, as the admin UI sends them. */
+async function versionsFor(changes: Record<string, unknown>) {
+  const m = await settingsMap();
+  return Object.fromEntries(Object.keys(changes).map((k) => [k, m.get(k)?.version ?? 0]));
+}
+async function put(headers: Record<string, string>, body: { changes: Record<string, unknown>; reason?: string; expectedVersions?: Record<string, number> }) {
+  const expectedVersions = body.expectedVersions ?? (await versionsFor(body.changes));
+  return request(app).put("/v1/admin/settings").set(headers).send({ ...body, expectedVersions });
+}
+
 async function settingsMap() {
   const r = await request(app).get("/v1/admin/settings").set(SUPER);
   expect(r.status).toBe(200);
@@ -82,10 +92,7 @@ describe("TSK-PAYMENT-WORKER-UX-001 · P4 admin settings", () => {
   });
 
   it("applies a valid change, audits before/after, and reflects it in public config", async () => {
-    const r = await request(app)
-      .put("/v1/admin/settings")
-      .set(SUPER)
-      .send({ changes: { "ops.announcement.enabled": true, "ops.announcement.message": "  Heavy rain today:   arrivals may be late. " }, reason: "Weather" });
+    const r = await put(SUPER, { changes: { "ops.announcement.enabled": true, "ops.announcement.message": "  Heavy rain today:   arrivals may be late. " }, reason: "Weather" });
     expect(r.status).toBe(200);
     expect(r.body.data.applied).toHaveLength(2);
 
@@ -107,10 +114,7 @@ describe("TSK-PAYMENT-WORKER-UX-001 · P4 admin settings", () => {
   });
 
   it("is all-or-nothing: one invalid value rejects the whole change", async () => {
-    const r = await request(app)
-      .put("/v1/admin/settings")
-      .set(SUPER)
-      .send({
+    const r = await put(SUPER, {
         changes: {
           "ops.announcement.enabled": true,
           "checkout.paymentHoldMinutes": 90,
@@ -131,27 +135,31 @@ describe("TSK-PAYMENT-WORKER-UX-001 · P4 admin settings", () => {
   });
 
   it("refuses a stale edit (optimistic concurrency)", async () => {
-    await request(app).put("/v1/admin/settings").set(SUPER).send({ changes: { "support.hours": "Mon–Sat, 9 AM – 6 PM" } });
-    const stale = await request(app)
-      .put("/v1/admin/settings")
-      .set(SUPER)
-      .send({ changes: { "support.hours": "Every day" }, expectedVersions: { "support.hours": 0 } });
+    await put(SUPER, { changes: { "support.hours": "Mon–Sat, 9 AM – 6 PM" } });
+    const stale = await put(SUPER, { changes: { "support.hours": "Every day" }, expectedVersions: { "support.hours": 0 } });
     expect(stale.status).toBe(409);
     expect(stale.body.code).toBe("SETTINGS_VERSION_CONFLICT");
     expect((await settingsMap()).get("support.hours").value).toBe("Mon–Sat, 9 AM – 6 PM");
   });
 
+  it("refuses a change that does not state the version it edited", async () => {
+    const r = await request(app).put("/v1/admin/settings").set(SUPER).send({ changes: { "support.hours": "Every day" } });
+    expect(r.status).toBe(422);
+    expect(r.body.fields["support.hours"]).toMatch(/expected version/i);
+    expect(await PlatformSetting.countDocuments({})).toBe(0);
+  });
+
   it("is permission-gated: analysts read, only settings:write roles change", async () => {
     expect((await request(app).get("/v1/admin/settings").set(as("READONLY_ANALYST"))).status).toBe(200);
-    expect((await request(app).put("/v1/admin/settings").set(as("READONLY_ANALYST")).send({ changes: { "support.hours": "x" } })).status).toBe(403);
+    expect((await put(as("READONLY_ANALYST"), { changes: { "support.hours": "x" } })).status).toBe(403);
     expect((await request(app).get("/v1/admin/settings").set(as("DISPATCH_OPERATOR"))).status).toBe(403);
-    expect((await request(app).put("/v1/admin/settings").set(as("OPERATIONS_MANAGER")).send({ changes: { "support.hours": "Every day" } })).status).toBe(200);
+    expect((await put(as("OPERATIONS_MANAGER"), { changes: { "support.hours": "Every day" } })).status).toBe(200);
     expect((await request(app).get("/v1/admin/settings")).status).toBe(401);
   });
 
   describe("consumers", () => {
     it("instant bookings can be paused without a deploy (server-enforced)", async () => {
-      await request(app).put("/v1/admin/settings").set(SUPER).send({ changes: { "bookings.instantBookingEnabled": false } });
+      await put(SUPER, { changes: { "bookings.instantBookingEnabled": false } });
       const quoteId = `QT-SET-${Date.now()}`;
       const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
       const quoteToken = signQuote({
@@ -174,7 +182,7 @@ describe("TSK-PAYMENT-WORKER-UX-001 · P4 admin settings", () => {
     });
 
     it("notification copy overrides render placeholders and fall back to built-in text when empty", async () => {
-      await request(app).put("/v1/admin/settings").set(SUPER).send({
+      await put(SUPER, {
         changes: { "notifications.BOOKING_CONFIRMED.title": "You're all set!", "notifications.BOOKING_CONFIRMED.body": "{serviceName} · {bookingId} is confirmed." },
       });
       const n = await dispatchLifecycleNotification({ type: "BOOKING_CONFIRMED", recipientUid: CUSTOMER, bookingId: "ZA-SET-1", serviceName: "Deep Clean" });
@@ -202,7 +210,7 @@ describe("TSK-PAYMENT-WORKER-UX-001 · P4 admin settings", () => {
       await sweepExpiredPendingBookings(); // default hold 10 min → a 7-minute-old checkout stays
       expect((await Booking.findById(b._id).lean())?.status).toBe("PENDING_PAYMENT");
 
-      await request(app).put("/v1/admin/settings").set(SUPER).send({ changes: { "checkout.paymentHoldMinutes": 5 } });
+      await put(SUPER, { changes: { "checkout.paymentHoldMinutes": 5 } });
       await sweepExpiredPendingBookings(); // 5 min → released
       expect((await Booking.findById(b._id).lean())?.status).toBe("CANCELLED");
     });

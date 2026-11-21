@@ -15,7 +15,7 @@
  *  - Unpaid bookings are never dispatched; refunds are never simulated on the customer route.
  */
 import "dotenv/config";
-import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from "vitest";
 import request from "supertest";
 import mongoose from "mongoose";
 import { createHmac } from "node:crypto";
@@ -31,7 +31,7 @@ import { WebhookEvent } from "../models/WebhookEvent.js";
 import { ServiceArea } from "../models/ServiceArea.js";
 import { Assignment } from "../models/Assignment.js";
 import { WorkerSlotReservation } from "../models/WorkerSlot.js";
-import { autoAssignPartner } from "../services/partner-assignment.js";
+import { autoAssignPartner, sweepExpiredPendingBookings } from "../services/partner-assignment.js";
 import { PackOrder } from "../models/PackOrder.js";
 import { UserPass } from "../models/VisitPack.js";
 
@@ -609,6 +609,69 @@ describe("TSK-PAYMENT-WORKER-UX-001 · P0 payment gateway integrity", () => {
       const res = await request(app).post("/v1/subscriptions/packs/orders").set("Authorization", auth()).send({ packId: PACK });
       expect(res.status).toBe(503);
       expect(res.body.code).toBe("PAYMENT_GATEWAY_NOT_CONFIGURED");
+    });
+  });
+  describe("8. Independent-review regressions", () => {
+    it("#5 sandbox keys are refused when NODE_ENV is unset (possible production deploy)", () => {
+      delete process.env["NODE_ENV"];
+      process.env["RAZORPAY_KEY_ID"] = KEY_ID;
+      process.env["RAZORPAY_KEY_SECRET"] = KEY_SECRET;
+      expect(getPaymentGatewayStatus()).toMatchObject({ configured: false, code: "PAYMENT_GATEWAY_TEST_KEY_IN_PRODUCTION" });
+      process.env["NODE_ENV"] = "staging";
+      expect(getPaymentGatewayStatus()).toMatchObject({ configured: true, mode: "test" });
+    });
+
+    it("#10 the stub-gateway URL is ignored outside local development (staging included)", () => {
+      process.env["RAZORPAY_API_BASE_URL"] = "http://127.0.0.1:4199";
+      process.env["NODE_ENV"] = "staging";
+      expect(getRazorpayApiBase()).toBe("https://api.razorpay.com");
+    });
+
+    it("#3 the expiry sweeper never overwrites a booking that was paid after it was read", async () => {
+      const bookingId = `${PREFIX}SWEEP-RACE-01`;
+      const paid = await seedPendingBooking(bookingId, { status: "CONFIRMED", paymentStatus: "PAID" });
+      await Booking.collection.updateOne({ _id: paid._id }, { $set: { createdAt: new Date(Date.now() - 60 * 60 * 1000) } });
+      const stale = await Booking.findById(paid._id);
+      stale!.status = "PENDING_PAYMENT" as any; // the snapshot the sweeper read before payment landed
+      const spy = vi.spyOn(Booking, "find").mockResolvedValueOnce([stale] as any);
+      try {
+        expect(await sweepExpiredPendingBookings(1000)).toBe(0);
+      } finally {
+        spy.mockRestore();
+      }
+      const after = await Booking.findById(paid._id).lean();
+      expect(after).toMatchObject({ status: "CONFIRMED", paymentStatus: "PAID" });
+    });
+
+    it("#7 admin refunds are never simulated outside local development", async () => {
+      const bookingId = `${PREFIX}ADMIN-REFUND-01`;
+      await seedPendingBooking(bookingId, { status: "CANCELLED", paymentStatus: "PAID" });
+      await Payment.create({ bookingId, customerUid: CUSTOMER_UID, providerOrderId: "order_pgi_arf", providerPaymentId: "pay_pgi_arf", amountPaise: 16800, status: "CAPTURED" });
+      process.env["NODE_ENV"] = "staging";
+      process.env["ZOASSIST_TEST_MODE"] = "false";
+      const res = await request(app)
+        .post(`/v1/admin/payments/${bookingId}/refund`)
+        .set({ "x-admin-key": process.env["ADMIN_API_KEY"]!, "x-admin-role": "SUPER_ADMIN" })
+        .send({ reason: "Customer cancelled" });
+      expect(res.status).toBe(503);
+      const p = await Payment.findOne({ bookingId }).lean();
+      expect(p?.status).toBe("CAPTURED");
+      expect(p?.refundId ?? null).toBeNull();
+    });
+
+    it("#4 a repeated capture after the booking moved on is a no-op, not a refund flag", async () => {
+      withSandboxKeys();
+      const bookingId = await createBookingViaApi();
+      const order = await request(app).post("/v1/payments/orders").set("Authorization", auth()).send({ bookingId });
+      const orderId = order.body.data.orderId as string;
+      const v = await request(app).post("/v1/payments/verify").set("Authorization", auth()).send({ bookingId, razorpayOrderId: orderId, razorpayPaymentId: "pay_pgi_repeat", razorpaySignature: sign(orderId, "pay_pgi_repeat") });
+      expect(v.status).toBe(200);
+      await Booking.updateOne({ bookingId }, { $set: { status: "CANCELLED" } }); // e.g. customer cancelled afterwards
+      const late = await sendWebhook(capturedEvent(orderId, "pay_pgi_repeat", 52800), "evt_pgi_repeat_late");
+      expect(late.body.status).toBe("CAPTURED");
+      const p = await Payment.findOne({ bookingId }).lean();
+      expect(p?.isOrphanReconciled ?? false).toBe(false);
+      expect((await Booking.findOne({ bookingId }).lean())?.status).toBe("CANCELLED");
     });
   });
 });

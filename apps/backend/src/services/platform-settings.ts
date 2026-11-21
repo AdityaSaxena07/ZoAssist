@@ -268,6 +268,8 @@ export class SettingsValidationError extends Error {
   }
 }
 export class SettingsConflictError extends Error {
+  /** Keys already written before the conflict was hit (audited by the caller). */
+  public applied: SettingChange[] = [];
   constructor(public readonly keys: string[]) {
     super("Settings were changed by someone else. Reload and try again.");
   }
@@ -286,12 +288,17 @@ export interface SettingChange {
  */
 export async function updateSettings(
   changes: Record<string, unknown>,
-  expectedVersions: Record<string, number>,
+  expectedVersions: Record<string, number | undefined>,
   actor: string,
 ): Promise<SettingChange[]> {
   const errors: Record<string, string> = {};
   const normalized: Array<[SettingDefinition, boolean | number | string]> = [];
   for (const [key, raw] of Object.entries(changes)) {
+    // Every change must state the version the operator edited (optimistic concurrency).
+    if (typeof expectedVersions[key] !== "number") {
+      errors[key] = "Missing expected version; reload the settings and try again.";
+      continue;
+    }
     const def = REGISTRY.get(key);
     if (!def) {
       errors[key] = "Unknown setting.";
@@ -325,8 +332,13 @@ export async function updateSettings(
       );
       if (!res) throw new SettingsConflictError([def.key]);
     } catch (e: any) {
-      if (e?.code === 11000) throw new SettingsConflictError([def.key]);
-      throw e;
+      // A concurrent edit between the version check and this write: stop, and report exactly
+      // which keys were already applied so they are audited (no silent partial change).
+      const conflict = e instanceof SettingsConflictError ? e : e?.code === 11000 ? new SettingsConflictError([def.key]) : null;
+      if (!conflict) throw e;
+      conflict.applied = applied;
+      invalidateSettingsCache();
+      throw conflict;
     }
     applied.push({ key: def.key, before: before.value, after: value });
   }

@@ -19,9 +19,13 @@ async function main() {
   // Dev-only admin key, exactly as the console itself obtains it (never printed).
   const cfg = await fetch(`${QA}/admin/config.js`).then((r) => r.text());
   const adminKey = JSON.parse(cfg.replace(/^window\.__ADMIN_KEY__ = /, "").replace(/;\s*$/, ""));
-  const adminPut = (body) =>
-    fetch(`${QA}/v1/admin/settings`, { method: "PUT", headers: { "content-type": "application/json", "x-admin-key": adminKey }, body: JSON.stringify(body) }).then((r) => r.json());
   const settings = async () => new Map(((await fetch(`${QA}/v1/admin/settings`, { headers: { "x-admin-key": adminKey } }).then((r) => r.json())).data || []).map((s) => [s.key, s]));
+  // Every change states the version it edits (required by the API).
+  const adminPut = async (body) => {
+    const m = await settings();
+    const expectedVersions = Object.fromEntries(Object.keys(body.changes).map((k) => [k, m.get(k)?.version ?? 0]));
+    return fetch(`${QA}/v1/admin/settings`, { method: "PUT", headers: { "content-type": "application/json", "x-admin-key": adminKey }, body: JSON.stringify({ ...body, expectedVersions }) }).then((r) => r.json());
+  };
   // Start from defaults for the keys this run touches.
   const s0 = await settings();
   if (s0.get("ops.announcement.enabled").value || s0.get("ops.announcement.message").value) {

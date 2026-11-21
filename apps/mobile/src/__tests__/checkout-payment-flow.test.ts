@@ -111,7 +111,7 @@ describe("payForBooking — web", () => {
     expect(d.verify).not.toHaveBeenCalled();
   });
 
-  it("a definitive server rejection (bad signature) is a failure", async () => {
+  it("a server rejection after gateway success is pending (never 'pay again')", async () => {
     const { Razorpay, ctl } = fakeWebRazorpay();
     const d = deps({
       loadWebCheckout: async () => Razorpay,
@@ -123,7 +123,9 @@ describe("payForBooking — web", () => {
     const p = payForBooking(order, d);
     await flush();
     ctl.options.handler({ razorpay_payment_id: "pay_1", razorpay_signature: "sig" });
-    expect(await p).toEqual({ kind: "failed", message: "Invalid payment signature." });
+    const out = await p;
+    expect(out.kind).toBe("verification_pending");
+    expect((out as any).message).toMatch(/Invalid payment signature\. Don't pay again/);
     expect(d.reconcile).not.toHaveBeenCalled();
   });
 
@@ -167,7 +169,7 @@ describe("payForBooking — native", () => {
     expect(d.verify).not.toHaveBeenCalled();
   });
 
-  it("user cancel (code 0) is a cancellation", async () => {
+  it("an explicit user cancellation is a cancellation", async () => {
     const d = deps({
       platform: "ios",
       loadNativeCheckout: () => ({ default: { open: jest.fn(async () => Promise.reject({ code: 0, description: "Payment cancelled by user" })) } }),
@@ -181,7 +183,9 @@ describe("payForBooking — native", () => {
       platform: "android",
       loadNativeCheckout: () => ({ default: { open: jest.fn(async () => Promise.reject({ code: 1, description: "Card declined" })) } }),
     });
-    expect(await payForBooking(order, d)).toEqual({ kind: "failed", message: "Card declined" });
+    const out = await payForBooking(order, d);
+    expect(out.kind).toBe("failed");
+    expect((out as any).message).toMatch(/^Card declined\./);
   });
 
   it("a response without a signature is a failure and is never sent to verify", async () => {
@@ -198,6 +202,16 @@ describe("payForBooking — native", () => {
     const d = deps({ platform: "android", loadNativeCheckout: () => ({ default: { open } }) });
     expect((await payForBooking(order, d)).kind).toBe("paid");
     expect(open).toHaveBeenCalledWith(expect.objectContaining({ order_id: "order_test_1", amount: 52800, key: "rzp_test_key" }));
+  });
+
+  it("a numeric error code alone is NOT treated as a cancellation (platform codes differ)", async () => {
+    const d = deps({
+      platform: "android",
+      loadNativeCheckout: () => ({ default: { open: jest.fn(async () => Promise.reject({ code: 2, description: "Network error" })) } }),
+    });
+    const out = await payForBooking(order, d);
+    expect(out.kind).toBe("failed");
+    expect((out as any).message).not.toMatch(/haven't been charged/);
   });
 });
 

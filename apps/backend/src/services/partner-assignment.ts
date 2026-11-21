@@ -570,9 +570,13 @@ export async function sweepExpiredPendingBookings(maxAgeMs?: number): Promise<nu
 
   let sweptCount = 0;
   for (const b of expiredBookings) {
-    b.status = "CANCELLED";
-    b.paymentStatus = "FAILED";
-    await b.save();
+    // Compare-and-set: a payment confirmed after the find above must win. Never overwrite a
+    // booking that left PENDING_PAYMENT (review finding #3).
+    const swept = await Booking.updateOne(
+      { _id: b._id, status: "PENDING_PAYMENT" },
+      { $set: { status: "CANCELLED", paymentStatus: "FAILED" } },
+    );
+    if (swept.modifiedCount !== 1) continue;
 
     if (b.availabilitySlotId) {
       await AvailabilitySlot.findByIdAndUpdate(b.availabilitySlotId, {

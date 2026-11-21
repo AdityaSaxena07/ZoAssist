@@ -25,14 +25,15 @@ export function getRazorpayCredentials(): RazorpayCredentials {
 }
 
 /**
- * Razorpay REST base URL. Production always uses api.razorpay.com. Outside production, a
+ * Razorpay REST base URL. Production and staging always use api.razorpay.com. In local dev/tests, a
  * loopback-only override (RAZORPAY_API_BASE_URL=http://127.0.0.1:<port>) lets local browser E2E
  * run against a stub gateway; any non-loopback value is ignored, so it can never redirect
  * payment traffic to a third party.
  */
 export function getRazorpayApiBase(): string {
   const override = (process.env["RAZORPAY_API_BASE_URL"] ?? "").trim();
-  if (override && !isProductionEnv()) {
+  // Local development / tests only: never staging, where a stub could confirm real bookings (finding #10).
+  if (override && isLocalDevEnv()) {
     try {
       const u = new URL(override);
       if (u.protocol === "http:" && (u.hostname === "127.0.0.1" || u.hostname === "localhost")) {
@@ -74,6 +75,18 @@ function isProductionEnv(): boolean {
   return env === "production" || env === "prod";
 }
 
+/** Local development / automated tests only (mirrors env-validator isLocalDev). */
+function isLocalDevEnv(): boolean {
+  const env = (process.env["NODE_ENV"] ?? "").trim().toLowerCase();
+  return ["development", "dev", "local", "test"].includes(env);
+}
+
+/** Environments allowed to take sandbox (rzp_test_) payments: local dev and explicit pre-production. */
+function isSandboxAllowedEnv(): boolean {
+  const env = (process.env["NODE_ENV"] ?? "").trim().toLowerCase();
+  return isLocalDevEnv() || ["staging", "stage", "preview", "qa"].includes(env);
+}
+
 /**
  * Single source of truth for whether online payment can run.
  * - Missing key id or secret: unavailable (never a simulated success).
@@ -109,12 +122,13 @@ export function getPaymentGatewayStatus(): PaymentGatewayStatus {
       reason: "Live Razorpay keys are refused outside production. Use rzp_test_ keys locally.",
     };
   }
-  if (mode === "test" && prod) {
+  // Fail closed: an unset or unknown NODE_ENV may be a production deployment (finding #5).
+  if (mode === "test" && (prod || !isSandboxAllowedEnv())) {
     return {
       configured: false,
       mode: null,
       code: "PAYMENT_GATEWAY_TEST_KEY_IN_PRODUCTION",
-      reason: "Razorpay test keys are refused in production.",
+      reason: "Razorpay test keys are accepted only in local, staging, preview or QA environments.",
     };
   }
   return { configured: true, mode, code: null, reason: null };
