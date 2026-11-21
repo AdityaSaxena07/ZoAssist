@@ -740,6 +740,14 @@ export const bookingApi = {
   },
   getById: (bookingId: string, token?: string) =>
     api.get<{ data: import("@zoassist/shared").Booking }>(`/bookings/${bookingId}`, token),
+  getGatePass: (bookingId: string, token?: string) =>
+    api.get<{ data: import("@zoassist/shared").SocietyPass | null }>(`/bookings/${bookingId}/gate-pass`, token),
+  updateGatePass: (
+    bookingId: string,
+    body: { towerOrBlock?: string; gateInstructions?: string; regenerateCode?: boolean },
+    token?: string,
+  ) =>
+    api.post<{ data: import("@zoassist/shared").SocietyPass }>(`/bookings/${bookingId}/gate-pass`, body, token),
   getTracking: (bookingId: string, token?: string) =>
     api.get<{
       data: {
@@ -1453,6 +1461,19 @@ export const partnerApi = {
     api.post<{ data: { bookingId: string; status: string } }>(
       `/partner/jobs/${bookingId}/status`,
       { status, note },
+      token || getEffectivePartnerToken() || undefined,
+    ),
+
+  getGatePass: (bookingId: string, token?: string) =>
+    api.get<{ data: import("@zoassist/shared").SocietyPass | null }>(
+      `/partner/jobs/${bookingId}/gate-pass`,
+      token || getEffectivePartnerToken() || undefined,
+    ),
+
+  clearGatePass: (bookingId: string, token?: string) =>
+    api.post<{ data: import("@zoassist/shared").SocietyPass }>(
+      `/partner/jobs/${bookingId}/gate-pass/clear`,
+      {},
       token || getEffectivePartnerToken() || undefined,
     ),
 

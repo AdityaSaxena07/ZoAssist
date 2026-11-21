@@ -9,6 +9,7 @@ import { randomBytes } from "node:crypto";
 import { isProduction, isTestModeEnabled } from "../lib/env-validator.js";
 import { getSetting } from "./platform-settings.js";
 import { restorePassVisitOnce } from "./pass-restoration.js";
+import { createOrUpdateSocietyPass } from "./society-pass.js";
 
 /**
  * Haversine formula to compute great-circle distance between two coordinates in kilometers.
@@ -413,6 +414,12 @@ export async function autoAssignPartner(
     { uid: p.uid, dutyState: "AVAILABLE" },
     { $set: { activeAssignment: assignmentId } },
   ).catch(() => {});
+
+  createOrUpdateSocietyPass(updatedBooking, {
+    partnerUid: p.uid,
+    name: p.fullName,
+    phone: p.phone,
+  }).catch(() => {});
 
   return {
     success: true,

@@ -13,6 +13,7 @@ import { UserProfile } from "../models/UserProfile.js";
 import { UserPass } from "../models/VisitPack.js";
 import { ServiceArea } from "../models/ServiceArea.js";
 import { ServiceDefinition, TaskOption, AvailabilitySlot } from "../models/Catalogue.js";
+import { WorkerSlotReservation } from "../models/WorkerSlot.js";
 import { signSessionToken } from "../lib/jwt-session.js";
 import {
   autoAssignPartner,
@@ -156,7 +157,14 @@ describe("TSK-066: Priority Three — Complete Marketplace Synchronization Workf
 
     // Clean up previous test artifacts and isolate test partner candidates
     await Assignment.deleteMany({ partnerUid: { $regex: /^ptr_sync_/ } });
-    await Booking.deleteMany({ bookingId: { $regex: /^ZA-SYNC/ } });
+    await Booking.deleteMany({
+      $or: [
+        { bookingId: { $regex: /^ZA-SYNC/ } },
+        { customerUid: { $regex: /^usr_sync_/ } },
+        { "assignedPartner.partnerUid": { $regex: /^ptr_sync_/ } },
+      ],
+    });
+    await WorkerSlotReservation.deleteMany({ partnerUid: { $regex: /^ptr_sync_/ } });
     await PartnerProfile.deleteMany({ uid: { $regex: /^ptr_sync_/ } });
     await PartnerProfile.updateMany({ uid: { $not: { $regex: /^ptr_sync_/ } } }, { $set: { isOnline: false } });
 
@@ -170,10 +178,10 @@ describe("TSK-066: Priority Three — Complete Marketplace Synchronization Workf
         region: "NCR",
         isActive: true,
         boundingBox: {
-          swLat: 28.3,
-          swLng: 77.3,
-          neLat: 28.7,
-          neLng: 77.7,
+          swLat: 28.43,
+          swLng: 77.48,
+          neLat: 28.65,
+          neLng: 77.62,
         },
       },
       { upsert: true },
@@ -244,6 +252,16 @@ describe("TSK-066: Priority Three — Complete Marketplace Synchronization Workf
     let endOtp: string;
 
     beforeAll(async () => {
+      // Clean up previous runs for this workflow
+      await Booking.deleteMany({
+        $or: [
+          { customerUid },
+          { "assignedPartner.partnerUid": partnerUid },
+        ],
+      });
+      await Assignment.deleteMany({ partnerUid });
+      await WorkerSlotReservation.deleteMany({ partnerUid });
+
       // 1. Setup Customer
       customerToken = signSessionToken({ uid: customerUid, role: "CUSTOMER", phone: customerPhone });
       await UserProfile.findOneAndUpdate(
@@ -271,6 +289,8 @@ describe("TSK-066: Priority Three — Complete Marketplace Synchronization Workf
           verificationStatus: "APPROVED",
           isOnline: true,
           availabilityStatus: "ONLINE",
+          dutyState: "AVAILABLE",
+          activeAssignment: null,
           rating: 4.92,
           zones: [SERVICE_AREA_ID],
           location: { type: "Point", coordinates: [77.503, 28.474] },

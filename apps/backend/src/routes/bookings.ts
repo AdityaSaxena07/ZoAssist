@@ -27,6 +27,12 @@ import {
   releaseSlotReservation,
   rescheduleSlotReservation,
 } from "../services/worker-slots.js";
+import { SocietyPass } from "../models/SocietyPass.js";
+import {
+  createOrUpdateSocietyPass,
+  expireSocietyPass,
+  generateGatePassCode,
+} from "../services/society-pass.js";
 
 const router = Router();
 
@@ -124,14 +130,95 @@ router.get("/:bookingId", requireAuth, async (req: AuthRequest, res: Response): 
     return;
   }
   const review = await Review.findOne({ bookingId: booking.bookingId }).lean();
+  let pass = await SocietyPass.findOne({ bookingId: booking.bookingId }).lean();
+  if (!pass && (booking.isGatedSociety || booking.address?.societyOrBuilding)) {
+    const created = await createOrUpdateSocietyPass(booking);
+    if (created) {
+      pass = (created as any).toObject ? (created as any).toObject() : created;
+    }
+  }
+
   res.json({
     data: {
       ...booking,
       items: booking.items ?? [],
       hasReview: Boolean(review),
       customerReview: review ?? null,
+      societyPass: pass ?? null,
     },
   });
+});
+
+// GET /v1/bookings/:bookingId/gate-pass — retrieve visitor society pass for booking
+router.get("/:bookingId/gate-pass", requireAuth, async (req: AuthRequest, res: Response): Promise<void> => {
+  await connectMongo();
+  const idParam = getParam(req, "bookingId");
+  const booking = await Booking.findOne(customerBookingQuery(idParam, req.user!.uid)).lean();
+
+  if (!booking) {
+    res.status(404).json({ error: "Booking not found." });
+    return;
+  }
+
+  let pass = await SocietyPass.findOne({ bookingId: booking.bookingId }).lean();
+  if (!pass && (booking.isGatedSociety || booking.address?.societyOrBuilding)) {
+    // Auto-heal / generate if booking address is in a registered society
+    const created = await createOrUpdateSocietyPass(booking);
+    if (created) {
+      pass = (created as any).toObject ? (created as any).toObject() : created;
+    }
+  }
+
+  res.json({ data: pass ?? null });
+});
+
+// POST /v1/bookings/:bookingId/gate-pass — update gate instructions, tower, or regenerate code
+const updateGatePassSchema = z.object({
+  towerOrBlock: z.string().trim().max(100).optional(),
+  gateInstructions: z.string().trim().max(500).optional(),
+  regenerateCode: z.boolean().optional(),
+});
+
+router.post("/:bookingId/gate-pass", requireAuth, async (req: AuthRequest, res: Response): Promise<void> => {
+  await connectMongo();
+  const idParam = getParam(req, "bookingId");
+  const booking = await Booking.findOne(customerBookingQuery(idParam, req.user!.uid));
+
+  if (!booking) {
+    res.status(404).json({ error: "Booking not found." });
+    return;
+  }
+
+  const parsed = updateGatePassSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Invalid gate pass update payload.", details: parsed.error.flatten().fieldErrors });
+    return;
+  }
+
+  let pass = await SocietyPass.findOne({ bookingId: booking.bookingId });
+  if (!pass) {
+    pass = await createOrUpdateSocietyPass(booking);
+  }
+
+  if (!pass) {
+    res.status(400).json({ error: "This booking address is not located within a registered society or gated community." });
+    return;
+  }
+
+  if (pass.status === "EXPIRED") {
+    res.status(409).json({ error: "Cannot modify an expired society pass." });
+    return;
+  }
+
+  const { towerOrBlock, gateInstructions, regenerateCode } = parsed.data;
+  if (towerOrBlock !== undefined) pass.towerOrBlock = towerOrBlock;
+  if (gateInstructions !== undefined) pass.gateInstructions = gateInstructions;
+  if (regenerateCode) {
+    pass.gatePassCode = generateGatePassCode();
+  }
+
+  await pass.save();
+  res.json({ data: pass });
 });
 
 // GET /v1/bookings/:bookingId/tracking — authorized customer live partner tracking
@@ -771,6 +858,9 @@ router.post("/", requireAuth, async (req: AuthRequest, res: Response): Promise<v
       ...(body.idempotencyKey ? { idempotencyKey: body.idempotencyKey } : {}),
     });
 
+    // Generate or link society visitor pass if address is in a registered society
+    createOrUpdateSocietyPass(booking).catch(() => {});
+
     // Claim conflict-free worker slot reservation for scheduled capacity (TSK-WORKER-SLOTS-001)
     // If the booking is already confirmed (e.g. 100% discount, pass-covered, or test mode), confirm immediately.
     // Otherwise, keep it as HELD (10-minute checkout hold) until payment capture verifies.
@@ -867,6 +957,8 @@ router.post("/:bookingId/cancel", requireAuth, async (req: AuthRequest, res: Res
 
   booking.status = "CANCELLED";
   await booking.save();
+  // Expire society gate pass if present
+  await expireSocietyPass(booking.bookingId);
   // Restore a redeemed visit pass exactly once (any payment state; see services/pass-restoration.ts).
   await restorePassVisitOnce(booking.bookingId);
   dispatchLifecycleNotification({

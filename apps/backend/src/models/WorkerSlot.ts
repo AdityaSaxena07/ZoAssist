@@ -1,4 +1,4 @@
-import { Schema, model } from "mongoose";
+import mongoose, { Schema, model, type Document, type Model } from "mongoose";
 
 export interface IWeeklyShift {
   dayOfWeek: number; // 0 = Sunday, 1 = Monday, ..., 6 = Saturday
@@ -48,7 +48,19 @@ const dateOverrideSchema = new Schema(
   { _id: false },
 );
 
-const workerScheduleSchema = new Schema(
+export interface IWorkerScheduleDocument extends Document {
+  partnerUid: string;
+  serviceAreaId: string;
+  weeklySchedule: IWeeklyShift[];
+  dateOverrides: IDateOverride[];
+  bufferMinutes: number;
+  maxDailyBookings: number;
+  isActive: boolean;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+const workerScheduleSchema = new Schema<IWorkerScheduleDocument>(
   {
     partnerUid: { type: String, required: true, unique: true, index: true },
     serviceAreaId: { type: String, required: true, index: true },
@@ -63,9 +75,32 @@ const workerScheduleSchema = new Schema(
 
 workerScheduleSchema.index({ serviceAreaId: 1, isActive: 1 });
 
-export const WorkerSchedule = model("WorkerSchedule", workerScheduleSchema);
+export const WorkerSchedule: Model<IWorkerScheduleDocument> =
+  (mongoose.models?.WorkerSchedule as Model<IWorkerScheduleDocument>) ||
+  model<IWorkerScheduleDocument>("WorkerSchedule", workerScheduleSchema);
 
-const workerSlotReservationSchema = new Schema(
+export interface IWorkerSlotReservationDocument extends Document {
+  reservationId: string;
+  bookingId: string | null;
+  partnerUid: string;
+  serviceAreaId: string;
+  date: string;
+  windowStart: string;
+  windowEnd: string;
+  startMinutes: number;
+  endMinutes: number;
+  bufferStartMinutes: number;
+  bufferEndMinutes: number;
+  status: "HELD" | "CONFIRMED" | "RELEASED" | "EXPIRED";
+  heldUntil?: Date;
+  confirmedAt?: Date | null;
+  releasedAt?: Date | null;
+  releaseReason?: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+const workerSlotReservationSchema = new Schema<IWorkerSlotReservationDocument>(
   {
     reservationId: { type: String, required: true, unique: true, index: true },
     bookingId: { type: String, index: true, default: null },
@@ -97,4 +132,6 @@ workerSlotReservationSchema.index({ serviceAreaId: 1, date: 1, status: 1 });
 workerSlotReservationSchema.index({ partnerUid: 1, date: 1, status: 1, bufferStartMinutes: 1, bufferEndMinutes: 1 });
 workerSlotReservationSchema.index({ status: 1, heldUntil: 1 });
 
-export const WorkerSlotReservation = model("WorkerSlotReservation", workerSlotReservationSchema);
+export const WorkerSlotReservation: Model<IWorkerSlotReservationDocument> =
+  (mongoose.models?.WorkerSlotReservation as Model<IWorkerSlotReservationDocument>) ||
+  model<IWorkerSlotReservationDocument>("WorkerSlotReservation", workerSlotReservationSchema);

@@ -39,6 +39,12 @@ import {
   removeDateOverride,
   getPartnerReservations,
 } from "../services/worker-slots.js";
+import { SocietyPass } from "../models/SocietyPass.js";
+import {
+  createOrUpdateSocietyPass,
+  clearGatePass,
+  formatPassForWorker,
+} from "../services/society-pass.js";
 
 const router = Router();
 
@@ -1093,8 +1099,23 @@ router.get("/jobs/:bookingId", requirePartnerAuth, async (req: AuthRequest, res:
       return;
     }
 
+    let pass = await SocietyPass.findOne({ bookingId }).lean();
+    if (!pass && (booking.isGatedSociety || booking.address?.societyOrBuilding)) {
+      const partnerProfile = await PartnerProfile.findOne({ uid: partnerUid }).lean();
+      const created = await createOrUpdateSocietyPass(booking, {
+        partnerUid,
+        name: partnerProfile?.fullName || null,
+        phone: partnerProfile?.phone || null,
+      });
+      if (created) {
+        pass = (created as any).toObject ? (created as any).toObject() : created;
+      }
+    }
+
+    const isRevealed = isDoorstepRevealed(assignment?.status, booking.status);
     const payload = {
       ...maskBookingForWorker(booking, assignment?.status),
+      societyPass: formatPassForWorker(pass, isRevealed),
       serverNow: new Date().toISOString(),
     };
 
@@ -1108,6 +1129,85 @@ router.get("/jobs/:bookingId", requirePartnerAuth, async (req: AuthRequest, res:
     });
   } catch (err) {
     res.status(500).json({ error: "Failed to fetch job details." });
+  }
+});
+
+// GET /v1/partner/jobs/:bookingId/gate-pass — retrieve society gate pass for assigned specialist
+router.get("/jobs/:bookingId/gate-pass", requirePartnerAuth, async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    await connectMongo();
+    const bookingId = getParam(req, "bookingId");
+    const partnerUid = req.user!.uid;
+
+    const assignment = await Assignment.findOne({
+      bookingId,
+      partnerUid,
+      status: { $nin: ["REJECTED", "CANCELLED", "EXPIRED"] },
+    }).lean();
+
+    if (!assignment && req.user!.role !== "ADMIN") {
+      res.status(403).json({ error: "Forbidden: You are not assigned to this job." });
+      return;
+    }
+
+    const booking = await Booking.findOne({ bookingId }).lean();
+    if (!booking) {
+      res.status(404).json({ error: "Booking not found." });
+      return;
+    }
+
+    let pass = await SocietyPass.findOne({ bookingId }).lean();
+    if (!pass && (booking.isGatedSociety || booking.address?.societyOrBuilding)) {
+      const partnerProfile = await PartnerProfile.findOne({ uid: partnerUid }).lean();
+      const created = await createOrUpdateSocietyPass(booking, {
+        partnerUid,
+        name: partnerProfile?.fullName || null,
+        phone: partnerProfile?.phone || null,
+      });
+      if (created) {
+        pass = (created as any).toObject ? (created as any).toObject() : created;
+      }
+    }
+
+    const isRevealed = isDoorstepRevealed(assignment?.status, booking.status);
+    res.json({ data: formatPassForWorker(pass, isRevealed) });
+  } catch (err) {
+    res.status(500).json({ error: "Failed to fetch gate pass." });
+  }
+});
+
+// POST /v1/partner/jobs/:bookingId/gate-pass/clear — specialist confirms security gate clearance
+router.post("/jobs/:bookingId/gate-pass/clear", requirePartnerAuth, async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    await connectMongo();
+    const bookingId = getParam(req, "bookingId");
+    const partnerUid = req.user!.uid;
+
+    const assignment = await Assignment.findOne({
+      bookingId,
+      partnerUid,
+      status: { $nin: ["REJECTED", "CANCELLED", "EXPIRED"] },
+    }).lean();
+
+    if (!assignment && req.user!.role !== "ADMIN") {
+      res.status(403).json({ error: "Forbidden: You are not assigned to this job." });
+      return;
+    }
+
+    const booking = await Booking.findOne({ bookingId }).lean();
+    const isRevealed = isDoorstepRevealed(assignment?.status, booking?.status);
+    const pass = await clearGatePass(bookingId, partnerUid);
+    res.json({ data: formatPassForWorker(pass, isRevealed) });
+  } catch (err: any) {
+    if (err?.message?.includes("not found")) {
+      res.status(404).json({ error: err.message });
+      return;
+    }
+    if (err?.message?.includes("expired")) {
+      res.status(409).json({ error: err.message });
+      return;
+    }
+    res.status(500).json({ error: "Failed to clear gate pass." });
   }
 });
 
@@ -1362,6 +1462,12 @@ router.post("/jobs/:bookingId/accept", requirePartnerAuth, async (req: AuthReque
       bookingId: confirmed.bookingId,
       partnerName: partner.fullName,
     });
+
+    createOrUpdateSocietyPass(confirmed, {
+      partnerUid,
+      name: partner.fullName,
+      phone: partner.phone,
+    }).catch(() => {});
 
     res.json({
       data: {

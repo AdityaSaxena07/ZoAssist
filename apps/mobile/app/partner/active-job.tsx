@@ -10,6 +10,7 @@ import {
   Linking,
   Platform,
   AppState,
+  Alert,
 } from "react-native";
 import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
@@ -263,6 +264,26 @@ export default function ActiveJobScreen() {
   };
   const handleMarkEnRoute = () => handleTravelStep("EN_ROUTE");
   const handleMarkArrived = () => handleTravelStep("ARRIVED");
+
+  const [isClearingGate, setIsClearingGate] = useState(false);
+  const handleClearGate = async () => {
+    const token = sessionToken();
+    if (!bookingId || !token || isClearingGate || !beginAction()) return;
+    setIsClearingGate(true);
+    triggerHaptic("medium");
+    try {
+      const res = await partnerApi.clearGatePass(bookingId, token);
+      if (res.data) {
+        setBookingDetails((prev: any) => (prev ? { ...prev, societyPass: res.data } : prev));
+        triggerHaptic("success");
+      }
+    } catch (err: any) {
+      Alert.alert("Gate Clearance", err.message || "Could not confirm gate entry.");
+    } finally {
+      setIsClearingGate(false);
+      endAction();
+    }
+  };
 
   // 3 & 4. Customer check-in (START) and completion (END) codes, checked by the server
   const handleVerifyOtp = async (type: "START" | "END") => {
@@ -541,6 +562,84 @@ export default function ActiveJobScreen() {
             </Text>
           </View>
         )}
+
+        {/* Society Gate Pass & Clearance Card */}
+        {bookingDetails?.societyPass && bookingDetails.societyPass.gatePassCode ? (
+          <View style={styles.gatePassCard} testID="partner-society-gate-pass">
+            <View style={styles.gatePassHeader}>
+              <View style={styles.gatePassIconWrap}>
+                <Ionicons name="shield-checkmark" size={20} color="#047857" />
+              </View>
+              <View style={{ flex: 1, marginLeft: 10 }}>
+                <Text style={styles.gatePassTitle}>
+                  {(bookingDetails.societyPass.societyName || "Society").toUpperCase()} • GATE CLEARANCE
+                </Text>
+                <Text style={styles.gatePassSubtitle}>
+                  Entry System: {(bookingDetails.societyPass.gateEntrySystem || "MY_GATE").replace(/_/g, " ")}
+                </Text>
+              </View>
+              <View
+                style={[
+                  styles.gatePassStatusBadge,
+                  bookingDetails.societyPass.status === "GATE_CLEARED"
+                    ? styles.gateClearedBadge
+                    : styles.gatePendingBadge,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.gatePassStatusText,
+                    bookingDetails.societyPass.status === "GATE_CLEARED"
+                      ? styles.gateClearedText
+                      : styles.gatePendingText,
+                  ]}
+                >
+                  {bookingDetails.societyPass.status === "GATE_CLEARED" ? "GATE CLEARED" : "PRE-APPROVED"}
+                </Text>
+              </View>
+            </View>
+
+            <View style={styles.gatePassCodeContainer}>
+              <Text style={styles.gatePassCodeLabel}>VISITOR ENTRY PIN FOR GUARD</Text>
+              <Text style={styles.gatePassCodeDigits} testID="partner-gate-pass-code">
+                {bookingDetails.societyPass.gatePassCode}
+              </Text>
+              {bookingDetails.societyPass.towerOrBlock ? (
+                <Text style={styles.gatePassTowerText}>
+                  {bookingDetails.societyPass.towerOrBlock} • Flat {bookingDetails.societyPass.flatNumber || "Unit"}
+                </Text>
+              ) : null}
+            </View>
+
+            {bookingDetails.societyPass.gateInstructions ? (
+              <View style={styles.gateInstructionsBox}>
+                <Ionicons name="information-circle-outline" size={16} color="#065F46" />
+                <Text style={styles.gateInstructionsText}>
+                  {bookingDetails.societyPass.gateInstructions}
+                </Text>
+              </View>
+            ) : null}
+
+            {bookingDetails.societyPass.status !== "GATE_CLEARED" && canAct ? (
+              <TouchableOpacity
+                style={styles.confirmGateBtn}
+                onPress={handleClearGate}
+                disabled={isClearingGate}
+                activeOpacity={0.8}
+                testID="confirm-gate-clearance-btn"
+              >
+                {isClearingGate ? (
+                  <ActivityIndicator size="small" color="#FFFFFF" />
+                ) : (
+                  <>
+                    <Ionicons name="checkmark-circle-outline" size={18} color="#FFFFFF" />
+                    <Text style={styles.confirmGateBtnText}>Confirm Gate Entry</Text>
+                  </>
+                )}
+              </TouchableOpacity>
+            ) : null}
+          </View>
+        ) : null}
 
         {/* Service Details Card */}
         <View style={styles.card}>
@@ -1474,5 +1573,116 @@ const styles = StyleSheet.create({
     textAlign: "center",
     lineHeight: 18,
     marginBottom: 20,
+  },
+  gatePassCard: {
+    backgroundColor: "#ECFDF5",
+    borderRadius: 16,
+    padding: 16,
+    marginBottom: 16,
+    borderWidth: 1.5,
+    borderColor: "#A7F3D0",
+  },
+  gatePassHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    marginBottom: 12,
+  },
+  gatePassIconWrap: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: "#D1FAE5",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  gatePassTitle: {
+    fontSize: 13,
+    fontFamily: "Inter_700Bold",
+    color: "#065F46",
+    letterSpacing: 0.5,
+  },
+  gatePassSubtitle: {
+    fontSize: 11,
+    fontFamily: "Inter_500Medium",
+    color: "#047857",
+    marginTop: 1,
+  },
+  gatePassStatusBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 6,
+  },
+  gatePendingBadge: {
+    backgroundColor: "#FEF3C7",
+  },
+  gateClearedBadge: {
+    backgroundColor: "#DBEAFE",
+  },
+  gatePassStatusText: {
+    fontSize: 10,
+    fontFamily: "Inter_700Bold",
+  },
+  gatePendingText: {
+    color: "#92400E",
+  },
+  gateClearedText: {
+    color: "#1D4ED8",
+  },
+  gatePassCodeContainer: {
+    backgroundColor: "#FFFFFF",
+    borderRadius: 12,
+    padding: 16,
+    alignItems: "center",
+    borderWidth: 1.5,
+    borderColor: "#6EE7B7",
+    marginBottom: 10,
+  },
+  gatePassCodeLabel: {
+    fontSize: 11,
+    fontFamily: "Inter_700Bold",
+    color: "#047857",
+    letterSpacing: 0.8,
+  },
+  gatePassCodeDigits: {
+    fontSize: 32,
+    fontFamily: "SpaceGrotesk_700Bold",
+    color: "#065F46",
+    letterSpacing: 8,
+    marginVertical: 6,
+  },
+  gatePassTowerText: {
+    fontSize: 13,
+    fontFamily: "Inter_600SemiBold",
+    color: "#047857",
+  },
+  gateInstructionsBox: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    backgroundColor: "#D1FAE5",
+    padding: 10,
+    borderRadius: 8,
+    marginBottom: 12,
+  },
+  gateInstructionsText: {
+    flex: 1,
+    fontSize: 12,
+    fontFamily: "Inter_400Regular",
+    color: "#065F46",
+    lineHeight: 16,
+  },
+  confirmGateBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    backgroundColor: "#059669",
+    paddingVertical: 12,
+    borderRadius: 12,
+  },
+  confirmGateBtnText: {
+    color: "#FFFFFF",
+    fontFamily: "Inter_700Bold",
+    fontSize: 14,
   },
 });

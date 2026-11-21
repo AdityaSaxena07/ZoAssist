@@ -1,4 +1,4 @@
-import { Schema, model, type Document } from "mongoose";
+import mongoose, { Schema, model, type Document } from "mongoose";
 
 export interface IIdempotencyRecord extends Document {
   key: string;
@@ -42,7 +42,6 @@ idempotencyRecordSchema.index({ scope: 1, key: 1 }, { unique: true });
 // 24-hour TTL expiration index (QTE-07 / Master Spec 25.3)
 idempotencyRecordSchema.index({ createdAt: 1 }, { expireAfterSeconds: 86400 });
 
-export const IdempotencyRecord = model<IIdempotencyRecord>(
-  "IdempotencyRecord",
-  idempotencyRecordSchema,
-);
+export const IdempotencyRecord =
+  (mongoose.models?.IdempotencyRecord as mongoose.Model<IIdempotencyRecord>) ||
+  model<IIdempotencyRecord>("IdempotencyRecord", idempotencyRecordSchema);

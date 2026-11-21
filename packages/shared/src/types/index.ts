@@ -803,3 +803,33 @@ export interface PoolCommitment {
   bookingId?: string | null;
   joinedAt: string;
 }
+
+// ─── Gated Society & Visitor Gate Pass ────────────────────────────────────────
+
+export type GateEntrySystem = "MY_GATE" | "NO_BROKER_HOOD" | "APNA_COMPLEX" | "MANUAL" | "NONE";
+export type SocietyPassStatus = "PRE_APPROVED" | "GATE_CLEARED" | "EXPIRED";
+
+export interface SocietyPass {
+  passId: string;
+  bookingId: string;
+  customerUid: string;
+  partnerUid?: string | null;
+  partnerName?: string | null;
+  partnerPhone?: string | null;
+  societyId: string;
+  societyName: string;
+  gateEntrySystem: GateEntrySystem;
+  gatePassCode: string; // 6-digit numeric string
+  towerOrBlock?: string | null;
+  flatNumber: string;
+  residentName: string;
+  residentPhone?: string | null;
+  gateInstructions?: string | null;
+  status: SocietyPassStatus;
+  gateClearedAt?: string | null;
+  validFrom: string;
+  validUntil: string;
+  createdAt: string;
+  updatedAt: string;
+}
+

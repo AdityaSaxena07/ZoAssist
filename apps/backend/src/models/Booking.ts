@@ -140,6 +140,8 @@ const bookingSchema = new Schema(
     isInstant: { type: Boolean, default: false, index: true },
     rescheduledAt: { type: Date, default: null },
     rescheduleCount: { type: Number, default: 0 },
+    societyPassId: { type: String, default: null, index: true },
+    isGatedSociety: { type: Boolean, default: false, index: true },
   },
   { timestamps: true },
 );

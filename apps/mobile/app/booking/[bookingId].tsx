@@ -112,14 +112,8 @@ export default function BookingInvoiceDetailScreen() {
     refetchInterval: (query) => (canPoll ? bookingPollIntervalMs(query.state.data?.data?.status) : false),
   });
 
-  // Catch up immediately when the screen or the app comes back.
-  const couldPollRef = useRef(canPoll);
-  useEffect(() => {
-    if (canPoll && !couldPollRef.current && rawBookingId && firebaseToken) void refetch();
-    couldPollRef.current = canPoll;
-  }, [canPoll, rawBookingId, firebaseToken, refetch]);
-
   const booking = data?.data;
+  const gatePassData = (booking as any)?.societyPass;
 
   useEffect(() => {
     if (!showRescheduleModal || !rescheduleDate) return;
@@ -761,6 +755,89 @@ Status: ${booking.status}`;
             </View>
           </View>
         )}
+
+        {/* Society Gate Pass Card */}
+        {gatePassData && gatePassData.gatePassCode ? (
+          <View style={styles.societyGateCard} testID="customer-society-gate-pass">
+            <View style={styles.societyGateHeader}>
+              <View style={styles.societyGateIconBadge}>
+                <Ionicons name="shield-checkmark" size={18} color="#0D5C58" />
+              </View>
+              <View style={{ flex: 1, marginLeft: 10 }}>
+                <Text style={styles.societyGateTitle}>
+                  {gatePassData.societyName || "Society"} • Visitor Pass
+                </Text>
+                <Text style={styles.societyGateSub}>
+                  Gate System: {(gatePassData.gateEntrySystem || "MY_GATE").replace(/_/g, " ")}
+                </Text>
+              </View>
+              <View
+                style={[
+                  styles.gateStatusPill,
+                  gatePassData.status === "GATE_CLEARED" ? styles.gateStatusPillCleared : styles.gateStatusPillApproved,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.gateStatusPillText,
+                    gatePassData.status === "GATE_CLEARED" ? styles.gateStatusClearedText : styles.gateStatusApprovedText,
+                  ]}
+                >
+                  {gatePassData.status === "GATE_CLEARED" ? "Security Cleared" : "Pre-Approved"}
+                </Text>
+              </View>
+            </View>
+
+            <View style={styles.societyGateCodeWrap}>
+              <Text style={styles.societyGateCodeLabel}>Visitor Pass Code for Security Guard</Text>
+              <Text style={styles.societyGateCodeDigits} testID="customer-gate-pass-code">
+                {gatePassData.gatePassCode.length >= 6
+                  ? `${gatePassData.gatePassCode.slice(0, 3)} ${gatePassData.gatePassCode.slice(3)}`
+                  : gatePassData.gatePassCode}
+              </Text>
+              {gatePassData.towerOrBlock ? (
+                <Text style={styles.societyGateTower}>
+                  {gatePassData.towerOrBlock} • Flat {gatePassData.flatNumber || "Unit"}
+                </Text>
+              ) : null}
+            </View>
+
+            {gatePassData.gateInstructions ? (
+              <View style={styles.societyGateNotesWrap}>
+                <Ionicons name="information-circle-outline" size={14} color="#0D5C58" />
+                <Text style={styles.societyGateNotesText}>
+                  {gatePassData.gateInstructions}
+                </Text>
+              </View>
+            ) : null}
+
+            <View style={styles.societyGateActions}>
+              <TouchableOpacity
+                style={styles.societyGateActionBtn}
+                onPress={() => {
+                  if (Platform.OS === "web") {
+                    try {
+                      (navigator as any).clipboard?.writeText(gatePassData.gatePassCode);
+                      Alert.alert("Code Copied", `Gate Pass Code ${gatePassData.gatePassCode} copied to clipboard!`);
+                    } catch {
+                      Alert.alert("Visitor Code", `Your gate pass code is ${gatePassData.gatePassCode}`);
+                    }
+                  } else {
+                    Share.share({
+                      title: `Visitor Gate Pass — ${gatePassData.societyName || "Society"}`,
+                      message: `ZoAssist Specialist Entry Code for ${gatePassData.societyName || "Society"}: ${gatePassData.gatePassCode}. Flat: ${gatePassData.flatNumber || "Unit"}${gatePassData.towerOrBlock ? ` (${gatePassData.towerOrBlock})` : ""}`,
+                    }).catch(() => {});
+                  }
+                }}
+                activeOpacity={0.8}
+                testID="share-gate-pass-btn"
+              >
+                <Ionicons name="share-social-outline" size={16} color="#0D5C58" />
+                <Text style={styles.societyGateActionText}>Share with Guard / Pre-Approve</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        ) : null}
 
         {/* Doorstep Check-In Start OTP Card */}
         {!isEnded && (booking.status === "PARTNER_ARRIVED" || booking.status === "PARTNER_EN_ROUTE") && Boolean(booking.startOtp) && (
@@ -2361,5 +2438,122 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_600SemiBold",
     color: "#B45309",
     marginTop: 2,
+  },
+  societyGateCard: {
+    backgroundColor: "#F0FDF4",
+    borderRadius: 16,
+    padding: 16,
+    marginBottom: 16,
+    borderWidth: 1,
+    borderColor: "#A7F3D0",
+  },
+  societyGateHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    marginBottom: 12,
+  },
+  societyGateIconBadge: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: "#D1FAE5",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  societyGateTitle: {
+    fontSize: 14,
+    fontFamily: "Inter_700Bold",
+    color: "#065F46",
+  },
+  societyGateSub: {
+    fontSize: 12,
+    fontFamily: "Inter_400Regular",
+    color: "#047857",
+    marginTop: 2,
+  },
+  gateStatusPill: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 6,
+  },
+  gateStatusPillApproved: {
+    backgroundColor: "#D1FAE5",
+  },
+  gateStatusPillCleared: {
+    backgroundColor: "#DBEAFE",
+  },
+  gateStatusPillText: {
+    fontSize: 11,
+    fontFamily: "Inter_700Bold",
+  },
+  gateStatusApprovedText: {
+    color: "#065F46",
+  },
+  gateStatusClearedText: {
+    color: "#1D4ED8",
+  },
+  societyGateCodeWrap: {
+    backgroundColor: "#FFFFFF",
+    borderRadius: 12,
+    padding: 14,
+    alignItems: "center",
+    borderWidth: 1,
+    borderColor: "#6EE7B7",
+    marginBottom: 10,
+  },
+  societyGateCodeLabel: {
+    fontSize: 11,
+    fontFamily: "Inter_600SemiBold",
+    color: "#047857",
+    textTransform: "uppercase",
+    letterSpacing: 0.5,
+  },
+  societyGateCodeDigits: {
+    fontSize: 28,
+    fontFamily: "SpaceGrotesk_700Bold",
+    color: "#065F46",
+    letterSpacing: 6,
+    marginVertical: 4,
+  },
+  societyGateTower: {
+    fontSize: 12,
+    fontFamily: "Inter_500Medium",
+    color: "#047857",
+  },
+  societyGateNotesWrap: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    backgroundColor: "#ECFDF5",
+    padding: 10,
+    borderRadius: 8,
+    marginBottom: 12,
+  },
+  societyGateNotesText: {
+    flex: 1,
+    fontSize: 12,
+    fontFamily: "Inter_400Regular",
+    color: "#065F46",
+    lineHeight: 16,
+  },
+  societyGateActions: {
+    flexDirection: "row",
+  },
+  societyGateActionBtn: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    backgroundColor: "#FFFFFF",
+    paddingVertical: 10,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: "#A7F3D0",
+  },
+  societyGateActionText: {
+    fontSize: 13,
+    fontFamily: "Inter_600SemiBold",
+    color: "#0D5C58",
   },
 });
