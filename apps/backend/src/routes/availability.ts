@@ -1,8 +1,10 @@
 import { Router, type Request, type Response } from "express";
 import { z } from "zod";
+import mongoose from "mongoose";
 import { connectMongo } from "../lib/mongodb.js";
 import { ServiceArea } from "../models/ServiceArea.js";
 import { AvailabilitySlot } from "../models/Catalogue.js";
+import { findAvailableSlots } from "../services/worker-slots.js";
 
 const router = Router();
 
@@ -11,7 +13,12 @@ const querySchema = z.object({
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "date must be YYYY-MM-DD"),
 });
 
-import mongoose from "mongoose";
+const workerSlotsQuerySchema = z.object({
+  serviceAreaId: z.string().min(1),
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "date must be YYYY-MM-DD"),
+  durationMinutes: z.coerce.number().min(15).max(480).optional(),
+  serviceId: z.string().optional(),
+});
 
 // GET /v1/availability?serviceAreaId=greater-noida&date=2026-10-20
 // Returns only active slots that still have capacity, and only for areas that accept bookings.
@@ -86,6 +93,49 @@ router.get("/", async (req: Request, res: Response): Promise<void> => {
       bookedCount: s.bookedCount ?? 0,
       isActive: s.isActive,
     })),
+  });
+});
+
+// GET /v1/availability/worker-slots?serviceAreaId=greater-noida&date=2026-10-20&durationMinutes=120
+// Returns dynamically evaluated conflict-free specialist slot windows and capacity (TSK-WORKER-SLOTS-001)
+router.get("/worker-slots", async (req: Request, res: Response): Promise<void> => {
+  const parsed = workerSlotsQuerySchema.safeParse(req.query);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Invalid availability query.", details: parsed.error.flatten().fieldErrors });
+    return;
+  }
+  const { serviceAreaId, date, durationMinutes, serviceId } = parsed.data;
+
+  await connectMongo();
+
+  const isObjId = mongoose.isValidObjectId(serviceAreaId);
+  let area = await ServiceArea.findOne({
+    $or: [
+      { cityId: serviceAreaId },
+      ...(isObjId ? [{ _id: serviceAreaId }] : []),
+    ],
+  }).lean();
+
+  if (!area) {
+    area = await ServiceArea.findOne({ isActive: true, isPaused: false }).lean();
+  }
+
+  if (!area || !area.isActive || area.isPaused) {
+    res.json({ data: [] });
+    return;
+  }
+
+  const targetCityId = area.cityId;
+  const slots = await findAvailableSlots({
+    serviceAreaId: targetCityId,
+    date,
+    durationMinutes,
+    serviceId,
+  });
+
+  res.json({
+    success: true,
+    data: slots,
   });
 });
 

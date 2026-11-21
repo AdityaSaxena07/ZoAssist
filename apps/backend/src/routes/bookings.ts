@@ -19,6 +19,11 @@ import { Assignment } from "../models/Assignment.js";
 import { recordCouponRedemption, revertCouponRedemption } from "../services/coupon-engine.js";
 import { syncPartnerReviewMetrics } from "../services/partner-metrics.js";
 import { dispatchLifecycleNotification } from "../lib/notification-service.js";
+import {
+  claimSlotReservation,
+  confirmSlotReservation,
+  releaseSlotReservation,
+} from "../services/worker-slots.js";
 
 const router = Router();
 
@@ -726,6 +731,22 @@ router.post("/", requireAuth, async (req: AuthRequest, res: Response): Promise<v
       ...(body.idempotencyKey ? { idempotencyKey: body.idempotencyKey } : {}),
     });
 
+    // Claim and confirm conflict-free worker slot reservation for scheduled capacity (TSK-WORKER-SLOTS-001)
+    claimSlotReservation({
+      bookingId: booking.bookingId,
+      serviceAreaId: slot.serviceAreaId || body.serviceAreaId,
+      date: body.scheduledDate,
+      windowStart: slot.windowStart,
+      windowEnd: slot.windowEnd,
+      customerUid: req.user!.uid,
+    })
+      .then((res) => {
+        if (res.success && res.reservation) {
+          confirmSlotReservation(res.reservation.reservationId).catch(() => {});
+        }
+      })
+      .catch(() => {});
+
     // Record coupon redemption and atomically increment usage count
     if (effectiveCouponCode && body.discountPaise > 0) {
       const deviceId = (req.headers["x-device-id"] as string) || req.user?.deviceId || undefined;
@@ -859,6 +880,9 @@ router.post("/:bookingId/cancel", requireAuth, async (req: AuthRequest, res: Res
   await AvailabilitySlot.findByIdAndUpdate(booking.availabilitySlotId, {
     $inc: { bookedCount: -1 },
   });
+
+  // Release worker slot reservation if held or confirmed (TSK-WORKER-SLOTS-001)
+  await releaseSlotReservation(booking.bookingId, "BOOKING_CANCELLED").catch(() => {});
 
   // Revert coupon redemption if applied
   await revertCouponRedemption(booking.bookingId).catch(() => {});

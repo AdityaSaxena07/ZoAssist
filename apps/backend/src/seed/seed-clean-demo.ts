@@ -50,6 +50,22 @@ export async function seedCleanDemoData(options?: { quiet?: boolean }): Promise<
     log(`🧹 Cleaned ${orphanAssignmentsCleaned} orphan assignments without matching bookings.`);
   }
 
+  // Clean up any orphan payments referencing non-existent bookings (Invariant 4)
+  const allPayments = await Payment.find({ status: "CAPTURED" });
+  let orphanPaymentsCleaned = 0;
+  for (const p of allPayments) {
+    if (p.bookingId) {
+      const bookingExists = await Booking.exists({ bookingId: p.bookingId });
+      if (!bookingExists) {
+        await Payment.deleteOne({ _id: p._id });
+        orphanPaymentsCleaned++;
+      }
+    }
+  }
+  if (orphanPaymentsCleaned > 0) {
+    log(`🧹 Cleaned ${orphanPaymentsCleaned} orphan payments without matching bookings.`);
+  }
+
   // Cancel any invalid CONFIRMED bookings without proper payment (Invariant 1)
   await Booking.updateMany(
     { status: "CONFIRMED", paymentStatus: { $nin: ["PAID", "PASS_COVERED"] } },
