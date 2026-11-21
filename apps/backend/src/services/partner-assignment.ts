@@ -119,31 +119,6 @@ export async function autoAssignPartner(
         name: booking.assignedPartner.name || "Verified Specialist",
         phone: booking.assignedPartner.phone || "",
         rating: booking.assignedPartner.rating ?? null,
-        assignedAt: existingOffer.offeredAt || new Date(),
-        distanceKm: 1.2,
-        searchRing: "Immediate Area (< 3km)",
-        assignmentExpiresAt: existingOffer.assignmentExpiresAt,
-      },
-    };
-  }
-
-  const now = new Date();
-
-  // If already actively offered within 45s window to the assigned partner, return active offer
-  const existingOffer = await Assignment.findOne({
-    bookingId: booking.bookingId,
-    status: "OFFERED",
-    assignmentExpiresAt: { $gt: now },
-  }).lean();
-
-  if (existingOffer && booking.assignedPartner?.partnerUid === existingOffer.partnerUid) {
-    return {
-      success: true,
-      partner: {
-        partnerUid: booking.assignedPartner.partnerUid,
-        name: booking.assignedPartner.name || "Verified Specialist",
-        phone: booking.assignedPartner.phone || "",
-        rating: booking.assignedPartner.rating ?? null,
         assignedAt: existingOffer.offeredAt ? new Date(existingOffer.offeredAt) : new Date(),
         distanceKm: 1.2,
         searchRing: "Immediate Area (< 3km)",
