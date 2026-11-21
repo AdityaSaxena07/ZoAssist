@@ -8,6 +8,7 @@ import { releaseSlotReservation, sweepExpiredHeldSlots, timeStringToMinutes } fr
 import { randomBytes } from "node:crypto";
 import { isProduction, isTestModeEnabled } from "../lib/env-validator.js";
 import { getSetting } from "./platform-settings.js";
+import { restorePassVisitOnce } from "./pass-restoration.js";
 
 /**
  * Haversine formula to compute great-circle distance between two coordinates in kilometers.
@@ -586,6 +587,8 @@ export async function sweepExpiredPendingBookings(maxAgeMs?: number): Promise<nu
 
     await releaseSlotReservation(b.bookingId, "EXPIRED_PENDING_PAYMENT").catch(() => {});
     await revertCouponRedemption(b.bookingId).catch(() => {});
+    // An abandoned checkout that redeemed a pass visit gets it back (exactly once).
+    await restorePassVisitOnce(b.bookingId).catch(() => {});
     sweptCount++;
   }
 

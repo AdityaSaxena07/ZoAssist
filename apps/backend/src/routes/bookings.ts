@@ -13,6 +13,7 @@ import { requireAuth, type AuthRequest } from "../middleware/auth.js";
 import { verifyQuoteToken, computeCanonicalItemsHash } from "../lib/quote-token.js";
 import { isProduction, isTestModeEnabled } from "../lib/env-validator.js";
 import { getSetting } from "../services/platform-settings.js";
+import { releaseAvailabilitySlotCapacity, restorePassVisitOnce } from "../services/pass-restoration.js";
 import { isInsideBoundingBox, resolveServiceArea } from "@zoassist/shared";
 import { autoAssignPartner } from "../services/partner-assignment.js";
 import { PoolCommitment } from "../models/DemandPool.js";
@@ -665,14 +666,14 @@ router.post("/", requireAuth, async (req: AuthRequest, res: Response): Promise<v
     }).lean();
 
     if (!pass) {
-      await AvailabilitySlot.findByIdAndUpdate(body.availabilitySlotId, { $inc: { bookedCount: -1 } });
+      await releaseAvailabilitySlotCapacity(body.availabilitySlotId);
       res.status(409).json({ error: "Selected visit pass is no longer valid or has no remaining visits." });
       return;
     }
 
     const isEligible = pass.serviceId === "all" || body.items.some((i: any) => i.serviceId === pass.serviceId);
     if (!isEligible) {
-      await AvailabilitySlot.findByIdAndUpdate(body.availabilitySlotId, { $inc: { bookedCount: -1 } });
+      await releaseAvailabilitySlotCapacity(body.availabilitySlotId);
       res.status(422).json({ error: "This visit pass does not cover the selected service category." });
       return;
     }
@@ -697,7 +698,7 @@ router.post("/", requireAuth, async (req: AuthRequest, res: Response): Promise<v
     );
 
     if (!redeemedUserPass) {
-      await AvailabilitySlot.findByIdAndUpdate(body.availabilitySlotId, { $inc: { bookedCount: -1 } });
+      await releaseAvailabilitySlotCapacity(body.availabilitySlotId);
       res.status(409).json({ error: "Selected visit pass is no longer valid or has no remaining visits." });
       return;
     }
@@ -825,7 +826,7 @@ router.post("/", requireAuth, async (req: AuthRequest, res: Response): Promise<v
       });
     }
   } catch (err) {
-    await AvailabilitySlot.findByIdAndUpdate(body.availabilitySlotId, { $inc: { bookedCount: -1 } });
+    await releaseAvailabilitySlotCapacity(body.availabilitySlotId);
     if (body.appliedUserPassId && redeemedUserPass) {
       await UserPass.findByIdAndUpdate(redeemedUserPass._id, {
         $inc: { remainingVisits: 1 },
@@ -864,18 +865,10 @@ router.post("/:bookingId/cancel", requireAuth, async (req: AuthRequest, res: Res
     return;
   }
 
-  // Atomically check if pre-purchased visit pass should be restored
-  const shouldRestorePass = Boolean(
-    booking.appliedUserPassId &&
-    booking.paymentStatus === "PASS_COVERED" &&
-    !(booking as any).isPassRestored
-  );
-
   booking.status = "CANCELLED";
-  if (shouldRestorePass) {
-    (booking as any).isPassRestored = true;
-  }
   await booking.save();
+  // Restore a redeemed visit pass exactly once (any payment state; see services/pass-restoration.ts).
+  await restorePassVisitOnce(booking.bookingId);
   dispatchLifecycleNotification({
     type: "BOOKING_CANCELLED",
     recipientUid: booking.customerUid,
@@ -917,28 +910,14 @@ router.post("/:bookingId/cancel", requireAuth, async (req: AuthRequest, res: Res
     }
   }
 
-  // Release the slot capacity
-  await AvailabilitySlot.findByIdAndUpdate(booking.availabilitySlotId, {
-    $inc: { bookedCount: -1 },
-  });
+  // Release the slot capacity (no-op for synthetic instant slot ids, which used to throw a 500)
+  await releaseAvailabilitySlotCapacity(booking.availabilitySlotId);
 
   // Release worker slot reservation if held or confirmed (TSK-WORKER-SLOTS-001)
   await releaseSlotReservation(booking.bookingId, "BOOKING_CANCELLED").catch(() => {});
 
   // Revert coupon redemption if applied
   await revertCouponRedemption(booking.bookingId).catch(() => {});
-
-  // Revert pre-purchased visit pass deduction strictly once if applied and pass-covered
-  if (shouldRestorePass && booking.appliedUserPassId) {
-    await UserPass.findOneAndUpdate(
-      { userPassId: booking.appliedUserPassId },
-      {
-        $inc: { remainingVisits: 1 },
-        $pull: { history: { bookingId: booking.bookingId } },
-        $set: { status: "ACTIVE" },
-      }
-    ).catch(() => {});
-  }
 
   res.json({ data: { id: booking.bookingId, status: booking.status } });
 });

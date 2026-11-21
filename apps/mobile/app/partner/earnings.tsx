@@ -218,8 +218,8 @@ export default function PartnerEarningsScreen() {
 
               <View style={styles.breakdownRow}>
                 <View style={styles.rowLabelGroup}>
-                  <Text style={styles.rowLabel}>Paid Visits</Text>
-                  <Text style={styles.rowSub}>Completed visits with a payout record</Text>
+                  <Text style={styles.rowLabel}>Completed Visits</Text>
+                  <Text style={styles.rowSub}>Verified completed service visits</Text>
                 </View>
                 <Text style={styles.rowValue}>
                   {earningsData?.completedJobsCount || 0}

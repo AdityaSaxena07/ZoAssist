@@ -153,7 +153,9 @@ function fixtures(url: string): unknown {
     "/v1/admin/subscriptions": { data: [] },
     "/v1/admin/service-areas/states": { data: [{ state: HOSTILE, stateActive: true, regions: [{ region: HOSTILE, regionActive: true, areaCount: 1 }] }] },
     "/v1/admin/service-areas": { data: [{ cityId: "c1", displayName: HOSTILE, isActive: true }] },
-    "/v1/admin/payments": { data: [{ bookingId: "BK-1", status: "CAPTURED", amountPaise: 34900, refundStatus: "NONE" }], total: 1 },
+    "/v1/admin/payments": { data: [{ bookingId: "BK-1", status: "CAPTURED", amountPaise: 34900, refundStatus: "NONE", isOrphanReconciled: true, reconciliationNotes: `${HOSTILE} requires admin triage` }], total: 1 },
+    "/v1/admin/safety/incidents": { data: [{ incidentId: "INC-1", bookingId: "BK-1", reporterRole: "CUSTOMER", severity: "P0", status: "REPORTED", source: "CUSTOMER_APP", triggeredAt: "2026-11-21T10:00:00Z", isEscalated: true, targetResponseSeconds: 300, targetRemainingSeconds: 0, assignedOperator: HOSTILE }], telemetry: { totalCount: 1, unacknowledgedP0Count: 1, escalatedCount: 1, targetResponseSeconds: 300 }, pagination: { page: 1, limit: 25, total: 1, totalPages: 1 } },
+    "/v1/admin/safety/incidents/INC-1": { data: { incidentId: "INC-1", bookingId: "BK-1", reporterRole: "CUSTOMER", severity: "P0", status: "REPORTED", source: "CUSTOMER_APP", dialerTarget: "112", triggeredAt: "2026-11-21T10:00:00Z", isEscalated: true, timeline: [{ action: "REPORTED", performedBy: HOSTILE, timestamp: "2026-11-21T10:00:00Z", notes: HOSTILE }], booking: bookingFixture, customer: { displayName: HOSTILE, phone: "+911" }, partner: null } },
     "/v1/admin/payouts": { data: [{ payoutId: "PO-1", partnerName: HOSTILE, netPayoutPaise: 44600, status: "PENDING", bankAccountMasked: "••••1234" }], total: 1 },
     "/v1/admin/coupons": { data: [{ _id: "c1", code: HOSTILE, description: HOSTILE, discountType: "PERCENTAGE", discountValue: 20, isActive: true }] },
     "/v1/admin/promotional-eligibility": { data: [{ scope: "ACCOUNT", scopeId: HOSTILE, designatedDeviceId: HOSTILE, status: "ACTIVE" }] },
@@ -197,7 +199,7 @@ function boot(route: Route = () => undefined, opts: { key?: string | null; hash?
   return ctx;
 }
 const flush = async (n = 10) => { for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 4)); };
-const ROUTE_IDS = ["overview", "bookings", "live", "customers", "partners", "support", "catalogue", "pricing", "plans", "areas", "finance", "refunds", "promotions", "banners", "security", "audit", "system", "settings"];
+const ROUTE_IDS = ["overview", "bookings", "live", "safety", "customers", "partners", "support", "catalogue", "pricing", "plans", "areas", "finance", "refunds", "promotions", "banners", "security", "audit", "system", "settings"];
 
 describe("Admin console — every view renders server data safely", () => {
   let ctx: ReturnType<typeof boot>;

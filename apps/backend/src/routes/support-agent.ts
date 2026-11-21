@@ -13,6 +13,7 @@ import { autoAssignPartner } from "../services/partner-assignment.js";
 import { revertCouponRedemption } from "../services/coupon-engine.js";
 import { createRazorpayRefund, isRazorpayConfigured } from "../lib/razorpay.js";
 import { isLocalDev, isTestModeEnabled } from "../lib/env-validator.js";
+import { restorePassVisitOnce } from "../services/pass-restoration.js";
 import { formatINR } from "@zoassist/shared";
 
 export const supportAgentRouter = Router();
@@ -258,14 +259,9 @@ supportAgentRouter.post("/chat", requireAuth, async (req: AuthRequest, res: Resp
       } else if (isPassCovered) {
         // Case B: Pass-covered booking (PAY-07)
         targetBooking.status = "CANCELLED";
-        if (targetBooking.appliedUserPassId) {
-          await UserPass.findOneAndUpdate(
-            { userPassId: targetBooking.appliedUserPassId },
-            { $inc: { remainingVisits: 1 } },
-          ).catch(() => {});
-          targetBooking.isPassRestored = true;
-        }
         await targetBooking.save();
+        // Exactly-once, history-checked restore shared with customer cancel (Stage 47).
+        await restorePassVisitOnce(targetBooking.bookingId).catch(() => "NOT_APPLICABLE");
 
         actionTaken = "BOOKING_CANCELLED_PASS_RESTORED";
         actionCard = {

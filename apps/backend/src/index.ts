@@ -3,6 +3,7 @@ import { validateBootEnvironment } from "./lib/env-validator.js";
 import { createApp } from "./app.js";
 import { logger } from "./middleware/logging.js";
 import { connectMongo } from "./lib/mongodb.js";
+import { getPaymentGatewayStatus } from "./lib/razorpay.js";
 import { startAssignmentSweeper, stopAssignmentSweeper } from "./services/partner-assignment.js";
 
 validateBootEnvironment();
@@ -24,7 +25,14 @@ async function start() {
     const server = app.listen(PORT, () => {
       logger.info(`ZoAssist backend running on http://localhost:${PORT}/v1`);
       logger.info(`Health: http://localhost:${PORT}/v1/health`);
-      logger.info(`Test mode: ${process.env["ZOASSIST_TEST_MODE"] === "true"}`);
+      logger.info(`Test mode: ${process.env["ZOASSIST_TEST_MODE"] === "true"} (demo OTP only; never waives payment)`);
+      // One unambiguous line about online payment, so a missing or mis-moded key is never silent.
+      const pay = getPaymentGatewayStatus();
+      if (pay.configured) {
+        logger.info(`Online payments: ENABLED · Razorpay ${pay.mode === "test" ? "TEST (sandbox, no real money)" : "LIVE"}`);
+      } else {
+        logger.warn(`Online payments: DISABLED (${pay.code}) · ${pay.reason} Checkout will refuse to take payment. Setup: docs/engineering/payments-sandbox-setup.md`);
+      }
     });
 
     const shutdown = () => {

@@ -332,8 +332,13 @@ export default function PlansScreen() {
         </View>
       </View>
 
-      {/* Filter Tabs */}
-      <View style={styles.filterRow}>
+      {/* Filter Tabs (horizontally scrollable to avoid document-level overflow on 375-390px viewports) */}
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        style={{ flexGrow: 0, backgroundColor: "#FFFFFF", borderBottomWidth: 1, borderBottomColor: LINE }}
+        contentContainerStyle={styles.filterRow}
+      >
         {(["ALL", "DAILY", "MONTHLY", "PACKS"] as const).map((freq) => (
           <TouchableOpacity
             key={freq}
@@ -350,7 +355,7 @@ export default function PlansScreen() {
             </Text>
           </TouchableOpacity>
         ))}
-      </View>
+      </ScrollView>
 
       <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
         {/* Active Pre-Purchased Passes Banner */}
@@ -952,10 +957,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     paddingHorizontal: 16,
     paddingVertical: 10,
-    backgroundColor: "#FFFFFF",
     gap: 8,
-    borderBottomWidth: 1,
-    borderBottomColor: LINE,
   },
   filterChip: {
     paddingHorizontal: 14,

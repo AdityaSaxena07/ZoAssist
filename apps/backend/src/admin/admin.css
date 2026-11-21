@@ -529,3 +529,73 @@ table.table { width: 100%; border-collapse: separate; border-spacing: 0; font-si
 .gs-item:hover, .gs-item:focus-visible { background: var(--surface-2); outline: none; }
 .gs-empty, .gs-note { padding: 10px 8px; font-size: 13px; color: var(--text-3); }
 @media (max-width: 960px) { .gsearch { display: none; } }
+
+/* ─── Operations console usability (marketplace reliability pass) ─────────── */
+/* Nav group toggles (renderNav emits .nav-group-btn; it previously had no rule and rendered as a raw button). */
+.nav-group-btn {
+  display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 6px 10px;
+  border: 0; background: transparent; border-radius: 6px; cursor: pointer; text-align: left;
+  font-size: 11px; font-weight: 650; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-4);
+}
+.nav-group-btn:hover { color: var(--text-2); background: var(--surface-3); }
+.nav-group-btn .icon { width: 12px; height: 12px; transition: transform 0.16s ease; }
+.nav-group-btn[aria-expanded="false"] .icon { transform: rotate(-90deg); }
+.nav-item[aria-current="page"] { box-shadow: inset 3px 0 0 var(--brand); }
+.nav-item .count { background: var(--bad-bg); color: var(--bad); }
+
+/* Grid children must be allowed to shrink so wide tables scroll inside .table-wrap, not the page. */
+.content > *, .view > *, .kpi-section > * { min-width: 0; }
+.table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; }
+.table tbody tr.row-link:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
+.table tbody tr.row-link:focus-visible td { background: var(--brand-50); }
+.kpi.is-link:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.kpi.is-link .kpi-label::after { content: "→"; margin-left: auto; color: var(--text-4); }
+.kpi.is-link:hover .kpi-label::after { color: var(--brand); }
+
+/* Needs-attention list on the overview. */
+.attention { list-style: none; margin: 0; padding: 6px; display: grid; gap: 4px; }
+.attn {
+  display: grid; grid-template-columns: 56px minmax(0, 1fr) auto; align-items: center; gap: 12px; width: 100%;
+  min-height: 52px; padding: 8px 12px; border: 1px solid transparent; border-radius: var(--radius);
+  background: transparent; color: var(--text); text-align: left; cursor: pointer; font: inherit;
+}
+.attn:hover { background: var(--surface-2); border-color: var(--border); }
+.attn-count {
+  display: grid; place-items: center; height: 34px; border-radius: 8px; font-weight: 700; font-size: 16px;
+  background: var(--neutral-bg); color: var(--neutral); border: 1px solid var(--neutral-bd);
+}
+.attn[data-tone="bad"] .attn-count { background: var(--bad-bg); color: var(--bad); border-color: var(--bad-bd); }
+.attn[data-tone="warn"] .attn-count { background: var(--warn-bg); color: var(--warn); border-color: var(--warn-bd); }
+.attn[data-tone="info"] .attn-count { background: var(--info-bg); color: var(--info); border-color: var(--info-bd); }
+.attn-text { display: grid; gap: 1px; min-width: 0; }
+.attn-go { transform: rotate(-90deg); color: var(--text-4); }
+.state.compact .icon { color: var(--ok); }
+
+/* Inline cross-links inside drawers (open customer / partner / booking). */
+.link-btn { border: 0; background: none; padding: 0 2px; color: var(--brand); font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+.link-btn:hover { text-decoration: underline; }
+.triage { display: grid; gap: 2px; margin-top: 4px; max-width: 280px; }
+
+/* Phones: one-column header, reachable search, 44 px touch targets, dialogs that fit. */
+@media (max-width: 960px) {
+  .topbar { flex-wrap: wrap; height: auto; min-height: var(--topbar-h); padding-top: 8px; padding-bottom: 8px; }
+  .gsearch { display: block; order: 10; flex: 1 1 100%; max-width: none; margin: 0; }
+  .toasts { top: 120px; }
+}
+@media (max-width: 720px) {
+  .btn { min-height: 44px; }
+  .btn-sm { min-height: 36px; }
+  .btn-icon { min-width: 44px; }
+  .nav-item { min-height: 44px; }
+  .seg button { min-height: 36px; }
+  .input, .select { height: 44px; }
+  .pager .btns .btn { min-width: 96px; }
+  .page-head .page-actions .btn-primary { flex: 1 1 auto; }
+  .dialog-layer { padding: 8px; align-items: end; }
+  .dialog { max-height: calc(100dvh - 16px); }
+  .dialog-foot .btn { flex: 1 1 auto; }
+  .drawer-foot .btn { flex: 1 1 auto; }
+  .drawer-foot .spacer { display: none; }
+  .attn { grid-template-columns: 44px minmax(0, 1fr) auto; gap: 10px; }
+  .table td, .table th { padding-left: 10px; padding-right: 10px; }
+}

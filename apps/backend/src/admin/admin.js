@@ -136,6 +136,7 @@ const TONES = {
   priority: { URGENT: "bad", HIGH: "warn", MEDIUM: "info", LOW: "neutral" },
   kyc: { VERIFIED: "ok", PENDING: "warn", PENDING_VERIFICATION: "warn", REJECTED: "bad", NOT_SUBMITTED: "neutral", CLEARED: "ok" },
   assignment: { OFFERED: "warn", ASSIGNED: "violet", ACCEPTED: "violet", EN_ROUTE: "violet", ARRIVED: "brand", IN_PROGRESS: "brand", COMPLETED: "ok", CANCELLED: "neutral", REJECTED: "bad", EXPIRED: "bad" },
+  incident: { REPORTED: "bad", ACKNOWLEDGED: "warn", INVESTIGATING: "info", RESOLVED: "ok", FALSE_ALARM: "neutral" },
   generic: { ACTIVE: "ok", CONFIRMED: "ok", PENDING_APPROVAL: "warn", PAUSED: "warn", CANCELLED: "neutral", EXPIRED: "neutral", REVOKED: "bad" },
 };
 function badge(value, domain, text) {
@@ -588,6 +589,7 @@ const ROUTES = [
   { id: "analytics", group: "Operate", title: "Analytics & KPIs", icon: "activity", perm: "overview:read" },
   { id: "bookings", group: "Operate", title: "Bookings & Dispatch", icon: "calendar", perm: "dispatch:read" },
   { id: "live", group: "Operate", title: "Live Operations", icon: "activity", perm: "dispatch:read" },
+  { id: "safety", group: "Operate", title: "Safety Incidents", icon: "alert", perm: "support:read" },
   { id: "customers", group: "People", title: "Customers", icon: "users", perm: "support:read" },
   { id: "partners", group: "People", title: "Workers & Partners", icon: "briefcase", perm: "partners:read" },
   { id: "support", group: "People", title: "Support & Reviews", icon: "buoy", perm: "support:read" },
@@ -729,6 +731,23 @@ document.addEventListener("visibilitychange", () => {
   if (router.view.pollMs && sync.isStale()) load(router.view, { silent: true });
 });
 function refreshView() { if (router.view) load(router.view, { silent: false }); }
+/** True when the signed-in role can open the given route. */
+function canView(id) { const r = ROUTES.find((x) => x.id === id); return Boolean(r && can(r.perm)); }
+/**
+ * Opens a view with a filter preset (deep link from a KPI or attention item). Only keys the view
+ * already declares in its `state` are applied, and paging restarts at 1.
+ */
+function goTo(id, patch) {
+  const view = VIEWS[id];
+  if (!view || !canView(id)) return;
+  if (view.state && patch && typeof patch === "object") {
+    for (const [k, v] of Object.entries(patch)) if (Object.prototype.hasOwnProperty.call(view.state, k)) view.state[k] = v;
+    for (const k of Object.keys(view.state)) if (/^(page|\w+Page)$/.test(k)) view.state[k] = 1;
+  }
+  navigate(id);
+}
+/** Options for kpi(): link to a filtered view only when the role can open it. */
+function linkTo(id, patch) { return canView(id) ? { action: "goTo", args: [id, patch || {}] } : {}; }
 
 /** Fetch helper for optional sections: returns { ok, data, error } instead of throwing. */
 async function attempt(promise) {
@@ -746,12 +765,30 @@ function viewErrorHandler(containerIds) {
 
 // ── 8. Views ────────────────────────────────────────────────────────────────
 
+/* Payment reconciliation flags ------------------------------------------------
+ * The server sets isOrphanReconciled + reconciliationNotes when a capture could not be bound
+ * cleanly (unknown order, possible double charge, money received for a dead booking). The console
+ * only surfaces the server's flag and note; it never decides what the money means. */
+const TRIAGE_SCAN_LIMIT = 50;
+/** "triage" when the server's note asks for operator action, "info" for a benign auto-recovery, else null. */
+function paymentFlag(p) {
+  if (!p || p.isOrphanReconciled !== true) return null;
+  return /triage|double|refund|mismatch|inactive|expired|cancel/i.test(String(p.reconciliationNotes || "triage")) ? "triage" : "info";
+}
+function paymentNeedsTriage(p) { return paymentFlag(p) === "triage"; }
+function triageBadge(p) {
+  const level = paymentFlag(p);
+  if (!level) return "";
+  return h`<div class="triage"><span class="badge" data-tone="${level === "triage" ? "bad" : "info"}">${level === "triage" ? "Needs triage" : "Auto-reconciled"}</span><div class="cell-sub">${p.reconciliationNotes || "Flagged by the server during reconciliation."}</div></div>`;
+}
+
 /* Overview ------------------------------------------------------------------ */
 VIEWS.overview = {
   pollMs: 60000,
   mount(el) {
     setHtml(el, h`<div class="view">
-      <div class="page-head"><div><p>Server-reported marketplace state. "Today" counts from 00:00 IST. Test bookings are excluded from money figures.</p></div><div class="page-actions"><span class="sync-note" data-sync-note>Loading…</span></div></div>
+      <div class="page-head"><div><p>Server-reported marketplace state. "Today" counts from 00:00 IST. Test bookings are excluded from money figures. Select a figure to open the matching list.</p></div><div class="page-actions"><span class="sync-note" data-sync-note>Loading…</span></div></div>
+      <div class="card">${cardHead("Needs attention", "Work waiting on an operator, most urgent first")}<div id="ov-attention">${stateLoading(3)}</div></div>
       <div id="ov-alerts" class="alerts"></div>
       <div class="kpi-section"><h2>Bookings</h2><div class="kpis" id="ov-bookings">${kpiSkeletons(7)}</div></div>
       <div class="kpi-section"><h2>Money</h2><div class="kpis" id="ov-money">${kpiSkeletons(6)}</div></div>
@@ -763,45 +800,78 @@ VIEWS.overview = {
       <div class="card">${cardHead("Cash revenue by service area", "PAID bookings only (amount paid); pass-covered and waived bookings are excluded")}<div class="card-body flush" id="ov-areas">${stateLoading(3)}</div></div>
     </div>`);
   },
-  showError: viewErrorHandler(["ov-bookings", "ov-money", "ov-supply", "ov-pipeline", "ov-duty", "ov-areas"]),
+  showError: viewErrorHandler(["ov-attention", "ov-bookings", "ov-money", "ov-supply", "ov-pipeline", "ov-duty", "ov-areas"]),
   async load({ seq }) {
-    const [ov, fin] = await Promise.all([GET("/v1/admin/overview"), can("finance:read") ? attempt(GET("/v1/admin/finance/summary")) : Promise.resolve(null)]);
+    const none = Promise.resolve(null);
+    const [ov, fin, safety, failed, pays] = await Promise.all([
+      GET("/v1/admin/overview"),
+      can("finance:read") ? attempt(GET("/v1/admin/finance/summary")) : none,
+      canView("safety") ? attempt(GET("/v1/admin/safety/incidents" + qs({ status: "REPORTED", limit: 1 }))) : none,
+      canView("bookings") ? attempt(GET("/v1/admin/bookings" + qs({ status: "ASSIGNMENT_FAILED", limit: 1 }))) : none,
+      can("finance:read") ? attempt(GET("/v1/admin/payments" + qs({ limit: TRIAGE_SCAN_LIMIT }))) : none,
+    ]);
     if (!current(seq)) return;
     const d = ov.data || {};
     const cats = fin && fin.ok ? (fin.data.data || {}).categories : null;
     setNavCount("bookings", d.unassignedBookingsCount || 0);
 
-    const alerts = (d.operationalAlerts || []).map((a) => notice("warn", a, ""));
-    if (d.staleOfferCount > 0) alerts.push(notice("warn", `${num(d.staleOfferCount)} dispatch offer(s) passed their 45 s window without resolving.`, "Check Live Operations."));
+    // Every item is computed from a server counter or a server-set flag; nothing is inferred.
+    const sf = safety && safety.ok ? safety.data : null;
+    const unacked = sf ? Number((sf.pagination || {}).total) || 0 : 0;
+    const sfT = (sf && sf.telemetry) || {};
+    if (sf) setNavCount("safety", unacked);
+    const failedCount = failed && failed.ok ? Number((failed.data.pagination || {}).total) || 0 : 0;
+    const flagged = pays && pays.ok ? (pays.data.data || []).filter(paymentNeedsTriage).length : 0;
+    const items = [
+      { n: unacked, tone: "bad", title: "Safety incidents not acknowledged", hint: `${num(sfT.unacknowledgedP0Count)} P0 · ${num(sfT.escalatedCount)} past the response target`, to: ["safety", { status: "REPORTED" }] },
+      { n: d.onlinePartnersCount === 0 && d.activeBookingsCount > 0 ? d.activeBookingsCount : 0, tone: "bad", title: "Active bookings with no specialist online", hint: "Every verified specialist is offline", to: ["partners", { status: "APPROVED", duty: "ALL", search: "" }] },
+      { n: failedCount, tone: "bad", title: "Dispatch failed", hint: "No specialist accepted; assign manually or cancel", to: ["bookings", { status: "ASSIGNMENT_FAILED", paymentStatus: "ALL", search: "" }] },
+      { n: flagged, tone: "bad", title: "Payments flagged for reconciliation", hint: `Server-flagged captures (latest ${TRIAGE_SCAN_LIMIT} payments checked)`, to: ["finance", { payStatus: "ALL" }] },
+      { n: d.unassignedBookingsCount, tone: "warn", title: "Confirmed bookings awaiting dispatch", hint: "Paid or covered, no specialist assigned", to: ["bookings", { status: "CONFIRMED", paymentStatus: "ALL", search: "" }] },
+      { n: d.staleOfferCount, tone: "warn", title: "Dispatch offers past their 45 s window", hint: "Not resolved by the offer sweeper", to: ["live", {}] },
+      { n: d.openTicketsCount, tone: "warn", title: "Support tickets open or in progress", hint: "Customer issues waiting on triage", to: ["support", { status: "ALL" }] },
+      { n: d.pendingRefundsCount, tone: "warn", title: "Refunds in progress", hint: "Requested or processing; not yet returned", to: ["refunds", { refundStatus: "PROCESSING" }] },
+      { n: d.pendingKycCount, tone: "info", title: "Partner applications awaiting KYC review", hint: "Submitted, under review or info required", to: ["partners", { status: "ALL", duty: "ALL", search: "" }] },
+      { n: d.pendingPaymentBookingsCount, tone: "info", title: "Bookings awaiting customer payment", hint: "Not paid yet; not dispatchable", to: ["bookings", { status: "PENDING_PAYMENT", paymentStatus: "ALL", search: "" }] },
+      { n: d.pendingPayoutsCount, tone: "info", title: "Specialist payouts awaiting settlement", hint: `${inr(d.pendingPayoutsPaise)} pending`, to: ["finance", { payoutStatus: "PENDING" }] },
+    ].filter((x) => Number(x.n) > 0 && canView(x.to[0]));
+    setHtml(document.getElementById("ov-attention"), items.length
+      ? h`<ul class="attention">${items.map((x) => h`<li><button type="button" class="attn" data-tone="${x.tone}" ${act("goTo", x.to[0], x.to[1])}>
+          <span class="attn-count num">${num(x.n)}</span><span class="attn-text"><span class="strong">${x.title}</span><span class="small muted">${x.hint}</span></span>${icon("chevron-down", "icon icon-sm attn-go")}</button></li>`)}</ul>`
+      : h`<div class="state compact">${icon("check")}<h3>Nothing waiting</h3><p>No dispatch, payment, safety, support or KYC work is queued right now.</p></div>`);
+
+    const alerts = [];
     if (d.testBookingsCount > 0) alerts.push(notice("info", `${num(d.testBookingsCount)} test booking(s) worth ${inr(d.testBookingValuePaise)} are excluded from revenue.`, ""));
     setHtml(document.getElementById("ov-alerts"), alerts);
 
+    const bk = (status, extra) => linkTo("bookings", { status, paymentStatus: "ALL", search: "", ...(extra || {}) });
     const activeJobs = (d.assignedBookingsCount || 0) + (d.inProgressBookingsCount || 0);
     setHtml(document.getElementById("ov-bookings"), [
-      kpi("Total bookings", num(d.bookingsCount), "All statuses", { action: "navigate", args: ["bookings"] }),
+      kpi("Total bookings", num(d.bookingsCount), "All statuses", bk("ALL")),
       kpi("Today", num(d.newTodayBookingsCount), "Created since 00:00 IST"),
-      kpi("Pending payment", num(d.pendingPaymentBookingsCount), "Awaiting customer payment", { tone: d.pendingPaymentBookingsCount ? "warn" : "" }),
-      kpi("Confirmed", num(d.confirmedBookingsCount), `${num(d.unassignedBookingsCount)} awaiting dispatch`, { tone: d.unassignedBookingsCount ? "warn" : "" }),
-      kpi("Active jobs", num(activeJobs), "Assigned, en route, arrived or in progress", { action: "navigate", args: ["live"] }),
-      kpi("Completed", num(d.completedBookingsCount), "Finished jobs", { tone: "ok" }),
-      kpi("Cancelled", num(d.cancelledBookingsCount), "All time"),
+      kpi("Pending payment", num(d.pendingPaymentBookingsCount), "Awaiting customer payment", { tone: d.pendingPaymentBookingsCount ? "warn" : "", ...bk("PENDING_PAYMENT") }),
+      kpi("Confirmed", num(d.confirmedBookingsCount), `${num(d.unassignedBookingsCount)} awaiting dispatch`, { tone: d.unassignedBookingsCount ? "warn" : "", ...bk("CONFIRMED") }),
+      kpi("Active jobs", num(activeJobs), "Assigned, en route, arrived or in progress", linkTo("live")),
+      kpi("Completed", num(d.completedBookingsCount), "Finished jobs", { tone: "ok", ...bk("COMPLETED") }),
+      kpi("Cancelled", num(d.cancelledBookingsCount), "All time", bk("CANCELLED")),
     ]);
     setHtml(document.getElementById("ov-money"), [
-      kpi("Gross booking value", inr(d.grossBookingValuePaise), "Booked value past the payment step"),
-      kpi("Cash collected", inr(d.totalRevenuePaise), "PAID bookings, amount paid", { tone: "ok" }),
-      kpi("Refunded", inr(d.totalRefundedPaise), `${num(d.refundsCount)} refund(s) completed`),
-      kpi("Outstanding payment", cats ? inr(cats.pendingPayment.paise) : num(d.pendingPaymentsCount), cats ? `${num(cats.pendingPayment.count)} booking(s) with payment pending` : "Bookings with payment pending", { tone: "warn" }),
-      kpi("Pass redemptions", inr(d.passRedemptionValuePaise), "Prepaid pass value used"),
-      kpi("Pending payouts", inr(d.pendingPayoutsPaise), `${num(d.pendingPayoutsCount)} payout(s) awaiting settlement`, can("finance:read") ? { action: "navigate", args: ["finance"] } : {}),
+      kpi("Gross booking value", inr(d.grossBookingValuePaise), "Booked value past the payment step", linkTo("finance")),
+      kpi("Cash collected", inr(d.totalRevenuePaise), "PAID bookings, amount paid", { tone: "ok", ...bk("ALL", { paymentStatus: "PAID" }) }),
+      kpi("Refunded", inr(d.totalRefundedPaise), `${num(d.refundsCount)} refund(s) completed`, linkTo("refunds", { refundStatus: "COMPLETED" })),
+      kpi("Outstanding payment", cats ? inr(cats.pendingPayment.paise) : num(d.pendingPaymentsCount), cats ? `${num(cats.pendingPayment.count)} booking(s) with payment pending` : "Bookings with payment pending", { tone: "warn", ...bk("ALL", { paymentStatus: "PENDING" }) }),
+      kpi("Pass redemptions", inr(d.passRedemptionValuePaise), "Prepaid pass value used", bk("ALL", { paymentStatus: "PASS_COVERED" })),
+      kpi("Pending payouts", inr(d.pendingPayoutsPaise), `${num(d.pendingPayoutsCount)} payout(s) awaiting settlement`, linkTo("finance", { payoutStatus: "PENDING" })),
     ]);
+    const pt = (patch) => linkTo("partners", { status: "ALL", duty: "ALL", search: "", ...patch });
     setHtml(document.getElementById("ov-supply"), [
-      kpi("Partners", num(d.totalPartnersCount), "All registration states", { action: "navigate", args: ["partners"] }),
-      kpi("Verified", num(d.partnersCount), "KYC approved"),
+      kpi("Partners", num(d.totalPartnersCount), "All registration states", pt({})),
+      kpi("Verified", num(d.partnersCount), "KYC approved", pt({ status: "APPROVED" })),
       kpi("Online now", num(d.onlinePartnersCount), "Verified and online"),
-      kpi("Available", num(d.availablePartnersCount), "Online without an active job", { tone: "ok" }),
-      kpi("Pending KYC", num(d.pendingKycCount), "Submitted or under review", { tone: d.pendingKycCount ? "warn" : "" }),
-      kpi("Service areas", num(d.areasCount), "Configured cities and areas"),
-      kpi("Live services", `${num(d.activeServicesCount)} / ${num(d.servicesCount)}`, "Bookable / catalogued", { small: true }),
+      kpi("Available", num(d.availablePartnersCount), "Online without an active job", { tone: "ok", ...pt({ duty: "AVAILABLE" }) }),
+      kpi("Pending KYC", num(d.pendingKycCount), "Submitted or under review", { tone: d.pendingKycCount ? "warn" : "", ...pt({}) }),
+      kpi("Service areas", num(d.areasCount), "Configured cities and areas", linkTo("areas")),
+      kpi("Live services", `${num(d.activeServicesCount)} / ${num(d.servicesCount)}`, "Bookable / catalogued", { small: true, ...linkTo("catalogue") }),
     ]);
     setHtml(document.getElementById("ov-pipeline"), bars([
       { label: "Pending payment", value: d.pendingPaymentBookingsCount, tone: "warn" },
@@ -938,6 +1008,18 @@ VIEWS.analytics = {
 
 /* Bookings & dispatch -------------------------------------------------------- */
 const BOOKING_STATUS_OPTIONS = [["ALL", "All statuses"], ["PENDING_PAYMENT", "Pending payment"], ["CONFIRMED", "Confirmed"], ["PARTNER_ASSIGNED", "Assigned"], ["PARTNER_EN_ROUTE", "En route"], ["PARTNER_ARRIVED", "Arrived"], ["IN_PROGRESS", "In progress"], ["COMPLETED", "Completed"], ["CANCELLED", "Cancelled"], ["ASSIGNMENT_FAILED", "Dispatch failed"], ["REFUND_PENDING", "Refund pending"], ["REFUNDED", "Refunded"]];
+/** Statuses in which a booking without a specialist is waiting on dispatch. */
+const DISPATCHABLE = new Set(["CONFIRMED", "ASSIGNMENT_FAILED"]);
+function bookingFiltersActive(s) { return s.status !== "ALL" || s.paymentStatus !== "ALL" || Boolean(s.search); }
+/** Plain-language meaning of each booking paymentStatus, for the booking drawer. */
+const PAYMENT_MEANING = {
+  PAID: "Paid online. The gateway captured the amount shown as paid.",
+  PENDING: "Not paid yet. The customer has not completed checkout.",
+  PASS_COVERED: "Covered by a prepaid visit pass. No gateway payment was taken.",
+  WAIVED: "Waived. No money was collected and it is never counted as revenue.",
+  REFUNDED: "Refunded to the customer.",
+  FAILED: "The payment attempt failed. No money was captured.",
+};
 const PAYMENT_STATUS_OPTIONS = [["ALL", "All payments"], ["PAID", "Paid"], ["PENDING", "Pending"], ["PASS_COVERED", "Pass covered"], ["WAIVED", "Waived"], ["REFUNDED", "Refunded"], ["FAILED", "Failed"]];
 
 VIEWS.bookings = {
@@ -951,7 +1033,8 @@ VIEWS.bookings = {
       <div class="card">
         <div class="toolbar">${searchBox("bookingSearch", s.search, "Search booking ID, customer, phone, building or specialist")}
           ${selectEl("bookingStatus", s.status, BOOKING_STATUS_OPTIONS, "Booking status")}
-          ${selectEl("bookingPayment", s.paymentStatus, PAYMENT_STATUS_OPTIONS, "Payment status")}</div>
+          ${selectEl("bookingPayment", s.paymentStatus, PAYMENT_STATUS_OPTIONS, "Payment status")}
+          ${bookingFiltersActive(s) ? btn("Clear filters", "bookingClear", [], { size: "sm", icon: "x" }) : ""}</div>
         <div id="bk-table">${stateLoading(6)}</div>
       </div>
     </div>`);
@@ -985,12 +1068,14 @@ VIEWS.bookings = {
       { label: "Service", render: (b) => h`<span class="small">${itemsSummary(b.items)}</span>` },
       { label: "Schedule", sort: "scheduledDate", render: (b) => cell(b.scheduledDate || DASH, b.scheduledWindowStart ? `${b.scheduledWindowStart}–${b.scheduledWindowEnd || ""}` : "") },
       { label: "Locality", render: (b) => { const l = localityOf(b.address); return cell(l.main, l.sub); } },
-      { label: "Specialist", render: (b) => b.assignedPartner?.partnerUid ? cell(b.assignedPartner.name || b.assignedPartner.partnerUid, b.assignedPartner.phone || "") : h`<span class="badge" data-tone="warn">Unassigned</span>` },
+      { label: "Specialist", render: (b) => b.assignedPartner?.partnerUid ? cell(b.assignedPartner.name || b.assignedPartner.partnerUid, b.assignedPartner.phone || "") : (DISPATCHABLE.has(b.status) ? h`<span class="badge" data-tone="${b.status === "ASSIGNMENT_FAILED" ? "bad" : "warn"}">Unassigned</span>` : h`<span class="small muted">${DASH}</span>`) },
       { label: "Status", sort: "status", render: (b) => badge(b.status, "booking") },
       { label: "Payment", sort: "paymentStatus", render: (b) => badge(b.paymentStatus, "bookingPayment") },
       { label: "Amount", sort: "totalPaise", align: "right", render: (b) => h`<span class="num strong">${inr(b.totalPaise)}</span>` },
       { label: "Updated", sort: "updatedAt", render: (b) => h`<span class="small muted nowrap" title="${fmtDateTime(b.updatedAt)} IST">${relTime(b.updatedAt)}</span>` },
-    ], rows, { sort, rowAction: "openBooking", rowArg: (b) => b.bookingId, empty: stateEmpty("No bookings match", "Adjust the search or filters.") })}${pager(list.pagination, "bookingPage")}`);
+    ], rows, { sort, rowAction: "openBooking", rowArg: (b) => b.bookingId, empty: bookingFiltersActive(s)
+      ? h`<div class="state">${icon("inbox")}<h3>No bookings match these filters</h3><p>${[s.status !== "ALL" ? label(s.status) : "", s.paymentStatus !== "ALL" ? `payment ${label(s.paymentStatus).toLowerCase()}` : "", s.search ? `“${s.search}”` : ""].filter(Boolean).join(" · ")}</p>${btn("Clear filters", "bookingClear", [], { size: "sm" })}</div>`
+      : stateEmpty("No bookings yet", "Bookings appear here once customers check out.") })}${pager(list.pagination, "bookingPage")}`);
   },
 };
 
@@ -1004,6 +1089,7 @@ async function openBooking(bookingId) {
     const history = (assignment && assignment.statusHistory) || [];
     const body = h`
       <div class="page-actions">${badge(b.status, "booking")} ${badge(b.paymentStatus, "bookingPayment", b.paymentStatus === "WAIVED" ? "Waived (not paid)" : undefined)} ${b.isTestBooking ? h`<span class="badge" data-tone="violet">Test booking</span>` : ""}</div>
+      ${b.paymentStatus ? notice(b.paymentStatus === "PAID" || b.paymentStatus === "PASS_COVERED" ? "info" : b.paymentStatus === "FAILED" ? "bad" : "warn", `Payment: ${label(b.paymentStatus)}.`, PAYMENT_MEANING[b.paymentStatus] || "") : ""}
       ${section("Amounts", h`<div class="lines">
         <div class="line"><span>Subtotal</span><span class="num">${inr(b.subtotalPaise)}</span></div>
         ${b.discountPaise ? h`<div class="line"><span>Discount${b.couponCode ? ` (${b.couponCode})` : ""}</span><span class="num">−${inr(b.discountPaise)}</span></div>` : ""}
@@ -1015,7 +1101,7 @@ async function openBooking(bookingId) {
       ${section("Customer & doorstep", kv([
         ["Customer", b.address?.contactName || b.customerUid],
         ["Phone", b.address?.contactPhone],
-        ["Customer ID", h`<span class="mono">${b.customerUid}</span>`],
+        ["Customer ID", b.customerUid ? h`<span class="mono">${b.customerUid}</span> ${canView("customers") ? h`<button type="button" class="link-btn" ${act("openCustomer", b.customerUid)}>Open customer</button>` : ""}` : null],
         ["Address", addressLine(b.address)],
         ["Instructions", b.address?.serviceInstructions || b.address?.gateInstructions],
         ["Schedule", `${b.scheduledDate || DASH}${b.scheduledWindowStart ? ` · ${b.scheduledWindowStart}–${b.scheduledWindowEnd || ""}` : ""}`],
@@ -1023,13 +1109,13 @@ async function openBooking(bookingId) {
       ]))}
       ${section("Services", h`<div class="lines">${(b.items || []).map((i) => h`<div class="line"><span>${i.serviceName || i.serviceId}${i.taskOptionName ? h` <span class="muted">· ${i.taskOptionName}</span>` : ""} ×${i.qty || 1}</span><span class="num">${inr(i.totalPaise)}</span></div>`)}${(b.extensions || []).map((x) => h`<div class="line"><span>Extension +${x.durationMinutes} min <span class="muted">(${label(x.status)}, ${label(x.paymentStatus)})</span></span><span class="num">${inr(x.totalAdditionalPaise)}</span></div>`)}</div>`)}
       ${section("Specialist", ap ? kv([
-        ["Name", ap.name], ["Phone", ap.phone], ["Partner ID", h`<span class="mono">${ap.partnerUid}</span>`],
+        ["Name", ap.name], ["Phone", ap.phone], ["Partner ID", h`<span class="mono">${ap.partnerUid}</span> ${canView("partners") ? h`<button type="button" class="link-btn" ${act("openPartner", ap.partnerUid)}>Open partner</button>` : ""}`],
         ["Rating", isNum(res.data.partnerRating) ? `${Number(res.data.partnerRating).toFixed(1)} / 5 from ${num(res.data.partnerReviewCount)} review(s)` : "No ratings yet"],
         ["Live location", loc ? h`${Number(loc.latitude).toFixed(5)}, ${Number(loc.longitude).toFixed(5)} <span class="muted">· ${loc.updatedAt ? `updated ${relTime(loc.updatedAt)}` : "time unknown"}</span>` : "Not shared"],
         ["ETA", isNum(b.estimatedArrivalMinutes) ? `${b.estimatedArrivalMinutes} min (server estimate)` : null],
         ["Started", b.startedAt ? fmtDateTime(b.startedAt) : null], ["Completed", b.completedAt ? fmtDateTime(b.completedAt) : null],
       ]) : h`<p class="muted">No specialist assigned.</p>`)}
-      ${section("Assignment history", history.length ? h`<ol class="timeline">${history.slice().reverse().map((e) => h`<li><div><div class="strong">${label(e.status)}</div><div class="small muted">${fmtDateTime(e.changedAt)} · ${e.changedBy || "system"}</div>${e.note ? h`<div class="small">${e.note}</div>` : ""}</div></li>`)}</ol>` : h`<p class="muted">No assignment recorded.</p>`)}
+      ${section("Dispatch history", history.length ? h`<ol class="timeline">${history.slice().reverse().map((e) => h`<li><div><div class="strong">${label(e.status)}</div><div class="small muted">${fmtDateTime(e.changedAt)} · ${e.changedBy || "system"}</div>${e.note ? h`<div class="small">${e.note}</div>` : ""}</div></li>`)}</ol>` : h`<p class="muted">No assignment recorded.</p>`)}
       ${section("Payment record", payment ? kv([
         ["Gateway status", badge(payment.status, "payment")], ["Refund", badge(payment.refundStatus || "NONE", "refund")],
         ["Amount", inr(payment.amountPaise)], ["Order ID", h`<span class="mono">${payment.providerOrderId}</span>`],
@@ -1217,6 +1303,140 @@ VIEWS.live = {
   },
 };
 
+/* Safety incidents ------------------------------------------------------------
+ * SOS reports from the customer and worker apps. Response targets, escalation and the timeline are
+ * computed by the server; the console shows them and records acknowledge / assign / resolve. */
+const SEVERITY_TONES = { P0: "bad", P1: "warn", P2: "info" };
+function incidentClosed(i) { return i.status === "RESOLVED" || i.status === "FALSE_ALARM"; }
+function incidentResponse(i) {
+  if (i.status === "REPORTED") {
+    return i.isEscalated
+      ? h`<span class="badge" data-tone="bad">Overdue</span><div class="cell-sub">${relTime(i.triggeredAt)} · target ${num(Math.round((i.targetResponseSeconds || 300) / 60))} min</div>`
+      : h`<span class="badge" data-tone="warn">${num(Math.ceil((Number(i.targetRemainingSeconds) || 0) / 60))} min left</span><div class="cell-sub">to acknowledge</div>`;
+  }
+  if (i.acknowledgedAt) return h`<span class="small">Acknowledged ${relTime(i.acknowledgedAt)}</span><div class="cell-sub">${i.acknowledgedBy || ""}</div>`;
+  return h`<span class="small muted">${DASH}</span>`;
+}
+VIEWS.safety = {
+  pollMs: 15000,
+  state: { status: "REPORTED", page: 1 },
+  mount(el) {
+    setHtml(el, h`<div class="view">
+      <div class="page-head"><div><p>SOS and safety reports, refreshed every 15 s. Acknowledge a new report within its response target, assign an owner, and close it with notes. Every step is recorded in the incident timeline and the audit log.</p></div><div class="page-actions"><span class="sync-note" data-sync-note>Loading…</span></div></div>
+      <div class="kpis" id="sf-kpis">${kpiSkeletons(3)}</div>
+      <div class="card">${cardHead("Incidents", "", seg("incidentFilter", this.state.status, [["REPORTED", "Needs response"], ["ACKNOWLEDGED", "Acknowledged"], ["INVESTIGATING", "Investigating"], ["RESOLVED", "Resolved"], ["FALSE_ALARM", "False alarm"], ["ALL", "All"]]))}<div id="sf-table">${stateLoading(4)}</div></div></div>`);
+  },
+  showError: viewErrorHandler(["sf-kpis", "sf-table"]),
+  async load({ seq }) {
+    const s = this.state;
+    const r = await GET("/v1/admin/safety/incidents" + qs({ status: s.status, page: s.page, limit: 25 }));
+    if (!current(seq)) return;
+    const t = r.telemetry || {};
+    const rows = r.data || [];
+    if (s.status === "REPORTED") setNavCount("safety", Number((r.pagination || {}).total) || 0);
+    setHtml(document.getElementById("sf-kpis"), [
+      kpi("Unacknowledged P0", num(t.unacknowledgedP0Count), "Highest severity, no operator yet", { tone: t.unacknowledgedP0Count ? "bad" : "ok", action: "incidentFilter", args: ["REPORTED"] }),
+      kpi("Past response target", num(t.escalatedCount), `Not acknowledged within ${num(Math.round((t.targetResponseSeconds || 300) / 60))} min`, { tone: t.escalatedCount ? "bad" : "ok", action: "incidentFilter", args: ["REPORTED"] }),
+      kpi("In this list", num((r.pagination || {}).total), s.status === "ALL" ? "All incidents" : label(s.status)),
+    ]);
+    setHtml(document.getElementById("sf-table"), h`${table([
+      { label: "Incident", render: (i) => cell(i.incidentId, `${fmtDateTime(i.triggeredAt)} · ${relTime(i.triggeredAt)}`, true) },
+      { label: "Severity", render: (i) => h`<span class="badge" data-tone="${SEVERITY_TONES[i.severity] || "neutral"}">${i.severity || DASH}</span>` },
+      { label: "Status", render: (i) => badge(i.status, "incident") },
+      { label: "Response", render: (i) => incidentResponse(i) },
+      { label: "Booking", render: (i) => i.bookingId ? h`<span class="mono small">${i.bookingId}</span>` : h`<span class="small muted">None</span>` },
+      { label: "Reported by", render: (i) => cell(label(i.reporterRole), label(i.source)) },
+      { label: "Owner", render: (i) => h`<span class="small">${i.assignedOperator || DASH}</span>` },
+    ], rows, { rowAction: "openIncident", rowArg: (i) => i.incidentId, empty: stateEmpty(s.status === "REPORTED" ? "No incidents waiting for a response" : "No incidents for this filter", s.status === "REPORTED" ? "New SOS reports appear here within 15 seconds." : "") })}${pager(r.pagination, "incidentPage")}`);
+  },
+};
+async function openIncident(incidentId) {
+  const token = openDrawer(`Incident ${incidentId}`, "Loading…");
+  try {
+    const r = await GET(`/v1/admin/safety/incidents/${enc(incidentId)}`);
+    const i = r.data || {};
+    const b = i.booking || null;
+    const loc = i.location && isNum(i.location.latitude) ? i.location : null;
+    const timeline = Array.isArray(i.timeline) ? i.timeline : [];
+    const body = h`
+      <div class="page-actions"><span class="badge" data-tone="${SEVERITY_TONES[i.severity] || "neutral"}">${i.severity || DASH}</span> ${badge(i.status, "incident")} ${i.isEscalated ? h`<span class="badge" data-tone="bad">Past response target</span>` : ""}</div>
+      ${i.isEscalated ? notice("bad", "Not acknowledged within the response target.", `Reported ${relTime(i.triggeredAt)}. Acknowledge it now and contact the reporter.`) : ""}
+      ${section("Report", kv([
+        ["Reported", `${fmtDateTime(i.triggeredAt)} IST · ${relTime(i.triggeredAt)}`],
+        ["Reporter", `${label(i.reporterRole)}${i.reporterUid ? ` · ${i.reporterUid}` : ""}`],
+        ["Source", label(i.source)],
+        ["Emergency number shown", i.dialerTarget],
+        ["Location", loc ? `${Number(loc.latitude).toFixed(5)}, ${Number(loc.longitude).toFixed(5)}${isNum(loc.accuracyMetres) ? ` (±${Math.round(loc.accuracyMetres)} m)` : ""}` : (i.telemetryMissing ? "Not shared by the device" : null)],
+        ["Owner", i.assignedOperator],
+        ["Acknowledged", i.acknowledgedAt ? `${fmtDateTime(i.acknowledgedAt)} by ${i.acknowledgedBy || DASH}` : "Not yet"],
+        ["Resolution", i.resolvedAt ? `${label(i.status)} ${fmtDateTime(i.resolvedAt)} by ${i.resolvedBy || DASH}` : null],
+        ["Resolution notes", i.resolutionNotes],
+      ]))}
+      ${section("People", kv([
+        ["Customer", i.customer ? `${i.customer.displayName || DASH}${i.customer.phone ? ` · ${i.customer.phone}` : ""}` : null],
+        ["Specialist", i.partner ? `${i.partner.fullName || DASH}${i.partner.phone ? ` · ${i.partner.phone}` : ""}` : null],
+      ]))}
+      ${section("Booking", b ? h`${kv([["Booking", h`<span class="mono">${b.bookingId}</span>`], ["Status", badge(b.status, "booking")], ["Address", addressLine(b.address)], ["Schedule", `${b.scheduledDate || DASH}${b.scheduledWindowStart ? ` · ${b.scheduledWindowStart}–${b.scheduledWindowEnd || ""}` : ""}`]])}${canView("bookings") ? h`<div class="page-actions">${btn("Open booking", "openBooking", [b.bookingId], { size: "sm" })}</div>` : ""}` : h`<p class="muted">${i.bookingId ? `Booking ${i.bookingId} was not found.` : "Not linked to a booking."}</p>`)}
+      ${section("Timeline", timeline.length ? h`<ol class="timeline">${timeline.slice().reverse().map((e) => h`<li><div><div class="strong">${label(e.action)}</div><div class="small muted">${fmtDateTime(e.timestamp)} · ${e.performedBy || "system"}</div>${e.notes ? h`<div class="small">${e.notes}</div>` : ""}</div></li>`)}</ol>` : h`<p class="muted">No timeline entries.</p>`)}`;
+    const id = i.incidentId || incidentId;
+    const foot = incidentClosed(i) ? h`<span class="small muted">This incident is closed as ${label(i.status).toLowerCase()}.</span>` : h`
+      ${i.status === "REPORTED" ? btn("Acknowledge", "incidentAcknowledge", [id], { tone: "primary", perm: "support:write" }) : ""}
+      ${btn(i.assignedOperator ? "Reassign" : "Assign owner", "incidentAssign", [id, i.assignedOperator || ""], { perm: "support:write" })}
+      <span class="spacer"></span>
+      ${btn("Close incident", "incidentResolve", [id], { tone: "danger", perm: "support:write" })}`;
+    updateDrawer(token, body, foot, `Reported ${fmtDateTime(i.triggeredAt)} IST`);
+  } catch (err) {
+    updateDrawer(token, stateError(err), null, "");
+  }
+}
+function afterIncidentMutation(incidentId) {
+  if (router.view === VIEWS.safety || router.view === VIEWS.overview) load(router.view, { silent: true });
+  if (document.querySelector("#overlay-root .drawer")) openIncident(incidentId);
+}
+function incidentAcknowledge(incidentId) {
+  confirmAction({
+    title: `Acknowledge ${incidentId}`,
+    message: "Confirms an operator has seen this report and is responding. The reporter's app is not changed.",
+    confirmLabel: "Acknowledge",
+    reason: { label: "Note (optional)", placeholder: "e.g. Called the customer; they are safe" },
+    onConfirm: async (v) => {
+      await POST(`/v1/admin/safety/incidents/${enc(incidentId)}/acknowledge`, { notes: v.reason || "" });
+      toast(`${incidentId} acknowledged.`);
+      afterIncidentMutation(incidentId);
+    },
+  });
+}
+function incidentAssign(incidentId, currentOwner) {
+  openDialog({
+    title: `Assign ${incidentId}`,
+    submitLabel: "Assign",
+    body: h`<p class="small muted">Assigning moves the incident to <strong>Investigating</strong>.</p>
+      ${field("Owner", inputEl("assignedOperator", currentOwner, { placeholder: "Name or email of the responsible operator", required: true }))}
+      ${field("Note", h`<textarea class="textarea" name="notes" maxlength="500"></textarea>`)}`,
+    onSubmit: async (v) => {
+      if (!v.assignedOperator) throw invalid("Enter who owns this incident.");
+      await POST(`/v1/admin/safety/incidents/${enc(incidentId)}/assign`, { assignedOperator: v.assignedOperator, notes: v.notes });
+      toast(`${incidentId} assigned to ${v.assignedOperator}.`);
+      afterIncidentMutation(incidentId);
+    },
+  });
+}
+function incidentResolve(incidentId) {
+  openDialog({
+    title: `Close ${incidentId}`,
+    submitLabel: "Close incident",
+    tone: "danger",
+    body: h`${field("Outcome", selectField("outcome", "RESOLVED", [["RESOLVED", "Resolved"], ["FALSE_ALARM", "False alarm"]]))}
+      ${field("Resolution notes (required)", h`<textarea class="textarea" name="notes" maxlength="1000" placeholder="What happened and what was done"></textarea>`, "At least 5 characters. Closed incidents cannot be reopened here.")}`,
+    onSubmit: async (v) => {
+      if (!v.notes || v.notes.length < 5) throw invalid("Resolution notes must be at least 5 characters.");
+      await POST(`/v1/admin/safety/incidents/${enc(incidentId)}/resolve`, { outcome: v.outcome, notes: v.notes });
+      toast(`${incidentId} closed as ${label(v.outcome).toLowerCase()}.`);
+      afterIncidentMutation(incidentId);
+    },
+  });
+}
+
 /* Customers ----------------------------------------------------------------- */
 VIEWS.customers = {
   state: { search: "", page: 1 },
@@ -1276,18 +1496,33 @@ VIEWS.partners = {
     setHtml(el, h`<div class="view">
       <div class="page-head"><div><p>Specialist roster with live duty state, KYC status, measured ratings and pending payouts. Bank and identity numbers are masked by the server.</p></div>
         <div class="page-actions"><span class="sync-note" data-sync-note>Loading…</span>${btn("Onboard partner", "partnerOnboard", [], { tone: "primary", perm: "partners:write" })}</div></div>
+      <div class="kpi-section"><h2>Verification queue</h2><div class="kpis" id="pt-queue">${kpiSkeletons(4)}</div></div>
       <div class="card"><div class="toolbar">${searchBox("partnerSearch", s.search, "Search name, phone, service or ID")}
         ${selectEl("partnerStatus", s.status, PARTNER_STATUS_OPTIONS, "Verification status")}
-        ${seg("partnerDuty", s.duty, [["ALL", "All"], ["AVAILABLE", "Available"], ["BUSY", "Busy"], ["OFFLINE", "Offline"]])}</div>
+        ${seg("partnerDuty", s.duty, [["ALL", "All"], ["AVAILABLE", "Available"], ["BUSY", "Busy"], ["OFFLINE", "Offline"]])}
+        ${s.status !== "ALL" || s.duty !== "ALL" || s.search ? btn("Clear filters", "partnerClear", [], { size: "sm", icon: "x" }) : ""}</div>
         <div id="pt-table">${stateLoading(6)}</div></div></div>`);
   },
-  showError: viewErrorHandler(["pt-table"]),
+  showError: viewErrorHandler(["pt-table", "pt-queue"]),
   async load({ seq }) {
     const s = this.state;
-    const res = await GET("/v1/admin/partners" + qs({ search: s.search, status: s.status, dutyStatus: s.duty, page: s.page, limit: 25 }));
+    // Queue counts come from the server's own filter (pagination.total), one bounded request each.
+    const count = (status, dutyStatus) => attempt(GET("/v1/admin/partners" + qs({ status, dutyStatus, limit: 1 })));
+    const [res, submitted, review, info, available] = await Promise.all([
+      GET("/v1/admin/partners" + qs({ search: s.search, status: s.status, dutyStatus: s.duty, page: s.page, limit: 25 })),
+      count("SUBMITTED"), count("UNDER_REVIEW"), count("ADDITIONAL_INFO_REQUIRED"), count("APPROVED", "AVAILABLE"),
+    ]);
     if (!current(seq)) return;
+    const total = (r) => (r.ok ? (r.data.pagination || {}).total : null);
+    const q = (title, r, hint, patch, tone) => kpi(title, num(total(r)), hint, { tone: total(r) ? tone : "", action: "partnerQueue", args: [patch.status, patch.duty || "ALL"] });
+    setHtml(document.getElementById("pt-queue"), [
+      q("Submitted", submitted, "Applications waiting for a first review", { status: "SUBMITTED" }, "warn"),
+      q("Under review", review, "Documents being checked", { status: "UNDER_REVIEW" }, "warn"),
+      q("Info required", info, "Waiting on the partner", { status: "ADDITIONAL_INFO_REQUIRED" }, "info"),
+      q("Available now", available, "Approved, online, no active job", { status: "APPROVED", duty: "AVAILABLE" }, "ok"),
+    ]);
     setHtml(document.getElementById("pt-table"), h`${table([
-      { label: "Partner", render: (p) => cell(p.fullName, p.uid) },
+      { label: "Partner", render: (p) => h`${cell(p.fullName, p.uid)}${p.isDemoAccount ? h`<span class="badge" data-tone="warn" title="Seeded demo account, not a real specialist">DEMO</span>` : ""}` },
       { label: "Phone", render: (p) => h`<span class="mono">${p.phone || DASH}</span>` },
       { label: "Service", render: (p) => h`<span class="small">${label(p.primaryService)}</span>` },
       { label: "Duty", render: (p) => h`${badge(p.dutyState, "duty")}${p.activeAssignment ? h`<div class="cell-sub mono">${p.activeAssignment.bookingId} · ${label(p.activeAssignment.status)}</div>` : ""}` },
@@ -1295,7 +1530,9 @@ VIEWS.partners = {
       { label: "Rating", render: (p) => isNum(p.rating) ? h`<span class="num">${Number(p.rating).toFixed(1)}★</span><div class="cell-sub">${num(p.reviewCount)} review(s)</div>` : h`<span class="small muted">No ratings</span>` },
       { label: "Pending payout", align: "right", render: (p) => h`<span class="num">${inr(p.pendingPayoutPaise)}</span>` },
       { label: "Dispatchable", render: (p) => p.eligibility && p.eligibility.isEligible ? h`<span class="badge" data-tone="ok">Yes</span>` : h`<span class="small muted">${label((p.eligibility && p.eligibility.reason) || "No")}</span>` },
-    ], res.data || [], { rowAction: "openPartner", rowArg: (p) => p.uid, empty: stateEmpty("No partners match", "Adjust the filters.") })}${pager(res.pagination, "partnerPage")}`);
+    ], res.data || [], { rowAction: "openPartner", rowArg: (p) => p.uid, empty: s.status !== "ALL" || s.duty !== "ALL" || s.search
+      ? h`<div class="state">${icon("inbox")}<h3>No partners match these filters</h3>${btn("Clear filters", "partnerClear", [], { size: "sm" })}</div>`
+      : stateEmpty("No partners yet", "Onboard a partner to start building supply.") })}${pager(res.pagination, "partnerPage")}`);
   },
 };
 async function openPartner(uid) {
@@ -1307,7 +1544,8 @@ async function openPartner(uid) {
     const docs = kyc.documents || [];
     const bg = kyc.backgroundCheck || {};
     const body = h`
-      <div class="page-actions">${badge(p.verificationStatus, "partner")} ${p.isOnline ? h`<span class="badge" data-tone="ok">Online</span>` : h`<span class="badge">Offline</span>`}</div>
+      <div class="page-actions">${badge(p.verificationStatus, "partner")} ${p.isOnline ? h`<span class="badge" data-tone="ok">Online</span>` : h`<span class="badge">Offline</span>`} ${p.isDemoAccount ? h`<span class="badge" data-tone="warn">DEMO</span>` : ""}</div>
+      ${p.isDemoAccount ? notice("warn", "Demo account.", "Seeded for testing (isDemoAccount). It is not a real specialist; do not count it as supply.") : ""}
       ${section("Profile", kv([
         ["Name", p.fullName], ["Phone", p.phone], ["Partner ID", h`<span class="mono">${p.uid}</span>`],
         ["Primary service", label(p.primaryService)], ["Skills", (p.skills || []).join(", ")],
@@ -2401,15 +2639,16 @@ VIEWS.finance = {
       k("completedServiceValue", "Completed service value"), k("workerEarnings", "Worker earnings"), k("platformCommission", "Platform commission", isNum((c.platformCommission || {}).paise) && c.platformCommission.paise < 0 ? "bad" : "brand"),
       k("payoutsSettled", "Payouts settled", "ok"), k("outstandingPayouts", "Outstanding payouts", "warn"),
     ]);
-    setHtml(document.getElementById("fn-payments"), h`${table([
+    const flaggedHere = (pays.data || []).filter(paymentNeedsTriage).length;
+    setHtml(document.getElementById("fn-payments"), h`${flaggedHere ? h`<div class="card-body">${notice("bad", `${num(flaggedHere)} payment(s) on this page are flagged for reconciliation triage.`, "The server could not bind these captures cleanly (for example a possible double charge, or money received for a booking that is no longer payable). Check the gateway dashboard, then refund or reconcile from the booking.")}</div>` : ""}${table([
       { label: "Booking", render: (p) => cell(p.bookingId, fmtDateTime(p.createdAt), true) },
       { label: "Customer", render: (p) => h`<span class="mono small">${p.customerUid}</span>` },
       { label: "Gateway IDs", render: (p) => h`<div class="mono small">${p.providerPaymentId || p.gatewayPaymentId || DASH}</div><div class="cell-sub mono">${p.providerOrderId || ""}</div>` },
-      { label: "Status", render: (p) => badge(p.status, "payment") },
+      { label: "Status", render: (p) => h`${badge(p.status, "payment")}${triageBadge(p)}` },
       { label: "Refund", render: (p) => p.refundStatus && p.refundStatus !== "NONE" ? badge(p.refundStatus, "refund") : h`<span class="small muted">${DASH}</span>` },
       { label: "Amount", align: "right", render: (p) => h`<span class="num strong">${inr2(p.amountPaise)}</span>` },
       { label: "", align: "right", render: (p) => p.status === "CAPTURED" && !["PROCESSING", "COMPLETED"].includes(p.refundStatus) ? btn("Refund", "bookingRefund", [p.bookingId, p.amountPaise], { size: "sm", tone: "danger", perm: "finance:refund" }) : "" },
-    ], pays.data || [], { empty: stateEmpty("No payments for this filter", "") })}${pager({ page: s.payPage, limit, total: pays.total || 0 }, "payPage")}`);
+    ], pays.data || [], { rowAction: canView("bookings") ? "openBooking" : null, rowArg: (p) => p.bookingId, empty: stateEmpty("No payments for this filter", "") })}${pager({ page: s.payPage, limit, total: pays.total || 0 }, "payPage")}`);
     setHtml(document.getElementById("fn-payouts"), h`${table([
       { label: "Payout", render: (p) => cell(p.payoutId, `${fmtDate(p.periodStart)} – ${fmtDate(p.periodEnd)}`, true) },
       { label: "Specialist", render: (p) => cell(p.partnerName || p.partnerUid, p.partnerUid) },
@@ -2475,7 +2714,7 @@ VIEWS.refunds = {
     ]);
     setHtml(document.getElementById("rf-table"), h`${table([
       { label: "Booking", render: (p) => cell(p.bookingId, `Paid ${fmtDateTime(p.createdAt)}`, true) },
-      { label: "Payment", render: (p) => badge(p.status, "payment") },
+      { label: "Payment", render: (p) => h`${badge(p.status, "payment")}${triageBadge(p)}` },
       { label: "Refund", render: (p) => badge(p.refundStatus, "refund") },
       { label: "Refund ID", render: (p) => h`<span class="mono small">${p.refundId || DASH}</span>${p.refundId && /^rfnd_sim_/.test(p.refundId) ? h`<div class="cell-sub">Simulated (test mode)</div>` : ""}` },
       { label: "Reason", render: (p) => h`<span class="small">${p.refundReason || DASH}</span>` },
@@ -3024,6 +3263,7 @@ document.addEventListener("click", (event) => {
 const ACTIONS = Object.freeze({
   // Shell
   navigate: (_el, id) => navigate(id),
+  goTo: (_el, id, patch) => goTo(id, patch),
   refreshView: () => refreshView(),
   closeOverlay: () => closeOverlay(),
   closeDialog: () => closeDialog(),
@@ -3038,6 +3278,7 @@ const ACTIONS = Object.freeze({
   bookingStatus: (_el, status) => setState(VIEWS.bookings, { status, page: 1 }),
   bookingSort: (_el, key) => { const s = VIEWS.bookings.state; setState(VIEWS.bookings, { sortBy: key, sortOrder: s.sortBy === key && s.sortOrder === "desc" ? "asc" : "desc", page: 1 }); },
   bookingPage: (_el, page) => setState(VIEWS.bookings, { page }),
+  bookingClear: () => setState(VIEWS.bookings, { status: "ALL", paymentStatus: "ALL", search: "", page: 1 }),
   bookingAutoAssign: (_el, id) => bookingAutoAssign(id),
   bookingAssign: (_el, id) => bookingAssign(id),
   bookingRelease: (_el, id) => bookingRelease(id),
@@ -3053,10 +3294,19 @@ const ACTIONS = Object.freeze({
   openPartner: (_el, uid) => openPartner(uid),
   partnerDuty: (_el, duty) => setState(VIEWS.partners, { duty, page: 1 }),
   partnerPage: (_el, page) => setState(VIEWS.partners, { page }),
+  partnerClear: () => setState(VIEWS.partners, { status: "ALL", duty: "ALL", search: "", page: 1 }),
+  partnerQueue: (_el, status, duty) => setState(VIEWS.partners, { status, duty, search: "", page: 1 }),
   partnerOnboard: () => partnerOnboard(),
   partnerTransition: (_el, uid, from, transitions) => partnerTransition(uid, from, transitions),
   partnerDoc: (_el, uid, type, status) => partnerDoc(uid, type, status),
   partnerBank: (_el, uid, status) => partnerBank(uid, status),
+  // Safety
+  openIncident: (_el, id) => openIncident(id),
+  incidentFilter: (_el, status) => setState(VIEWS.safety, { status, page: 1 }),
+  incidentPage: (_el, page) => setState(VIEWS.safety, { page }),
+  incidentAcknowledge: (_el, id) => incidentAcknowledge(id),
+  incidentAssign: (_el, id, owner) => incidentAssign(id, owner),
+  incidentResolve: (_el, id) => incidentResolve(id),
   // Support
   ticketFilter: (_el, status) => setState(VIEWS.support, { status }),
   ticketTriage: (_el, id, status, note, bookingId) => ticketTriage(id, status, note, bookingId),
