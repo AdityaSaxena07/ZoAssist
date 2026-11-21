@@ -405,8 +405,16 @@ export const api = {
   patch: <T>(path: string, body: unknown, token?: string) =>
     request<T>(path, { method: "PATCH", body: JSON.stringify(body), ...(token ? { token } : {}) }),
 
-  delete: <T>(path: string, token?: string) =>
-    request<T>(path, { method: "DELETE", ...(token ? { token } : {}) }),
+  delete: <T>(path: string, bodyOrToken?: unknown, token?: string) => {
+    if (typeof bodyOrToken === "string") {
+      return request<T>(path, { method: "DELETE", token: bodyOrToken });
+    }
+    return request<T>(path, {
+      method: "DELETE",
+      ...(bodyOrToken !== undefined ? { body: JSON.stringify(bodyOrToken) } : {}),
+      ...(token ? { token } : {}),
+    });
+  },
 };
 
 import {
@@ -889,25 +897,20 @@ export const userApi = {
   registerDeviceToken: (payload: { token: string; platform?: "ios" | "android" | "web" }, token: string) =>
     api.post<{ data: { success: boolean; token: string } }>("/user/device-token", payload, token),
   removeDeviceToken: (payload: { token: string }, token: string) =>
-    api.delete<{ data: { success: boolean } }>("/user/device-token", token),
+    api.delete<{ data: { success: boolean } }>(
+      `/user/device-token?token=${encodeURIComponent(payload.token)}`,
+      payload,
+      token,
+    ),
   getNotifications: (options?: { limit?: number; skip?: number }, token?: string) => {
     const params = new URLSearchParams();
     if (options?.limit) params.set("limit", String(options.limit));
     if (options?.skip) params.set("skip", String(options.skip));
     const qs = params.toString();
-    return api.get<{
-      data: Array<{
-        id: string;
-        recipientUid: string;
-        type: string;
-        title: string;
-        body: string;
-        data?: Record<string, any>;
-        read: boolean;
-        createdAt: string;
-      }>;
-      meta: { unreadCount: number; total: number; limit: number; skip: number };
-    }>(`/user/notifications${qs ? `?${qs}` : ""}`, token);
+    return api.get<import("@zoassist/shared").NotificationsFeedResponse>(
+      `/user/notifications${qs ? `?${qs}` : ""}`,
+      token,
+    );
   },
   markNotificationRead: (notificationId: string, token: string) =>
     api.patch<{ data: { id: string; read: boolean } }>(`/user/notifications/${notificationId}/read`, {}, token),

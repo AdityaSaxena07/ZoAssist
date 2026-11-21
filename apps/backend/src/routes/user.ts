@@ -36,15 +36,17 @@ async function handleGetProfile(req: AuthRequest, res: Response): Promise<void> 
 userRouter.get("/", requireAuth, handleGetProfile);
 userRouter.get("/profile", requireAuth, handleGetProfile);
 
-const notifPrefSchema = z.object({
-  bookingUpdates: z.boolean().optional(),
-  promotions: z.boolean().optional(),
-  reminders: z.boolean().optional(),
-  push: z.boolean().optional(),
-  sms: z.boolean().optional(),
-  whatsapp: z.boolean().optional(),
-  email: z.boolean().optional(),
-});
+const notifPrefSchema = z
+  .object({
+    bookingUpdates: z.boolean().optional(),
+    promotions: z.boolean().optional(),
+    reminders: z.boolean().optional(),
+    push: z.boolean().optional(),
+    sms: z.boolean().optional(),
+    whatsapp: z.boolean().optional(),
+    email: z.boolean().optional(),
+  })
+  .strict();
 
 const profileUpdateSchema = z.object({
   displayName: z.string().min(1).max(80).optional(),
@@ -205,17 +207,25 @@ export async function createInAppNotification(params: {
   title: string;
   body: string;
   data?: Record<string, unknown>;
+  id?: string;
 }): Promise<INotification> {
   await connectMongo();
-  return Notification.create({
-    id: `NOTIF-${randomUUID().replace(/-/g, "").toUpperCase().slice(0, 12)}`,
+  const id = params.id ?? `NOTIF-${randomUUID().replace(/-/g, "").toUpperCase().slice(0, 12)}`;
+  const doc = {
+    id,
     recipientUid: params.recipientUid,
     type: params.type,
     title: params.title,
     body: params.body,
     data: params.data ?? {},
     read: false,
-  });
+  };
+  const notification = await Notification.findOneAndUpdate(
+    { id },
+    { $setOnInsert: doc },
+    { upsert: true, returnDocument: "after" },
+  );
+  return notification!;
 }
 
 userRouter.put("/notifications/preferences", requireAuth, async (req: AuthRequest, res: Response): Promise<void> => {
@@ -241,10 +251,12 @@ userRouter.put("/notifications/preferences", requireAuth, async (req: AuthReques
   res.json({ data: profile.notificationPreferences });
 });
 
-const deviceTokenSchema = z.object({
-  token: z.string().min(5).max(500),
-  platform: z.enum(["ios", "android", "web"]).optional(),
-});
+const deviceTokenSchema = z
+  .object({
+    token: z.string().min(5).max(500),
+    platform: z.enum(["ios", "android", "web"]).optional(),
+  })
+  .strict();
 
 userRouter.post("/device-token", requireAuth, async (req: AuthRequest, res: Response): Promise<void> => {
   const parsed = deviceTokenSchema.safeParse(req.body);
@@ -253,6 +265,11 @@ userRouter.post("/device-token", requireAuth, async (req: AuthRequest, res: Resp
     return;
   }
   await connectMongo();
+  // Disassociate device token from any previous user account on this physical device
+  await UserProfile.updateMany(
+    { uid: { $ne: req.user!.uid }, fcmTokens: parsed.data.token },
+    { $pull: { fcmTokens: parsed.data.token } },
+  );
   await UserProfile.updateOne(
     { uid: req.user!.uid },
     { $addToSet: { fcmTokens: parsed.data.token } },
@@ -261,7 +278,8 @@ userRouter.post("/device-token", requireAuth, async (req: AuthRequest, res: Resp
 });
 
 userRouter.delete("/device-token", requireAuth, async (req: AuthRequest, res: Response): Promise<void> => {
-  const parsed = deviceTokenSchema.safeParse(req.body);
+  const tokenCandidate = req.body?.token || req.query?.token;
+  const parsed = z.string().min(5).max(500).safeParse(tokenCandidate);
   if (!parsed.success) {
     res.status(400).json({ error: "Invalid device token payload.", details: parsed.error.flatten() });
     return;
@@ -269,21 +287,30 @@ userRouter.delete("/device-token", requireAuth, async (req: AuthRequest, res: Re
   await connectMongo();
   await UserProfile.updateOne(
     { uid: req.user!.uid },
-    { $pull: { fcmTokens: parsed.data.token } },
+    { $pull: { fcmTokens: parsed.data } },
   );
   res.json({ data: { success: true } });
 });
 
 // ─── In-app Notifications Feed ───────────────────────────────────────────────
 
-userRouter.get("/notifications", requireAuth, async (req: AuthRequest, res: Response): Promise<void> => {
-  await connectMongo();
-  const limit = Math.min(Number(req.query.limit) || 20, 50);
-  const skip = Math.max(Number(req.query.skip) || 0, 0);
+const notificationPaginationSchema = z.object({
+  limit: z.coerce.number().int().min(1).max(50).default(20),
+  skip: z.coerce.number().int().min(0).default(0),
+});
 
+userRouter.get("/notifications", requireAuth, async (req: AuthRequest, res: Response): Promise<void> => {
+  const parsedQuery = notificationPaginationSchema.safeParse(req.query);
+  if (!parsedQuery.success) {
+    res.status(400).json({ error: "Invalid pagination parameters.", details: parsedQuery.error.flatten() });
+    return;
+  }
+  const { limit, skip } = parsedQuery.data;
+
+  await connectMongo();
   const [notifications, unreadCount, total] = await Promise.all([
     Notification.find({ recipientUid: req.user!.uid })
-      .sort({ createdAt: -1, _id: -1 })
+      .sort({ createdAt: -1 })
       .skip(skip)
       .limit(limit)
       .lean(),

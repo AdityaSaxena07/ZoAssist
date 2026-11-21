@@ -321,6 +321,41 @@ export interface NotificationPreferences {
   email: boolean;
 }
 
+export type InAppNotificationType =
+  | "BOOKING_CONFIRMED"
+  | "PARTNER_ASSIGNED"
+  | "PARTNER_EN_ROUTE"
+  | "PARTNER_ARRIVED"
+  | "JOB_STARTED"
+  | "JOB_COMPLETED"
+  | "BOOKING_CANCELLED"
+  | "REFUND_PROCESSED"
+  | "SAFETY_ALERT"
+  | "PROMOTION"
+  | "SYSTEM";
+
+export interface InAppNotification {
+  id: string;
+  recipientUid: string;
+  type: InAppNotificationType;
+  title: string;
+  body: string;
+  data?: Record<string, unknown>;
+  read: boolean;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export interface NotificationsFeedResponse {
+  data: InAppNotification[];
+  meta: {
+    unreadCount: number;
+    total: number;
+    limit: number;
+    skip: number;
+  };
+}
+
 // ─── Booking ──────────────────────────────────────────────────────────────────
 
 export interface BookingItem {

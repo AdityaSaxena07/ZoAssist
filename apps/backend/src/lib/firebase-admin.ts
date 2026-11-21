@@ -1,5 +1,6 @@
 import { cert, getApps, initializeApp } from "firebase-admin/app";
 import { getAuth, type DecodedIdToken } from "firebase-admin/auth";
+import { getMessaging, type Messaging } from "firebase-admin/messaging";
 import type { Request } from "express";
 import { isProduction } from "./env-validator.js";
 
@@ -43,6 +44,27 @@ export function getAdminAuth() {
       credential: cert({ projectId: pId, clientEmail, privateKey }),
     });
   return getAuth(app);
+}
+
+export function getAdminMessaging(): Messaging {
+  if (!isProduction() && typeof (globalThis as any).__mockFirebaseMessaging === "function") {
+    return (globalThis as any).__mockFirebaseMessaging();
+  }
+
+  const pId = (process.env["FIREBASE_ADMIN_PROJECT_ID"] ?? "").trim();
+  const clientEmail = (process.env["FIREBASE_ADMIN_CLIENT_EMAIL"] ?? "").trim();
+  const rawKey = process.env["FIREBASE_ADMIN_PRIVATE_KEY"] ?? "";
+  const privateKey = rawKey.replace(/\\n/g, "\n").trim();
+
+  if (!pId || !clientEmail || !privateKey) {
+    throw new Error("Firebase Admin credentials are not configured.");
+  }
+  const app =
+    getApps()[0] ??
+    initializeApp({
+      credential: cert({ projectId: pId, clientEmail, privateKey }),
+    });
+  return getMessaging(app);
 }
 
 /**

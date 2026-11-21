@@ -198,15 +198,36 @@ describe("TSK-NOTIF-001: Notification Preferences & In-App Activity Notification
       );
 
       const res = await request(app)
-        .delete("/v1/user/device-token")
-        .set("Authorization", `Bearer ${userAToken}`)
-        .send({ token: token1 });
+        .delete(`/v1/user/device-token?token=${encodeURIComponent(token1)}`)
+        .set("Authorization", `Bearer ${userAToken}`);
 
       expect(res.status).toBe(200);
       expect(res.body.data.success).toBe(true);
 
       const profile = await UserProfile.findOne({ uid: USER_A_UID }).lean();
       expect(profile?.fcmTokens).toEqual([token2]);
+    });
+
+    it("disassociates a device token from previous user profile when registered on a new account", async () => {
+      const sharedToken = "fcm-shared-device-token-1234567";
+
+      // Seed token on User B
+      await UserProfile.updateOne({ uid: USER_B_UID }, { $set: { fcmTokens: [sharedToken] } });
+
+      // User A registers the same device token
+      const res = await request(app)
+        .post("/v1/user/device-token")
+        .set("Authorization", `Bearer ${userAToken}`)
+        .send({ token: sharedToken, platform: "android" });
+
+      expect(res.status).toBe(201);
+
+      // Verify token was removed from User B and added to User A
+      const userB = await UserProfile.findOne({ uid: USER_B_UID }).lean();
+      const userA = await UserProfile.findOne({ uid: USER_A_UID }).lean();
+
+      expect(userB?.fcmTokens).not.toContain(sharedToken);
+      expect(userA?.fcmTokens).toContain(sharedToken);
     });
   });
 
@@ -326,6 +347,23 @@ describe("TSK-NOTIF-001: Notification Preferences & In-App Activity Notification
 
       const notifA = verifyResA.body.data.find((n: any) => n.id === userANotifId);
       expect(notifA.read).toBe(false);
+    });
+
+    it("rejects invalid pagination bounds with 400 Bad Request", async () => {
+      const res1 = await request(app)
+        .get("/v1/user/notifications?limit=-10")
+        .set("Authorization", `Bearer ${userAToken}`);
+      expect(res1.status).toBe(400);
+
+      const res2 = await request(app)
+        .get("/v1/user/notifications?limit=100")
+        .set("Authorization", `Bearer ${userAToken}`);
+      expect(res2.status).toBe(400);
+
+      const res3 = await request(app)
+        .get("/v1/user/notifications?skip=-1")
+        .set("Authorization", `Bearer ${userAToken}`);
+      expect(res3.status).toBe(400);
     });
   });
 });

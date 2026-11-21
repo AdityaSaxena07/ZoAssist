@@ -195,4 +195,35 @@ describe("TSK-NOTIF-001: Customer Mobile Notifications Feed (Domain 5.6)", () =>
 
     expect(mockMutateReadAll).toHaveBeenCalledTimes(1);
   });
+
+  it("renders error state with retry button when query fails", () => {
+    const mockRefetch = jest.fn();
+    mockUseQuery.mockReturnValue({
+      data: undefined,
+      isLoading: false,
+      isError: true,
+      error: new Error("Network request timed out"),
+      refetch: mockRefetch,
+    });
+
+    let tree: any;
+    act(() => {
+      tree = renderer.create(<NotificationsScreen />);
+    });
+
+    const texts = tree.root.findAllByType("Text" as any).map((t: any) => t.props.children);
+    const joined = JSON.stringify(texts);
+
+    expect(joined).toContain("Could not load notifications");
+    expect(joined).toContain("Network request timed out");
+
+    const retryBtn = tree.root.findByProps({
+      accessibilityLabel: "Retry loading notifications",
+    });
+    act(() => {
+      retryBtn.props.onPress();
+    });
+
+    expect(mockRefetch).toHaveBeenCalledTimes(1);
+  });
 });
