@@ -1,8 +1,24 @@
-import { Schema, model } from "mongoose";
+import { Schema, model, Document } from "mongoose";
 
 // ─── Multi-Visit Pack Definition (Catalogue of visit bundles / passes) ────────
 
-const visitPackSchema = new Schema(
+export interface IVisitPack {
+  packId: string;
+  name: string;
+  description?: string;
+  serviceId: string;
+  serviceAreaId?: string;
+  totalVisits: number;
+  pricePaise: number;
+  originalPricePaise?: number;
+  validityDays: number;
+  discountPercent?: number;
+  perks?: string[];
+  isActive?: boolean;
+  sortOrder?: number;
+}
+
+const visitPackSchema = new Schema<IVisitPack>(
   {
     packId: { type: String, required: true, unique: true, index: true },
     name: { type: String, required: true, trim: true },
@@ -22,11 +38,32 @@ const visitPackSchema = new Schema(
 );
 
 visitPackSchema.index({ serviceId: 1, isActive: 1 });
-export const VisitPack = model("VisitPack", visitPackSchema);
+export const VisitPack = model<IVisitPack>("VisitPack", visitPackSchema);
 
 // ─── Customer Purchased Pass Instance ─────────────────────────────────────────
 
-const userPassSchema = new Schema(
+export interface IUserPass {
+  userPassId: string;
+  customerUid: string;
+  packId: string;
+  packName: string;
+  serviceId: string;
+  totalVisits: number;
+  remainingVisits: number;
+  pricePaidPaise: number;
+  purchasedAt?: Date;
+  validUntil: Date;
+  status: "ACTIVE" | "EXHAUSTED" | "EXPIRED" | "CANCELLED";
+  paymentId?: string | null;
+  isTestPass?: boolean;
+  history?: Array<{
+    bookingId: string;
+    redeemedAt?: Date;
+    visitsDeducted?: number;
+  }>;
+}
+
+const userPassSchema = new Schema<IUserPass>(
   {
     userPassId: { type: String, required: true, unique: true, index: true },
     customerUid: { type: String, required: true, index: true },
@@ -60,4 +97,4 @@ const userPassSchema = new Schema(
 userPassSchema.index({ customerUid: 1, status: 1 });
 userPassSchema.index({ customerUid: 1, validUntil: 1 });
 
-export const UserPass = model("UserPass", userPassSchema);
+export const UserPass = model<IUserPass>("UserPass", userPassSchema);

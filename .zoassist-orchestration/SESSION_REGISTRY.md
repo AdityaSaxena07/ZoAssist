@@ -23,19 +23,14 @@
 - **Blockers:** None
 - **Next Action:** Maintain loop iteration cycles, coordinate independent subagent workstreams, ensure admin browser acceptance evidence is collated.
 
-### Session 2: Claude Code CLI (External Specialist Engineer)
-- **Session ID:** `claude-code-cli-v2.1`
-- **Agent Role:** External Specialist Engineer / Temporary Admin & Partner App Owner
-- **Task ID:** `TSK-WORKER-APP-003` & Admin Operations Recovery
-- **Objective:** Author worker mobile screens (`apps/mobile/app/partner/**`), partner client libraries (`src/lib/partner-*.ts`), partner Jest regression suites (`src/__tests__/partner-*.tsx`), and temporary admin console paths under §5.
-- **Owned Files:** `apps/mobile/app/partner/**`, `apps/mobile/src/lib/partner-*.ts`, `apps/mobile/src/__tests__/partner-*.tsx`, `docs/engineering/claude-code-engineering-log.md`, `apps/backend/src/admin/**` (temporary §5)
-- **Permissions:** Read & Write within owned paths
-- **Start State:** Active session working tree
-- **Current Status:** **ACTIVE / CONCURRENT**
-- **Dependencies:** Backend partner contracts & rating metrics resolution
-- **Latest Result:** TSK-W1 and TSK-W2 completed; uncommitted work in `active-job.tsx` and `partner-job-lifecycle.test.tsx` strictly preserved; preparing `TSK-WORKER-APP-003`.
-- **Blockers:** None
-- **Next Action:** Execute `TSK-WORKER-APP-003` (Worker dashboard, history & earnings auth integrity).
+### Session 2: Claude Code CLI (External Specialist Engineer - Managed Background Worker)
+- **Session ID:** `claude-code-cli-v2.1` / `task-1729`
+- **Agent Role:** Managed Specialist Implementation Worker (Partner Mobile Application)
+- **Task ID:** `TSK-WORKER-APP-003` (Worker Dashboard, History & Earnings Auth Integrity)
+- **Status:** **COMPLETED & MERGED** (Commit `bb6c12e`)
+- **Review:** Independently audited & APPROVED by Agent 5 (Code Reviewer)
+- **Results:** Explicit partner token passed across all endpoints, fail-closed auth redirects to `/partner/login`, honest ratings gated strictly on `hasEstablishedRating === true` with review counts, 18/18 tests passing in `partner-auth-integrity.test.tsx`.
+- **Next Action:** Active job GPS tracking & KYC document management integration.
 
 ### Session 3: Admin Portal Disposable Browser QA Runner
 - **Session ID:** `admin-browser-qa-disposable`

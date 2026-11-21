@@ -177,7 +177,6 @@ describe("Commercial & Financial Rules Master Compliance (ZA-COM-001 through ZA-
         serviceId: "srv-clean-deep",
         totalVisits: 5,
         remainingVisits: 5,
-        paymentStatus: "PAID",
         status: "ACTIVE",
         pricePaidPaise: 499900,
         validUntil: new Date(Date.now() + 90 * 86400 * 1000),
@@ -234,10 +233,6 @@ describe("Commercial & Financial Rules Master Compliance (ZA-COM-001 through ZA-
         bookingId: bId,
         quoteId: `QTE-${bId}`,
         customerUid,
-        customerPhone: "+919876543210",
-        customerName: "Test Customer",
-        serviceId: "srv-clean-deep",
-        serviceName: "Deep Cleaning",
         serviceAreaId: "blr-koramangala",
         scheduledDate: "2026-11-20",
         scheduledWindowStart: "10:00",
@@ -272,9 +267,7 @@ describe("Commercial & Financial Rules Master Compliance (ZA-COM-001 through ZA-
       // Seed partner KYC
       await PartnerKyc.create({
         partnerUid,
-        fullName: "Ramesh Kumar",
-        phone: "+919876500011",
-        status: "VERIFIED",
+        onboardingStep: "ONBOARDED",
         bankAccount: {
           accountNumber: "123456789012",
           maskedAccountNumber: "••••••••9012",

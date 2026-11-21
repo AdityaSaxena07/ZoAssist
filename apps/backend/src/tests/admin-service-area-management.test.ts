@@ -50,8 +50,6 @@ describe("TSK-ADM-AREA-MGMT: Admin Service Area Management & Operational Truth L
       operationalStatus: "ACTIVE",
       isActive: true,
       isDraftOnly: false,
-      isCustomerVisible: true,
-      isBookingAvailable: true,
     });
 
     await TaskOption.deleteMany({ serviceId: testServiceSlug });
