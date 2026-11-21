@@ -94,5 +94,7 @@ const workerSlotReservationSchema = new Schema(
 
 workerSlotReservationSchema.index({ partnerUid: 1, date: 1, status: 1 });
 workerSlotReservationSchema.index({ serviceAreaId: 1, date: 1, status: 1 });
+workerSlotReservationSchema.index({ partnerUid: 1, date: 1, status: 1, bufferStartMinutes: 1, bufferEndMinutes: 1 });
+workerSlotReservationSchema.index({ status: 1, heldUntil: 1 });
 
 export const WorkerSlotReservation = model("WorkerSlotReservation", workerSlotReservationSchema);

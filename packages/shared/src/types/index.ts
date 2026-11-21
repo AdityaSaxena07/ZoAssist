@@ -392,6 +392,10 @@ export interface Booking {
   totalPaise: number;
   currency: "INR";
   status: BookingStatus;
+  bookingType?: "INSTANT" | "SCHEDULED" | undefined;
+  isInstant?: boolean | undefined;
+  rescheduledAt?: string | undefined;
+  rescheduleCount?: number | undefined;
   assignedPartner?: {
     partnerUid?: string | null | undefined;
     name?: string | null | undefined;

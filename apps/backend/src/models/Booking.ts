@@ -136,6 +136,10 @@ const bookingSchema = new Schema(
     isPassRestored: { type: Boolean, default: false },
     specialInstructions: { type: String, default: "", trim: true, maxlength: 500 },
     idempotencyKey: { type: String, default: null },
+    bookingType: { type: String, enum: ["INSTANT", "SCHEDULED"], default: "SCHEDULED", index: true },
+    isInstant: { type: Boolean, default: false, index: true },
+    rescheduledAt: { type: Date, default: null },
+    rescheduleCount: { type: Number, default: 0 },
   },
   { timestamps: true },
 );

@@ -11,13 +11,14 @@ import {
   Share,
   Platform,
   Linking,
+  Modal,
 } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { formatINR } from "@zoassist/shared";
-import { bookingApi, paymentApi } from "@/lib/api";
+import { bookingApi, paymentApi, availabilityApi } from "@/lib/api";
 import { useAuthStore } from "@/store";
 import { InteractiveTileMap } from "@/ui";
 import { triggerEmergencyDialer } from "@/lib/safety";
@@ -87,6 +88,13 @@ export default function BookingInvoiceDetailScreen() {
   const [extendingDuration, setExtendingDuration] = useState<number | null>(null);
   const [reconciling, setReconciling] = useState(false);
   const [requestingRefund, setRequestingRefund] = useState(false);
+  const [showRescheduleModal, setShowRescheduleModal] = useState(false);
+  const [rescheduleDate, setRescheduleDate] = useState<string>("");
+  const [rescheduleSlot, setRescheduleSlot] = useState<any>(null);
+  const [rescheduling, setRescheduling] = useState(false);
+  const [retryingDispatch, setRetryingDispatch] = useState(false);
+  const [availableSlots, setAvailableSlots] = useState<any[]>([]);
+  const [loadingSlots, setLoadingSlots] = useState(false);
 
   async function handleExtendBooking(durationMinutes: number) {
     if (!rawBookingId || !firebaseToken) return;
@@ -129,6 +137,29 @@ export default function BookingInvoiceDetailScreen() {
   }, [canPoll, rawBookingId, firebaseToken, refetch]);
 
   const booking = data?.data;
+
+  useEffect(() => {
+    if (!showRescheduleModal || !rescheduleDate) return;
+    let mounted = true;
+    setLoadingSlots(true);
+    const serviceAreaId = booking?.serviceAreaId || "greater-noida";
+    availabilityApi
+      .getSlots(serviceAreaId, rescheduleDate)
+      .then((res) => {
+        if (!mounted) return;
+        setAvailableSlots(res.data || []);
+      })
+      .catch(() => {
+        if (!mounted) return;
+        setAvailableSlots([]);
+      })
+      .finally(() => {
+        if (mounted) setLoadingSlots(false);
+      });
+    return () => {
+      mounted = false;
+    };
+  }, [showRescheduleModal, rescheduleDate, booking?.serviceAreaId]);
 
   if (isLoading || (isAuthLoading && !firebaseToken)) {
     return (
@@ -183,7 +214,64 @@ export default function BookingInvoiceDetailScreen() {
   // Cancelled, refunded or unstaffed bookings have no visit to track.
   const isEnded = isEndedBooking(booking.status);
   const isPendingPayment = booking.status === "PENDING_PAYMENT";
+  const isAssignmentFailed = booking.status === "ASSIGNMENT_FAILED";
   const canCancel = ["CONFIRMED", "PENDING_PAYMENT"].includes(booking.status);
+  const canReschedule =
+    isAssignmentFailed ||
+    (!isEnded &&
+      booking.status !== "IN_PROGRESS" &&
+      booking.status !== "PARTNER_ARRIVED" &&
+      booking.status !== "COMPLETED" &&
+      booking.status !== "CANCELLED");
+
+  async function handleRetryDispatch() {
+    if (!rawBookingId || !firebaseToken) return;
+    try {
+      setRetryingDispatch(true);
+      await bookingApi.retryDispatch(String(rawBookingId), firebaseToken);
+      await queryClient.invalidateQueries({ queryKey: ["booking", rawBookingId] });
+      await refetch();
+      Alert.alert(
+        "Searching for Specialist",
+        "We're expanding search to nearby verified specialists. You'll receive real-time notifications.",
+      );
+    } catch (err: any) {
+      Alert.alert("Retry Dispatch Failed", err?.message || "Could not retry dispatch at this time.");
+    } finally {
+      setRetryingDispatch(false);
+    }
+  }
+
+  async function handleConfirmReschedule() {
+    if (!rawBookingId || !firebaseToken || !rescheduleDate || !rescheduleSlot) {
+      Alert.alert("Selection Required", "Please choose both a date and an available arrival slot.");
+      return;
+    }
+    try {
+      setRescheduling(true);
+      await bookingApi.reschedule(
+        String(rawBookingId),
+        {
+          newDate: rescheduleDate,
+          newWindowStart: rescheduleSlot.windowStart,
+          newWindowEnd: rescheduleSlot.windowEnd,
+          newSlotId: rescheduleSlot.id,
+        },
+        firebaseToken,
+      );
+      setShowRescheduleModal(false);
+      await queryClient.invalidateQueries({ queryKey: ["booking", rawBookingId] });
+      await refetch();
+      Alert.alert(
+        "Booking Rescheduled",
+        `Your booking has been rescheduled to ${rescheduleDate} (${rescheduleSlot.windowStart} – ${rescheduleSlot.windowEnd}).`,
+      );
+    } catch (err: any) {
+      Alert.alert("Reschedule Failed", err?.message || "Could not reschedule booking.");
+    } finally {
+      setRescheduling(false);
+    }
+  }
 
   // Live Location Telemetry & Map Coordinates (ZA-CUS-015 / ZA-MAP-004)
   const liveTracking = (booking as any).liveTracking;
@@ -885,12 +973,32 @@ Status: ${booking.status}`;
         {/* Schedule & Address Details */}
         <View style={styles.infoCard}>
           <View style={styles.infoRow}>
-            <Ionicons name="calendar-outline" size={18} color={BRAND} />
+            <Ionicons
+              name={booking.isInstant || booking.bookingType === "INSTANT" ? "flash" : "calendar-outline"}
+              size={18}
+              color={booking.isInstant || booking.bookingType === "INSTANT" ? "#B45309" : BRAND}
+            />
             <View style={{ flex: 1, marginLeft: 10 }}>
-              <Text style={styles.infoLabel}>Scheduled Date & Time Window</Text>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                <Text style={styles.infoLabel}>
+                  {booking.isInstant || booking.bookingType === "INSTANT"
+                    ? "Express Instant Dispatch"
+                    : "Scheduled Date & Time Window"}
+                </Text>
+                {booking.isInstant || booking.bookingType === "INSTANT" ? (
+                  <View style={styles.instantTagBadge}>
+                    <Text style={styles.instantTagText}>⚡ INSTANT</Text>
+                  </View>
+                ) : null}
+              </View>
               <Text style={styles.infoValue}>
                 {formatBookingSchedule(booking.scheduledDate, booking.scheduledWindowStart, booking.scheduledWindowEnd)}
               </Text>
+              {booking.rescheduleCount && booking.rescheduleCount > 0 ? (
+                <Text style={styles.rescheduledNoticeText}>
+                  Rescheduled ({booking.rescheduleCount}x)
+                </Text>
+              ) : null}
             </View>
           </View>
 
@@ -1191,6 +1299,46 @@ Status: ${booking.status}`;
             </TouchableOpacity>
           )}
 
+          {isAssignmentFailed && (
+            <TouchableOpacity
+              testID="retry-dispatch-btn"
+              style={[styles.payNowBtn, { backgroundColor: BRAND, marginBottom: 8 }]}
+              onPress={handleRetryDispatch}
+              disabled={retryingDispatch}
+              activeOpacity={0.85}
+            >
+              {retryingDispatch ? (
+                <ActivityIndicator color="#fff" size="small" />
+              ) : (
+                <>
+                  <Ionicons name="flash" size={18} color="#fff" style={{ marginRight: 8 }} />
+                  <Text style={styles.payNowBtnText}>Retry Finding Specialist</Text>
+                </>
+              )}
+            </TouchableOpacity>
+          )}
+
+          {canReschedule && (
+            <TouchableOpacity
+              testID="reschedule-booking-btn"
+              style={[
+                styles.payNowBtn,
+                { backgroundColor: "#F8FAFC", borderWidth: 1.5, borderColor: BRAND, marginBottom: 8 },
+              ]}
+              onPress={() => {
+                const tomorrow = new Date();
+                tomorrow.setDate(tomorrow.getDate() + 1);
+                const iso = `${tomorrow.getFullYear()}-${String(tomorrow.getMonth() + 1).padStart(2, "0")}-${String(tomorrow.getDate()).padStart(2, "0")}`;
+                setRescheduleDate(iso);
+                setShowRescheduleModal(true);
+              }}
+              activeOpacity={0.85}
+            >
+              <Ionicons name="calendar-outline" size={18} color={BRAND} style={{ marginRight: 8 }} />
+              <Text style={[styles.payNowBtnText, { color: BRAND }]}>Reschedule Booking</Text>
+            </TouchableOpacity>
+          )}
+
           <TouchableOpacity
             style={styles.downloadPdfBtn}
             onPress={handleDownloadInvoice}
@@ -1225,6 +1373,105 @@ Status: ${booking.status}`;
 
         <View style={{ height: 40 }} />
       </ScrollView>
+
+      {/* Reschedule Modal */}
+      <Modal
+        visible={showRescheduleModal}
+        animationType="slide"
+        transparent={true}
+        onRequestClose={() => setShowRescheduleModal(false)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalSheet}>
+            <View style={styles.modalHeader}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.modalTitle}>Reschedule Booking</Text>
+                <Text style={styles.modalSub}>
+                  Select a new date and available arrival window.
+                </Text>
+              </View>
+              <TouchableOpacity
+                onPress={() => setShowRescheduleModal(false)}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                accessibilityRole="button"
+                accessibilityLabel="Close reschedule dialog"
+              >
+                <Ionicons name="close-circle" size={26} color={MUTED} />
+              </TouchableOpacity>
+            </View>
+
+            {/* Date selection row (upcoming 7 days) */}
+            <Text style={styles.modalSectionLabel}>1. SELECT DATE</Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.rescheduleDaysRow}>
+              {Array.from({ length: 7 }, (_, i) => {
+                const d = new Date();
+                d.setDate(d.getDate() + i + 1);
+                const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+                const dow = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][d.getDay()];
+                const active = rescheduleDate === iso;
+                return (
+                  <TouchableOpacity
+                    key={iso}
+                    testID={`reschedule-day-${iso}`}
+                    style={[styles.rescheduleDayBtn, active && styles.rescheduleDayBtnActive]}
+                    onPress={() => {
+                      setRescheduleDate(iso);
+                      setRescheduleSlot(null);
+                    }}
+                  >
+                    <Text style={[styles.rescheduleDowText, active && styles.rescheduleDayTextActive]}>{dow}</Text>
+                    <Text style={[styles.rescheduleDomText, active && styles.rescheduleDayTextActive]}>{d.getDate()}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+
+            {/* Slot selection */}
+            <Text style={styles.modalSectionLabel}>2. SELECT ARRIVAL WINDOW</Text>
+            {loadingSlots ? (
+              <ActivityIndicator color={BRAND} style={{ marginVertical: 20 }} />
+            ) : availableSlots.length === 0 ? (
+              <Text style={styles.modalEmptySlotsText}>No available slots on this date.</Text>
+            ) : (
+              <ScrollView style={{ maxHeight: 200 }} showsVerticalScrollIndicator={false}>
+                {availableSlots.map((s: any) => {
+                  const active = rescheduleSlot?.id === s.id;
+                  return (
+                    <TouchableOpacity
+                      key={s.id}
+                      testID={`reschedule-slot-${s.id}`}
+                      style={[styles.rescheduleSlotCard, active && styles.rescheduleSlotCardActive]}
+                      onPress={() => setRescheduleSlot(s)}
+                    >
+                      <Text style={[styles.rescheduleSlotText, active && { color: BRAND, fontFamily: "Inter_700Bold" }]}>
+                        {s.windowStart} – {s.windowEnd}
+                      </Text>
+                      {active && <Ionicons name="checkmark-circle" size={18} color={BRAND} />}
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
+            )}
+
+            {/* Confirm button */}
+            <TouchableOpacity
+              testID="confirm-reschedule-submit-btn"
+              style={[
+                styles.confirmRescheduleBtn,
+                (!rescheduleSlot || rescheduling) && styles.confirmRescheduleBtnDisabled,
+              ]}
+              onPress={handleConfirmReschedule}
+              disabled={!rescheduleSlot || rescheduling}
+            >
+              {rescheduling ? (
+                <ActivityIndicator color="#fff" size="small" />
+              ) : (
+                <Text style={styles.confirmRescheduleBtnText}>Confirm Reschedule</Text>
+              )}
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -2047,5 +2294,131 @@ const styles = StyleSheet.create({
     width: 1,
     height: 14,
     backgroundColor: "#E2E8F0",
+  },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: "rgba(15, 23, 42, 0.6)",
+    justifyContent: "flex-end",
+  },
+  modalSheet: {
+    backgroundColor: "#FFFFFF",
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    padding: 20,
+    paddingBottom: 36,
+  },
+  modalHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 16,
+  },
+  modalTitle: {
+    fontSize: 18,
+    fontFamily: "Inter_700Bold",
+    color: INK,
+  },
+  modalSub: {
+    fontSize: 12,
+    fontFamily: "Inter_400Regular",
+    color: MUTED,
+    marginTop: 2,
+  },
+  modalSectionLabel: {
+    fontSize: 11,
+    fontFamily: "Inter_700Bold",
+    color: MUTED,
+    letterSpacing: 0.5,
+    marginTop: 10,
+    marginBottom: 8,
+  },
+  rescheduleDaysRow: {
+    gap: 8,
+    paddingBottom: 10,
+  },
+  rescheduleDayBtn: {
+    width: 52,
+    height: 56,
+    borderRadius: 12,
+    backgroundColor: "#F1F5F9",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  rescheduleDayBtnActive: {
+    backgroundColor: BRAND,
+  },
+  rescheduleDowText: {
+    fontSize: 11,
+    fontFamily: "Inter_500Medium",
+    color: MUTED,
+  },
+  rescheduleDomText: {
+    fontSize: 15,
+    fontFamily: "Inter_700Bold",
+    color: INK,
+    marginTop: 2,
+  },
+  rescheduleDayTextActive: {
+    color: "#FFFFFF",
+  },
+  modalEmptySlotsText: {
+    fontSize: 13,
+    fontFamily: "Inter_500Medium",
+    color: MUTED,
+    paddingVertical: 12,
+    textAlign: "center",
+  },
+  rescheduleSlotCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    padding: 12,
+    borderRadius: 10,
+    backgroundColor: "#F8FAFC",
+    borderWidth: 1,
+    borderColor: LINE,
+    marginBottom: 8,
+  },
+  rescheduleSlotCardActive: {
+    backgroundColor: "#E6F4F1",
+    borderColor: BRAND,
+  },
+  rescheduleSlotText: {
+    fontSize: 14,
+    fontFamily: "Inter_600SemiBold",
+    color: INK,
+  },
+  confirmRescheduleBtn: {
+    backgroundColor: BRAND,
+    paddingVertical: 14,
+    borderRadius: 12,
+    alignItems: "center",
+    justifyContent: "center",
+    marginTop: 16,
+  },
+  confirmRescheduleBtnDisabled: {
+    opacity: 0.5,
+  },
+  confirmRescheduleBtnText: {
+    color: "#FFFFFF",
+    fontFamily: "Inter_700Bold",
+    fontSize: 15,
+  },
+  instantTagBadge: {
+    backgroundColor: "#FEF3C7",
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 4,
+  },
+  instantTagText: {
+    fontSize: 10,
+    fontFamily: "Inter_700Bold",
+    color: "#92400E",
+  },
+  rescheduledNoticeText: {
+    fontSize: 11,
+    fontFamily: "Inter_600SemiBold",
+    color: "#B45309",
+    marginTop: 2,
   },
 });

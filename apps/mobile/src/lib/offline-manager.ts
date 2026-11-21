@@ -210,6 +210,7 @@ export class OfflineManager {
       normalizedPath.includes("/quotes") ||
       normalizedPath.includes("/availability") ||
       normalizedPath.includes("/slots") ||
+      normalizedPath.includes("/reschedule") ||
       normalizedPath.includes("/coupons/apply") ||
       normalizedPath.includes("/promotions/coupons/validate") ||
       (upperMethod === "POST" && (normalizedPath === "/bookings" || normalizedPath === "/v1/bookings" || normalizedPath.endsWith("/bookings")))

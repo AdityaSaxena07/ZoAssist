@@ -87,7 +87,8 @@ const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 /** "14:30" -> "2:30 PM"; returns the input unchanged if it is not HH:mm. */
-export function formatTime12h(hhmm: string): string {
+export function formatTime12h(hhmm?: string | null): string {
+  if (!hhmm || typeof hhmm !== "string") return "";
   const m = /^(\d{1,2}):(\d{2})$/.exec(hhmm.trim());
   if (!m) return hhmm;
   const h = Number(m[1]);

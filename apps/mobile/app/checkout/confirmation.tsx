@@ -13,7 +13,13 @@ import { formatBookingSchedule, getBookingStatusInfo, isUpcomingBooking } from "
 const PENDING_POLL_MS = 5_000;
 
 type Headline = {
-  icon: "checkmark-circle" | "hourglass-outline" | "information-circle-outline" | "receipt-outline";
+  icon:
+    | "checkmark-circle"
+    | "hourglass-outline"
+    | "information-circle-outline"
+    | "receipt-outline"
+    | "search-outline"
+    | "flash";
   iconColor: string;
   iconBg: string;
   title: string;
@@ -25,7 +31,10 @@ type Headline = {
  * after a successful checkout step, but "Confirmed" is shown only once the
  * server says so.
  */
-function headlineFor(status: string | undefined, loadFailed: boolean): Headline {
+function headlineFor(booking: import("@zoassist/shared").Booking | null | undefined, loadFailed: boolean): Headline {
+  const status = booking?.status;
+  const isInstant = Boolean(booking?.isInstant || booking?.bookingType === "INSTANT");
+
   if (status === "PENDING_PAYMENT") {
     return {
       icon: "hourglass-outline",
@@ -33,6 +42,24 @@ function headlineFor(status: string | undefined, loadFailed: boolean): Headline 
       iconBg: "#FEF3C7",
       title: "Confirming your payment",
       subtitle: "We'll confirm your booking as soon as the payment gateway confirms your payment. You can track it in My Bookings.",
+    };
+  }
+  if (isInstant && status === "CONFIRMED" && !booking?.assignedPartner) {
+    return {
+      icon: "search-outline",
+      iconColor: "#B45309",
+      iconBg: "#FEF3C7",
+      title: "Finding Nearest Specialist…",
+      subtitle: "We're matching you with the nearest available verified specialist in your area for immediate dispatch.",
+    };
+  }
+  if (isInstant && (status === "PARTNER_ASSIGNED" || booking?.assignedPartner)) {
+    return {
+      icon: "flash",
+      iconColor: BRAND,
+      iconBg: "#e8f5ef",
+      title: "Specialist Assigned!",
+      subtitle: `Your specialist ${booking?.assignedPartner?.name || ""} is preparing to arrive. Track live arrival progress in real-time.`,
     };
   }
   if (status && isUpcomingBooking(status) && status !== "ASSIGNMENT_FAILED") {
@@ -73,13 +100,20 @@ export default function CheckoutConfirmationScreen() {
     queryKey: ["booking", bookingId],
     queryFn: () => bookingApi.getById(bookingId!, firebaseToken ?? undefined),
     enabled: Boolean(bookingId && firebaseToken),
-    // Keep checking while the payment is still being confirmed.
-    refetchInterval: (query) =>
-      (query.state.data as any)?.data?.status === "PENDING_PAYMENT" ? PENDING_POLL_MS : false,
+    // Keep checking while the payment is still being confirmed or instant specialist is being assigned.
+    refetchInterval: (query) => {
+      const b = (query.state.data as any)?.data;
+      if (!b) return false;
+      if (b.status === "PENDING_PAYMENT") return PENDING_POLL_MS;
+      if (Boolean(b.isInstant || b.bookingType === "INSTANT") && b.status === "CONFIRMED" && !b.assignedPartner) {
+        return 3_000;
+      }
+      return false;
+    },
   });
 
   const booking = data?.data;
-  const headline = headlineFor(booking?.status, Boolean(error));
+  const headline = headlineFor(booking, Boolean(error));
 
   return (
     <SafeAreaView style={styles.container} edges={["top", "bottom"]}>
@@ -136,7 +170,13 @@ export default function CheckoutConfirmationScreen() {
       <View style={styles.footer}>
         {bookingId ? (
           <PrimaryButton
-            label="View Booking Details"
+            label={
+              booking?.status === "ASSIGNMENT_FAILED"
+                ? "View Booking & Retry"
+                : (booking?.isInstant || booking?.bookingType === "INSTANT") && booking?.assignedPartner
+                ? "Track Specialist Live"
+                : "View Booking Details"
+            }
             onPress={() => router.replace(`/booking/${bookingId}`)}
           />
         ) : null}

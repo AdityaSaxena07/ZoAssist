@@ -36,6 +36,24 @@ function localIsoDate(offset: number): string {
   return `${d.getFullYear()}-${m}-${day}`;
 }
 
+function getInstantArrivalWindow(): { date: string; windowStart: string; windowEnd: string } {
+  const now = new Date();
+  const startHours = String(now.getHours()).padStart(2, "0");
+  const startMins = String(now.getMinutes()).padStart(2, "0");
+  const windowStart = `${startHours}:${startMins}`;
+
+  const end = new Date(now.getTime() + 45 * 60 * 1000);
+  const endHours = String(end.getHours()).padStart(2, "0");
+  const endMins = String(end.getMinutes()).padStart(2, "0");
+  const windowEnd = `${endHours}:${endMins}`;
+
+  return {
+    date: localIsoDate(0),
+    windowStart,
+    windowEnd,
+  };
+}
+
 export default function CheckoutScheduleScreen() {
   const router = useRouter();
   const rawServiceAreaId = useCartStore((s) => s.serviceAreaId);
@@ -122,9 +140,16 @@ export default function CheckoutScheduleScreen() {
   // outside this week's picker or belong to the other (monthly / one-time) flow.
   // Only reuse it when it still fits; otherwise start from tomorrow with no slot.
   const savedSlotUsable = Boolean(
-    slot && days.some((d) => d.iso === slot.date) && Boolean(slot.isMonthly) === isMonthly,
+    slot &&
+      ((slot.isInstant && !isMonthly) ||
+        (days.some((d) => d.iso === slot.date) && Boolean(slot.isMonthly) === isMonthly)),
   );
-  const [date, setDate] = useState(savedSlotUsable ? slot!.date : days[0]!.iso);
+  const [bookingMode, setBookingMode] = useState<"SCHEDULED" | "INSTANT">(
+    slot?.isInstant ? "INSTANT" : "SCHEDULED",
+  );
+  const [date, setDate] = useState(
+    savedSlotUsable && !slot?.isInstant ? slot!.date : days[0]!.iso,
+  );
   const discardStaleSlot = useRef(Boolean(slot) && !savedSlotUsable);
   useEffect(() => {
     if (discardStaleSlot.current) {
@@ -197,7 +222,11 @@ export default function CheckoutScheduleScreen() {
         <View>
           {!isMonthly ? (
             <Text style={styles.footerSummary} testID="schedule-footer-summary">
-              {slot
+              {slot?.isInstant
+                ? slot.windowStart && slot.windowEnd
+                  ? `⚡ Instant Dispatch · Arrives in 30–45 mins (${formatTime12h(slot.windowStart)} – ${formatTime12h(slot.windowEnd)})`
+                  : "⚡ Instant Dispatch · Arrives in 30–45 mins"
+                : slot
                 ? formatBookingSchedule(slot.date, slot.windowStart, slot.windowEnd)
                 : "Pick a time slot to continue"}
             </Text>
@@ -373,84 +402,194 @@ export default function CheckoutScheduleScreen() {
       ) : (
         /* ── Regular Single-Visit Schedule ── */
         <ScrollView contentContainerStyle={{ paddingBottom: 24 }}>
-          <View>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.dayRow}>
-              {days.map((d) => {
-                const active = d.iso === date;
-                return (
-                  <TouchableOpacity
-                    key={d.iso}
-                    testID={`schedule-day-${d.iso}`}
-                    style={[styles.day, active && styles.dayActive]}
-                    onPress={() => {
-                      if (d.iso === date) return;
-                      triggerHaptic("light");
-                      setDate(d.iso);
-                      setSlot(null);
-                    }}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected: active }}
-                    accessibilityLabel={d.a11yLabel}
-                  >
-                    <Text style={[styles.dow, active && styles.dayTextActive]}>{d.dow}</Text>
-                    <Text style={[styles.dom, active && styles.dayTextActive]}>{d.dom}</Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </ScrollView>
+          {/* Booking Mode Selector: Schedule for Later vs Instant Dispatch */}
+          <View style={styles.modeToggleContainer}>
+            <TouchableOpacity
+              testID="mode-scheduled-btn"
+              style={[styles.modeToggleBtn, bookingMode === "SCHEDULED" && styles.modeToggleBtnActive]}
+              onPress={() => {
+                setBookingMode("SCHEDULED");
+                triggerHaptic("light");
+                if (slot?.isInstant) setSlot(null);
+              }}
+              accessibilityRole="button"
+              accessibilityState={{ selected: bookingMode === "SCHEDULED" }}
+            >
+              <Ionicons
+                name="calendar-outline"
+                size={16}
+                color={bookingMode === "SCHEDULED" ? "#FFFFFF" : INK}
+              />
+              <Text
+                style={[
+                  styles.modeToggleText,
+                  bookingMode === "SCHEDULED" && styles.modeToggleTextActive,
+                ]}
+              >
+                Schedule Visit
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              testID="mode-instant-btn"
+              style={[styles.modeToggleBtn, bookingMode === "INSTANT" && styles.modeToggleBtnActive]}
+              onPress={() => {
+                const instant = getInstantArrivalWindow();
+                setBookingMode("INSTANT");
+                triggerHaptic("light");
+                setSlot({
+                  id: "instant",
+                  date: instant.date,
+                  windowStart: instant.windowStart,
+                  windowEnd: instant.windowEnd,
+                  isInstant: true,
+                  bookingType: "INSTANT",
+                });
+              }}
+              accessibilityRole="button"
+              accessibilityState={{ selected: bookingMode === "INSTANT" }}
+            >
+              <Ionicons
+                name="flash"
+                size={16}
+                color={bookingMode === "INSTANT" ? "#FFFFFF" : BRAND}
+              />
+              <Text
+                style={[
+                  styles.modeToggleText,
+                  bookingMode === "INSTANT" && styles.modeToggleTextActive,
+                ]}
+              >
+                ⚡ Book Now
+              </Text>
+            </TouchableOpacity>
           </View>
 
-          <Text style={styles.slotsHeading} accessibilityRole="header">
-            Available slots · {formatBookingSchedule(date)}
-          </Text>
+          {bookingMode === "INSTANT" ? (
+            /* ── Instant Dispatch View ── */
+            <View style={styles.instantHeroCard} testID="instant-dispatch-card">
+              <View style={styles.instantBadge}>
+                <Ionicons name="flash" size={14} color="#92400E" />
+                <Text style={styles.instantBadgeText}>EXPRESS DISPATCH</Text>
+              </View>
+              <Text style={styles.instantHeroTitle}>Arriving in 30–45 Minutes</Text>
+              <Text style={styles.instantHeroDesc}>
+                We will dispatch the nearest verified specialist in your area immediately upon booking.
+                Track arrival in real time with live GPS navigation.
+              </Text>
 
-          {isLoading ? (
-            <ActivityIndicator color={BRAND} style={{ marginTop: 32 }} accessibilityLabel="Loading time slots" />
-          ) : error ? (
-            <ErrorNotice message="Could not load time slots." onRetry={() => void refetch()} />
-          ) : slots.length === 0 ? (
-            <View style={styles.empty}>
-              <Text style={styles.emptyTitle}>No slots available</Text>
-              <Text style={styles.emptyDesc}>Try another day — slots open up as partner capacity is confirmed.</Text>
+              {slot?.windowStart && slot?.windowEnd && (
+                <View style={styles.instantWindowBox}>
+                  <Ionicons name="time" size={18} color={BRAND} />
+                  <Text style={styles.instantWindowText}>
+                    Estimated Arrival Window: {formatTime12h(slot.windowStart)} – {formatTime12h(slot.windowEnd)}
+                  </Text>
+                </View>
+              )}
+
+              <View style={styles.instantFeatureRow}>
+                <View style={styles.instantFeatureItem}>
+                  <Ionicons name="navigate-outline" size={16} color={BRAND} />
+                  <Text style={styles.instantFeatureText}>Live GPS</Text>
+                </View>
+                <View style={styles.instantFeatureItem}>
+                  <Ionicons name="shield-checkmark-outline" size={16} color={BRAND} />
+                  <Text style={styles.instantFeatureText}>Verified Specialist</Text>
+                </View>
+                <View style={styles.instantFeatureItem}>
+                  <Ionicons name="refresh-outline" size={16} color={BRAND} />
+                  <Text style={styles.instantFeatureText}>Priority Re-route</Text>
+                </View>
+              </View>
             </View>
           ) : (
-            <View style={{ paddingHorizontal: 16, paddingTop: 4, gap: 10 }}>
-              {slots.map((s) => {
-                const active = slot?.id === s.id;
-                const window = `${formatTime12h(s.windowStart)} – ${formatTime12h(s.windowEnd)}`;
-                const remaining =
-                  typeof s.capacity === "number" && typeof s.bookedCount === "number"
-                    ? s.capacity - s.bookedCount
-                    : null;
-                const lowCapacity = remaining !== null && remaining > 0 && remaining <= LOW_CAPACITY_THRESHOLD;
-                return (
-                  <TouchableOpacity
-                    key={s.id}
-                    testID={`schedule-slot-${s.id}`}
-                    style={[styles.slot, active && styles.slotActive]}
-                    onPress={() => {
-                      triggerHaptic("light");
-                      setSlot({ id: s.id, date: s.date, windowStart: s.windowStart, windowEnd: s.windowEnd });
-                    }}
-                    activeOpacity={0.8}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected: active }}
-                    accessibilityLabel={`Arrival window ${window}${lowCapacity ? `, only ${remaining} left` : ""}`}
-                  >
-                    <View style={styles.slotRow}>
-                      <Text style={[styles.slotText, active && { color: BRAND }]}>{window}</Text>
-                      {active ? <Ionicons name="checkmark-circle" size={20} color={BRAND} /> : null}
-                    </View>
-                    <Text style={styles.slotNote}>Partner arrives within this window</Text>
-                    {lowCapacity ? (
-                      <Text style={styles.lowCapacity}>
-                        Only {remaining} {remaining === 1 ? "spot" : "spots"} left
-                      </Text>
-                    ) : null}
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
+            /* ── Scheduled Days and Slots ── */
+            <>
+              <View>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.dayRow}>
+                  {days.map((d) => {
+                    const active = d.iso === date;
+                    return (
+                      <TouchableOpacity
+                        key={d.iso}
+                        testID={`schedule-day-${d.iso}`}
+                        style={[styles.day, active && styles.dayActive]}
+                        onPress={() => {
+                          if (d.iso === date) return;
+                          triggerHaptic("light");
+                          setDate(d.iso);
+                          setSlot(null);
+                        }}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: active }}
+                        accessibilityLabel={d.a11yLabel}
+                      >
+                        <Text style={[styles.dow, active && styles.dayTextActive]}>{d.dow}</Text>
+                        <Text style={[styles.dom, active && styles.dayTextActive]}>{d.dom}</Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </ScrollView>
+              </View>
+
+              <Text style={styles.slotsHeading} accessibilityRole="header">
+                Available slots · {formatBookingSchedule(date)}
+              </Text>
+
+              {isLoading ? (
+                <ActivityIndicator color={BRAND} style={{ marginTop: 32 }} accessibilityLabel="Loading time slots" />
+              ) : error ? (
+                <ErrorNotice message="Could not load time slots." onRetry={() => void refetch()} />
+              ) : slots.length === 0 ? (
+                <View style={styles.empty}>
+                  <Text style={styles.emptyTitle}>No slots available</Text>
+                  <Text style={styles.emptyDesc}>Try another day — slots open up as partner capacity is confirmed.</Text>
+                </View>
+              ) : (
+                <View style={{ paddingHorizontal: 16, paddingTop: 4, gap: 10 }}>
+                  {slots.map((s) => {
+                    const active = slot?.id === s.id;
+                    const window = `${formatTime12h(s.windowStart)} – ${formatTime12h(s.windowEnd)}`;
+                    const remaining =
+                      typeof s.capacity === "number" && typeof s.bookedCount === "number"
+                        ? s.capacity - s.bookedCount
+                        : null;
+                    const lowCapacity = remaining !== null && remaining > 0 && remaining <= LOW_CAPACITY_THRESHOLD;
+                    return (
+                      <TouchableOpacity
+                        key={s.id}
+                        testID={`schedule-slot-${s.id}`}
+                        style={[styles.slot, active && styles.slotActive]}
+                        onPress={() => {
+                          triggerHaptic("light");
+                          setSlot({
+                            id: s.id,
+                            date: s.date,
+                            windowStart: s.windowStart,
+                            windowEnd: s.windowEnd,
+                          });
+                        }}
+                        activeOpacity={0.8}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: active }}
+                        accessibilityLabel={`Arrival window ${window}${lowCapacity ? `, only ${remaining} left` : ""}`}
+                      >
+                        <View style={styles.slotRow}>
+                          <Text style={[styles.slotText, active && { color: BRAND }]}>{window}</Text>
+                          {active ? <Ionicons name="checkmark-circle" size={20} color={BRAND} /> : null}
+                        </View>
+                        <Text style={styles.slotNote}>Partner arrives within this window</Text>
+                        {lowCapacity ? (
+                          <Text style={styles.lowCapacity}>
+                            Only {remaining} {remaining === 1 ? "spot" : "spots"} left
+                          </Text>
+                        ) : null}
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              )}
+            </>
           )}
         </ScrollView>
       )}
@@ -688,5 +827,115 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_400Regular",
     color: MUTED,
     textAlign: "center",
+  },
+  modeToggleContainer: {
+    flexDirection: "row",
+    backgroundColor: "#F1F5F9",
+    borderRadius: 12,
+    marginHorizontal: 16,
+    marginTop: 14,
+    marginBottom: 8,
+    padding: 4,
+    gap: 4,
+  },
+  modeToggleBtn: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    paddingVertical: 10,
+    borderRadius: 8,
+  },
+  modeToggleBtnActive: {
+    backgroundColor: BRAND,
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.1,
+    shadowRadius: 2,
+    elevation: 2,
+  },
+  modeToggleText: {
+    fontSize: 13,
+    fontFamily: "Inter_600SemiBold",
+    color: INK,
+  },
+  modeToggleTextActive: {
+    color: "#FFFFFF",
+  },
+  instantHeroCard: {
+    margin: 16,
+    backgroundColor: "#FFFFFF",
+    borderRadius: 16,
+    padding: 20,
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
+    shadowColor: "#0F172A",
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.05,
+    shadowRadius: 8,
+    elevation: 2,
+  },
+  instantBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    alignSelf: "flex-start",
+    backgroundColor: "#FEF3C7",
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 6,
+    gap: 4,
+    marginBottom: 10,
+  },
+  instantBadgeText: {
+    fontSize: 11,
+    fontFamily: "Inter_700Bold",
+    color: "#92400E",
+    letterSpacing: 0.5,
+  },
+  instantHeroTitle: {
+    fontSize: 18,
+    fontFamily: "Inter_700Bold",
+    color: INK,
+    marginBottom: 6,
+  },
+  instantHeroDesc: {
+    fontSize: 13,
+    fontFamily: "Inter_400Regular",
+    color: MUTED,
+    lineHeight: 18,
+    marginBottom: 14,
+  },
+  instantWindowBox: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "#E6F4F1",
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 8,
+    gap: 8,
+    marginBottom: 14,
+  },
+  instantWindowText: {
+    fontSize: 13,
+    fontFamily: "Inter_600SemiBold",
+    color: BRAND,
+  },
+  instantFeatureRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    borderTopWidth: 1,
+    borderTopColor: LINE,
+    paddingTop: 14,
+  },
+  instantFeatureItem: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  instantFeatureText: {
+    fontSize: 11,
+    fontFamily: "Inter_500Medium",
+    color: INK,
   },
 });

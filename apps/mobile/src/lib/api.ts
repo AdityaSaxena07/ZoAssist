@@ -535,6 +535,30 @@ export const availabilityApi = {
       };
     }
   },
+  getWorkerSlots: async (
+    serviceAreaId: string,
+    date: string,
+    durationMinutes?: number,
+    serviceId?: string,
+  ) => {
+    try {
+      const params = new URLSearchParams({ serviceAreaId, date });
+      if (durationMinutes) params.append("durationMinutes", String(durationMinutes));
+      if (serviceId) params.append("serviceId", serviceId);
+      return await api.get<{
+        success: boolean;
+        data: Array<{
+          windowStart: string;
+          windowEnd: string;
+          capacity: number;
+          availableWorkers: number;
+          candidateWorkerUids?: string[];
+        }>;
+      }>(`/availability/worker-slots?${params.toString()}`);
+    } catch {
+      return { success: false, data: [] };
+    }
+  },
 };
 
 
@@ -711,6 +735,37 @@ export const bookingApi = {
     api.post<{ data: any }>(`/bookings/${bookingId}/extensions`, body, token),
   approveExtension: (bookingId: string, extensionId: string, token?: string) =>
     api.post<{ data: any }>(`/bookings/${bookingId}/extensions/${extensionId}/approve`, {}, token),
+  reschedule: (
+    bookingId: string,
+    body: {
+      newDate: string;
+      newWindowStart: string;
+      newWindowEnd: string;
+      newSlotId?: string;
+      reason?: string;
+    },
+    token?: string,
+  ) =>
+    api.post<{
+      success: boolean;
+      message: string;
+      data: {
+        id: string;
+        scheduledDate: string;
+        scheduledWindow: string;
+        status: string;
+        rescheduleCount: number;
+      };
+    }>(`/bookings/${bookingId}/reschedule`, body, token),
+  retryDispatch: (bookingId: string, token?: string) =>
+    api.post<{
+      success: boolean;
+      message: string;
+      data: {
+        id: string;
+        status: string;
+      };
+    }>(`/bookings/${bookingId}/retry-dispatch`, {}, token),
 };
 
 // ─── Society Geofencing & Community endpoints ─────────────────────────────────

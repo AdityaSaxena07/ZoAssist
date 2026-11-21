@@ -23,6 +23,7 @@ import {
   claimSlotReservation,
   confirmSlotReservation,
   releaseSlotReservation,
+  rescheduleSlotReservation,
 } from "../services/worker-slots.js";
 
 const router = Router();
@@ -76,6 +77,8 @@ const bookingCreateSchema = z.object({
   appliedUserPassId: z.string().optional(),
   specialInstructions: z.string().max(500).default(""),
   idempotencyKey: z.string().optional(),
+  bookingType: z.enum(["INSTANT", "SCHEDULED"]).default("SCHEDULED"),
+  isInstant: z.boolean().default(false),
 });
 
 // GET /v1/bookings — customer booking history
@@ -596,19 +599,44 @@ router.post("/", requireAuth, async (req: AuthRequest, res: Response): Promise<v
   }
 
   // 5. Atomically claim a slot for this area + date (fails if full, inactive or mismatched)
-  const slot = await AvailabilitySlot.findOneAndUpdate(
-    {
-      _id: body.availabilitySlotId,
+  const isInstant = Boolean(
+    body.isInstant ||
+      body.availabilitySlotId === "instant" ||
+      body.availabilitySlotId.startsWith("instant-") ||
+      body.bookingType === "INSTANT",
+  );
+
+  let slot: any;
+  if (isInstant) {
+    const now = new Date();
+    const startHour = String(now.getHours()).padStart(2, "0");
+    const startMin = String(now.getMinutes()).padStart(2, "0");
+    const windowStart = `${startHour}:${startMin}`;
+    const windowEnd = addMinutesToTimeString(windowStart, 45);
+    slot = {
+      _id: "instant",
+      serviceAreaId: area.cityId,
       date: body.scheduledDate,
-      isActive: true,
-      $expr: { $lt: ["$bookedCount", "$capacity"] },
-    },
-    { $inc: { bookedCount: 1 } },
-    { returnDocument: "after" },
-  ).lean();
-  if (!slot) {
-    res.status(409).json({ error: "This time slot is no longer available. Please choose another." });
-    return;
+      windowStart,
+      windowEnd,
+      capacity: 99,
+      bookedCount: 0,
+    };
+  } else {
+    slot = await AvailabilitySlot.findOneAndUpdate(
+      {
+        _id: body.availabilitySlotId,
+        date: body.scheduledDate,
+        isActive: true,
+        $expr: { $lt: ["$bookedCount", "$capacity"] },
+      },
+      { $inc: { bookedCount: 1 } },
+      { returnDocument: "after" },
+    ).lean();
+    if (!slot) {
+      res.status(409).json({ error: "This time slot is no longer available. Please choose another." });
+      return;
+    }
   }
 
   // 6. Create booking; release the slot if the insert fails
@@ -707,6 +735,8 @@ router.post("/", requireAuth, async (req: AuthRequest, res: Response): Promise<v
       scheduledWindowStart: slot.windowStart,
       scheduledWindowEnd: slot.windowEnd,
       availabilitySlotId: body.availabilitySlotId,
+      bookingType: isInstant ? "INSTANT" : (body.bookingType || "SCHEDULED"),
+      isInstant,
       subtotalPaise: body.subtotalPaise,
       discountPaise: body.discountPaise,
       serviceFeePaise: body.serviceFeePaise,
@@ -1024,6 +1054,212 @@ router.post("/:bookingId/review", requireAuth, async (req: AuthRequest, res: Res
   }
 
   res.status(201).json({ data: review });
+});
+
+// ─── Customer Booking Rescheduling & Dispatch Retry (TSK-CUSTOMER-BOOKING-FLOW-001) ───
+
+const rescheduleBookingSchema = z.object({
+  newDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "newDate must be YYYY-MM-DD"),
+  newWindowStart: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Invalid HH:mm format"),
+  newWindowEnd: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Invalid HH:mm format"),
+  newSlotId: z.string().optional(),
+  reason: z.string().max(200).optional(),
+});
+
+// POST /v1/bookings/:bookingId/reschedule
+router.post("/:bookingId/reschedule", requireAuth, async (req: AuthRequest, res: Response): Promise<void> => {
+  await connectMongo();
+  const idParam = getParam(req, "bookingId");
+  const parsed = rescheduleBookingSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Invalid reschedule request.", details: parsed.error.flatten().fieldErrors });
+    return;
+  }
+  const { newDate, newWindowStart, newWindowEnd, newSlotId, reason } = parsed.data;
+
+  const booking = await Booking.findOne(customerBookingQuery(idParam, req.user!.uid));
+  if (!booking) {
+    res.status(404).json({ error: "Booking not found." });
+    return;
+  }
+
+  // Non-reschedulable terminal / live states
+  const nonReschedulable = ["IN_PROGRESS", "COMPLETED", "CANCELLED", "REFUNDED", "REFUND_PENDING"];
+  if (nonReschedulable.includes(booking.status)) {
+    res.status(409).json({
+      error: `Booking cannot be rescheduled in ${booking.status} status.`,
+      code: "BOOKING_NOT_RESCHEDULABLE",
+    });
+    return;
+  }
+
+  if (booking.status === "PARTNER_ARRIVED") {
+    res.status(409).json({
+      error: "Specialist has already arrived at your doorstep. Rescheduling is no longer available.",
+      code: "PARTNER_ALREADY_ARRIVED",
+    });
+    return;
+  }
+
+  // Validate not in past
+  const now = new Date();
+  const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  if (newDate < todayStr) {
+    res.status(400).json({ error: "Cannot reschedule to a past date." });
+    return;
+  }
+
+  // If same day, window must be in future (at least 30m ahead)
+  if (newDate === todayStr) {
+    const currentMin = now.getHours() * 60 + now.getMinutes();
+    const [startH = 0, startM = 0] = newWindowStart.split(":").map(Number);
+    const windowStartMin = startH * 60 + startM;
+    if (windowStartMin <= currentMin + 30) {
+      res.status(400).json({ error: "Rescheduled arrival window must be at least 30 minutes in advance for same-day visits." });
+      return;
+    }
+  }
+
+  // Capacity claim on AvailabilitySlot if newSlotId provided
+  if (newSlotId && mongoose.isValidObjectId(newSlotId)) {
+    const newSlot = await AvailabilitySlot.findOneAndUpdate(
+      {
+        _id: newSlotId,
+        date: newDate,
+        isActive: true,
+        $expr: { $lt: ["$bookedCount", "$capacity"] },
+      },
+      { $inc: { bookedCount: 1 } },
+      { returnDocument: "after" },
+    );
+    if (!newSlot) {
+      res.status(409).json({ error: "Selected time slot is no longer available. Please choose another." });
+      return;
+    }
+    // Release old catalog slot
+    if (booking.availabilitySlotId && mongoose.isValidObjectId(booking.availabilitySlotId)) {
+      await AvailabilitySlot.findByIdAndUpdate(booking.availabilitySlotId, {
+        $inc: { bookedCount: -1 },
+      }).catch(() => {});
+    }
+  }
+
+  // Reschedule conflict-free slot reservation
+  await rescheduleSlotReservation(
+    booking.bookingId,
+    newDate,
+    newWindowStart,
+    120,
+    booking.serviceAreaId,
+  );
+
+  // Cancel any active offer/assignment if specialist was previously assigned
+  const hadAssignedPartner = Boolean(booking.assignedPartner?.partnerUid);
+  if (hadAssignedPartner) {
+    const cancelledAssignments = await Assignment.find({
+      bookingId: booking.bookingId,
+      status: { $in: ["OFFERED", "ASSIGNED", "ACCEPTED", "EN_ROUTE"] },
+    }).lean();
+
+    if (cancelledAssignments.length > 0) {
+      await Assignment.updateMany(
+        { bookingId: booking.bookingId, status: { $in: ["OFFERED", "ASSIGNED", "ACCEPTED", "EN_ROUTE"] } },
+        {
+          $set: { status: "CANCELLED" },
+          $push: {
+            statusHistory: {
+              status: "CANCELLED",
+              changedBy: req.user!.uid,
+              changedAt: new Date(),
+              note: `Customer rescheduled visit to ${newDate} (${newWindowStart} - ${newWindowEnd})`,
+            },
+          },
+        },
+      ).catch(() => {});
+
+      const partnerUids = [...new Set(cancelledAssignments.map((a) => a.partnerUid).filter(Boolean))];
+      if (partnerUids.length > 0) {
+        await PartnerProfile.updateMany(
+          { $or: [{ uid: { $in: partnerUids } }, { partnerUid: { $in: partnerUids } }] },
+          { $set: { activeAssignment: null, dutyState: "AVAILABLE" } },
+        ).catch(() => {});
+      }
+    }
+    booking.assignedPartner = null as any;
+  }
+
+  booking.scheduledDate = newDate;
+  booking.scheduledWindowStart = newWindowStart;
+  booking.scheduledWindowEnd = newWindowEnd;
+  booking.originalScheduledWindowEnd = newWindowEnd;
+  booking.totalExtensionMinutes = 0;
+  booking.extensions = [] as any;
+  if (newSlotId) {
+    booking.availabilitySlotId = newSlotId;
+  }
+  booking.rescheduledAt = new Date();
+  booking.rescheduleCount = (booking.rescheduleCount || 0) + 1;
+  if (booking.status === "ASSIGNMENT_FAILED" || hadAssignedPartner) {
+    booking.status = "CONFIRMED";
+  }
+  await booking.save();
+
+  // If confirmed and paid, trigger autoAssignPartner for the new schedule
+  if (booking.status === "CONFIRMED" && (booking.paymentStatus === "PAID" || booking.paymentStatus === "WAIVED" || booking.paymentStatus === "PASS_COVERED")) {
+    autoAssignPartner(booking.bookingId).catch(() => {});
+  }
+
+  dispatchLifecycleNotification({
+    type: "BOOKING_CONFIRMED",
+    recipientUid: booking.customerUid,
+    bookingId: booking.bookingId,
+  });
+
+  res.json({
+    success: true,
+    data: {
+      id: booking.bookingId,
+      bookingId: booking.bookingId,
+      status: booking.status,
+      scheduledDate: booking.scheduledDate,
+      scheduledWindowStart: booking.scheduledWindowStart,
+      scheduledWindowEnd: booking.scheduledWindowEnd,
+      scheduledWindow: `${booking.scheduledWindowStart} - ${booking.scheduledWindowEnd}`,
+      rescheduleCount: booking.rescheduleCount,
+    },
+  });
+});
+
+// POST /v1/bookings/:bookingId/retry-dispatch — customer retries finding specialist on ASSIGNMENT_FAILED
+router.post("/:bookingId/retry-dispatch", requireAuth, async (req: AuthRequest, res: Response): Promise<void> => {
+  await connectMongo();
+  const idParam = getParam(req, "bookingId");
+  const booking = await Booking.findOne(customerBookingQuery(idParam, req.user!.uid));
+  if (!booking) {
+    res.status(404).json({ error: "Booking not found." });
+    return;
+  }
+
+  if (booking.status !== "ASSIGNMENT_FAILED") {
+    res.status(409).json({
+      error: `Cannot retry dispatch in ${booking.status} status. Only ASSIGNMENT_FAILED bookings can be retried.`,
+      code: "INVALID_DISPATCH_RETRY_STATE",
+    });
+    return;
+  }
+
+  booking.status = "CONFIRMED";
+  await booking.save();
+  autoAssignPartner(booking.bookingId).catch(() => {});
+
+  res.json({
+    success: true,
+    data: {
+      bookingId: booking.bookingId,
+      status: "CONFIRMED",
+      message: "Searching for nearby specialists...",
+    },
+  });
 });
 
 export default router;

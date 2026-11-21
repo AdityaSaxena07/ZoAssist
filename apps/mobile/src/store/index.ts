@@ -441,6 +441,8 @@ export interface CheckoutSlot {
   date: string;
   windowStart: string;
   windowEnd: string;
+  isInstant?: boolean | undefined;
+  bookingType?: "INSTANT" | "SCHEDULED" | undefined;
   isMonthly?: boolean;
   frequency?: "DAILY_7_DAYS" | "MON_TO_SAT";
   mealSlots?: {

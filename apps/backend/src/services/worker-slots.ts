@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { WorkerSchedule, WorkerSlotReservation, type IWeeklyShift, type IDateOverride } from "../models/WorkerSlot.js";
 import { PartnerProfile } from "../models/Other.js";
+import { Booking } from "../models/Booking.js";
 
 export function timeStringToMinutes(timeStr: string): number {
   const parts = timeStr.trim().split(":");
@@ -104,17 +105,37 @@ export async function updateWorkerSchedule(
 export async function addDateOverride(
   partnerUid: string,
   override: IDateOverride,
-) {
+  options?: { force?: boolean },
+): Promise<{ success: boolean; schedule?: any; conflictingReservations?: any[]; error?: string }> {
   await getWorkerSchedule(partnerUid); // ensure schedule exists
+
+  // If setting OFF, HOLIDAY, or LEAVE, check for existing active reservations unless forced
+  if (!options?.force && (override.type === "OFF" || override.type === "HOLIDAY" || override.type === "LEAVE")) {
+    const conflicting = await WorkerSlotReservation.find({
+      partnerUid,
+      date: override.date,
+      status: { $in: ["HELD", "CONFIRMED"] },
+    }).lean();
+    if (conflicting.length > 0) {
+      return {
+        success: false,
+        error: "EXISTING_RESERVATIONS_CONFLICT",
+        conflictingReservations: conflicting,
+      };
+    }
+  }
+
   await WorkerSchedule.updateOne(
     { partnerUid },
     { $pull: { dateOverrides: { date: override.date } } },
   );
-  return WorkerSchedule.findOneAndUpdate(
+  const updated = await WorkerSchedule.findOneAndUpdate(
     { partnerUid },
     { $push: { dateOverrides: override } },
     { returnDocument: "after" },
   ).lean();
+
+  return { success: true, schedule: updated };
 }
 
 /**
@@ -231,6 +252,25 @@ export async function isPartnerAvailableForWindow(
       available: false,
       reason: `Conflict with existing reservation (${conflicting.reservationId}) from ${conflicting.windowStart} to ${conflicting.windowEnd}.`,
     };
+  }
+
+  // 3. In-flight active booking check
+  const activeBooking = await Booking.findOne({
+    "assignedPartner.partnerUid": partnerUid,
+    scheduledDate: date,
+    status: { $in: ["PARTNER_ASSIGNED", "PARTNER_EN_ROUTE", "PARTNER_ARRIVED", "IN_PROGRESS"] },
+  }).lean();
+
+  if (activeBooking) {
+    const bookingDuration = (activeBooking as any).durationMinutes || 120;
+    const bStartMin = timeStringToMinutes(activeBooking.scheduledWindowStart || "09:00");
+    const bEndMin = bStartMin + bookingDuration;
+    if (bufferStartMinutes < bEndMin + bufferMinutes && bufferEndMinutes > bStartMin - bufferMinutes) {
+      return {
+        available: false,
+        reason: `Conflict with active in-progress booking (${activeBooking.bookingId}).`,
+      };
+    }
   }
 
   return { available: true };
@@ -475,19 +515,29 @@ export async function claimSlotReservation(
  */
 export async function confirmSlotReservation(
   reservationIdOrBookingId: string,
-): Promise<{ success: boolean; reservation?: any }> {
+): Promise<{ success: boolean; reservation?: any; reason?: string }> {
+  const now = new Date();
   const reservation = await WorkerSlotReservation.findOneAndUpdate(
     {
-      $or: [
-        { reservationId: reservationIdOrBookingId },
-        { bookingId: reservationIdOrBookingId },
+      $and: [
+        {
+          $or: [
+            { reservationId: reservationIdOrBookingId },
+            { bookingId: reservationIdOrBookingId },
+          ],
+        },
+        {
+          $or: [
+            { status: "CONFIRMED" },
+            { status: "HELD", heldUntil: { $gt: now } },
+          ],
+        },
       ],
-      status: { $in: ["HELD", "CONFIRMED"] },
     },
     {
       $set: {
         status: "CONFIRMED",
-        confirmedAt: new Date(),
+        confirmedAt: now,
         heldUntil: null,
       },
     },
@@ -495,7 +545,7 @@ export async function confirmSlotReservation(
   ).lean();
 
   if (!reservation) {
-    return { success: false };
+    return { success: false, reason: "HOLD_EXPIRED_OR_NOT_FOUND" };
   }
 
   return { success: true, reservation };

@@ -1141,6 +1141,22 @@ router.post("/jobs/:bookingId/accept", requirePartnerAuth, async (req: AuthReque
       return;
     }
 
+    if (partner.isOnline === false) {
+      res.status(400).json({
+        error: "Cannot accept dispatch offers while offline. Please toggle online first.",
+        code: "PARTNER_OFFLINE",
+      });
+      return;
+    }
+
+    if (partner.dutyState === "BUSY") {
+      res.status(409).json({
+        error: "Specialist is already busy with an active job.",
+        code: "PARTNER_ALREADY_BUSY",
+      });
+      return;
+    }
+
     // Atomically claim the assignment before assignmentExpiresAt deadline
     // STRICT: Only status: "OFFERED" and assignmentExpiresAt strictly > now
     const assignment = await Assignment.findOneAndUpdate(
@@ -1261,9 +1277,19 @@ router.post("/jobs/:bookingId/accept", requirePartnerAuth, async (req: AuthReque
           },
         },
       );
+      await PartnerProfile.updateOne(
+        { uid: partnerUid, activeAssignment: assignment.assignmentId },
+        { $set: { dutyState: "AVAILABLE", activeAssignment: null } },
+      );
       res.status(409).json({ error: "This booking is no longer available.", code: "BOOKING_NOT_ACCEPTABLE" });
       return;
     }
+
+    // Atomically link active assignment and transition duty state to BUSY
+    await PartnerProfile.updateOne(
+      { uid: partnerUid },
+      { $set: { dutyState: "BUSY", activeAssignment: assignment.assignmentId } },
+    );
 
     dispatchLifecycleNotification({
       type: "PARTNER_ASSIGNED",
@@ -1282,6 +1308,16 @@ router.post("/jobs/:bookingId/accept", requirePartnerAuth, async (req: AuthReque
     });
   } catch (err: any) {
     if (err?.code === 11000) {
+      const isPartnerConflict =
+        err?.keyPattern?.partnerUid !== undefined ||
+        err?.message?.includes("uniq_active_partner_execution");
+      if (isPartnerConflict) {
+        res.status(409).json({
+          error: "Specialist already has an active in-flight assignment.",
+          code: "ALREADY_ASSIGNED",
+        });
+        return;
+      }
       res.status(409).json({
         error: "This booking has already been accepted by another specialist.",
         code: "ALREADY_ACCEPTED",
@@ -2009,8 +2045,16 @@ router.post("/schedule/overrides", requirePartnerAuth, async (req: AuthRequest, 
       });
       return;
     }
-    const updated = await addDateOverride(partnerUid, parsed.data);
-    res.json({ data: updated });
+    const result = await addDateOverride(partnerUid, parsed.data);
+    if (!result.success) {
+      res.status(409).json({
+        error: "Existing active reservations conflict with requested leave.",
+        code: result.error,
+        conflictingReservations: result.conflictingReservations,
+      });
+      return;
+    }
+    res.json({ data: result.schedule });
   } catch (err: any) {
     res.status(500).json({ error: "Failed to add date override." });
   }

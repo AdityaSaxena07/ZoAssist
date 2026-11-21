@@ -67,6 +67,7 @@ const partnerProfileSchema = new Schema(
 );
 
 partnerProfileSchema.index({ location: "2dsphere" });
+partnerProfileSchema.index({ verificationStatus: 1, isOnline: 1, dutyState: 1 });
 
 export const PartnerProfile = model("PartnerProfile", partnerProfileSchema);
 

@@ -452,6 +452,8 @@ export default function CheckoutReviewScreen() {
           address: effectiveAddress!,
           scheduledDate: slot!.date,
           availabilitySlotId: slot!.id,
+          isInstant: Boolean(slot!.isInstant),
+          bookingType: slot!.isInstant ? ("INSTANT" as const) : ("SCHEDULED" as const),
           subtotalPaise: quote.subtotalPaise,
           discountPaise: quote.discountPaise,
           serviceFeePaise: quote.serviceFeePaise,
@@ -745,28 +747,50 @@ export default function CheckoutReviewScreen() {
       <ScrollView contentContainerStyle={styles.scroll}>
         {/* Schedule */}
         <Text style={styles.sectionTitle}>
-          {slot.isMonthly ? "MONTHLY SERVICE SCHEDULE" : "SCHEDULED TIME"}
+          {slot.isMonthly
+            ? "MONTHLY SERVICE SCHEDULE"
+            : slot.isInstant
+            ? "⚡ INSTANT DISPATCH"
+            : "SCHEDULED TIME"}
         </Text>
         <Card style={styles.card}>
           <View style={styles.row}>
             <Ionicons
-              name={slot.isMonthly ? "restaurant-outline" : "calendar-outline"}
+              name={
+                slot.isMonthly
+                  ? "restaurant-outline"
+                  : slot.isInstant
+                  ? "flash"
+                  : "calendar-outline"
+              }
               size={20}
-              color={BRAND}
+              color={slot.isInstant ? "#B45309" : BRAND}
             />
             <View style={{ flex: 1, marginLeft: 10 }}>
               <Text style={styles.cardMainText}>
-                {slot.isMonthly ? `Starts ${slot.date} (30-Day Plan)` : slot.date}
+                {slot.isMonthly
+                  ? `Starts ${slot.date} (30-Day Plan)`
+                  : slot.isInstant
+                  ? "Instant Arrival (Within 30–45 mins)"
+                  : slot.date}
               </Text>
               <Text style={styles.cardSubText}>
                 {slot.isMonthly
                   ? `Daily shifts: Lunch (${slot.windowStart}) & Dinner (${slot.windowEnd}) · ${
                       slot.frequency === "MON_TO_SAT" ? "Mon to Sat" : "All 7 Days"
                     }`
+                  : slot.isInstant
+                  ? `Estimated arrival: ${slot.windowStart} – ${slot.windowEnd}. Nearest specialist dispatched immediately.`
                   : `Arrival window: ${slot.windowStart} – ${slot.windowEnd}`}
               </Text>
             </View>
           </View>
+          {!slot.isInstant && !slot.isMonthly && (
+            <View style={styles.holdBadgeRow}>
+              <Ionicons name="time-outline" size={14} color="#0D5C58" />
+              <Text style={styles.holdBadgeText}>Slot reserved for 10 minutes</Text>
+            </View>
+          )}
         </Card>
 
         {/* Address */}
@@ -1374,5 +1398,21 @@ const styles = StyleSheet.create({
     color: "#FFFFFF",
     fontFamily: "Inter_600SemiBold",
     fontSize: 12,
+  },
+  holdBadgeRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "#E6F4F1",
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 6,
+    gap: 4,
+    marginTop: 10,
+    alignSelf: "flex-start",
+  },
+  holdBadgeText: {
+    fontSize: 11,
+    fontFamily: "Inter_600SemiBold",
+    color: "#0D5C58",
   },
 });

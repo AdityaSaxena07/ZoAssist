@@ -2,8 +2,9 @@ import { Booking } from "../models/Booking.js";
 import { PartnerProfile } from "../models/Other.js";
 import { Assignment } from "../models/Assignment.js";
 import { AvailabilitySlot } from "../models/Catalogue.js";
+import { WorkerSlotReservation } from "../models/WorkerSlot.js";
 import { revertCouponRedemption } from "./coupon-engine.js";
-import { releaseSlotReservation, sweepExpiredHeldSlots } from "./worker-slots.js";
+import { releaseSlotReservation, sweepExpiredHeldSlots, timeStringToMinutes } from "./worker-slots.js";
 import { randomBytes } from "node:crypto";
 import { isProduction, isTestModeEnabled } from "../lib/env-validator.js";
 
@@ -58,6 +59,7 @@ export interface AutoAssignResult {
     assignmentExpiresAt?: Date;
     isLocationFresh?: boolean;
     locationAgeMs?: number;
+    etaDisclaimer?: string;
   };
   reason?: string;
 }
@@ -71,12 +73,20 @@ export interface AutoAssignResult {
  * Excludes any partners in `excludePartnerUids` or partners who previously rejected or timed out on this booking.
  */
 export async function autoAssignPartner(
-  bookingId: string,
+  bookingOrId: string | any,
   excludePartnerUids: string[] = [],
 ): Promise<AutoAssignResult> {
-  const booking = await Booking.findOne({
-    $or: [{ bookingId }, { id: bookingId }],
-  });
+  const targetBookingId =
+    typeof bookingOrId === "string"
+      ? bookingOrId
+      : bookingOrId?.bookingId || bookingOrId?.id || bookingOrId?._id?.toString();
+
+  const booking =
+    typeof bookingOrId === "object" && bookingOrId !== null && bookingOrId.bookingId && Array.isArray(bookingOrId.items)
+      ? bookingOrId
+      : await Booking.findOne({
+          $or: [{ bookingId: targetBookingId }, { id: targetBookingId }],
+        });
 
   if (!booking) {
     return { success: false, reason: "Booking not found" };
@@ -143,14 +153,23 @@ export async function autoAssignPartner(
     bookingId: { $ne: booking.bookingId },
   }).distinct("partnerUid");
 
+  // In-Flight Execution Defense: Exclude specialists who currently have an active job in progress on another booking
+  const inFlightAssignments = await Assignment.find({
+    status: { $in: ["ACCEPTED", "EN_ROUTE", "ARRIVED", "IN_PROGRESS"] },
+    bookingId: { $ne: booking.bookingId },
+  }).distinct("partnerUid");
+
   const allExcluded = new Set([
     ...excludePartnerUids,
     ...pastAssignments.map(String),
     ...activeOtherOffers.map(String),
+    ...inFlightAssignments.map(String),
   ]);
 
-  const targetLat = booking.address?.latitude ?? 28.474;
-  const targetLon = booking.address?.longitude ?? 77.503;
+  const rawLat = booking.address?.latitude;
+  const rawLon = booking.address?.longitude;
+  const targetLat = typeof rawLat === "number" && Number.isFinite(rawLat) && rawLat >= -90 && rawLat <= 90 ? rawLat : 28.474;
+  const targetLon = typeof rawLon === "number" && Number.isFinite(rawLon) && rawLon >= -180 && rawLon <= 180 ? rawLon : 77.503;
 
   // Extract service categories requested
   const requiredServiceSlugs = booking.items.map((i: any) => i.serviceId);
@@ -159,6 +178,7 @@ export async function autoAssignPartner(
   const approvedPartners = await PartnerProfile.find({
     verificationStatus: "APPROVED",
     isOnline: true,
+    dutyState: { $ne: "BUSY" },
     uid: { $nin: Array.from(allExcluded) },
   }).lean();
 
@@ -176,7 +196,27 @@ export async function autoAssignPartner(
     .distinct("assignedPartner.partnerUid")
     .lean();
 
-  const busySet = new Set(busyPartnerUids.map(String));
+  // Unified Commitment: Check active WorkerSlotReservation overlaps for this booking's scheduled window
+  const bookingDuration = (booking as any).durationMinutes || 120;
+  const bookingStartMin = timeStringToMinutes(booking.scheduledWindowStart || "10:00");
+  const bookingEndMin = bookingStartMin + bookingDuration;
+
+  const reservedPartnerUids = await WorkerSlotReservation.find({
+    date: booking.scheduledDate,
+    status: { $in: ["HELD", "CONFIRMED"] },
+    bufferStartMinutes: { $lt: bookingEndMin + 15 },
+    bufferEndMinutes: { $gt: bookingStartMin - 15 },
+    $or: [
+      { status: "CONFIRMED" },
+      { status: "HELD", heldUntil: { $gt: now } },
+    ],
+    bookingId: { $ne: booking.bookingId },
+  }).distinct("partnerUid");
+
+  const busySet = new Set([
+    ...busyPartnerUids.map(String),
+    ...reservedPartnerUids.map(String),
+  ]);
 
   // Filter available partners matching skills / service
   const candidatePartners = approvedPartners.filter((p: any) => {
@@ -190,7 +230,7 @@ export async function autoAssignPartner(
 
     const canServe =
       requiredServiceSlugs.length === 0 ||
-      requiredServiceSlugs.some((reqSlug) =>
+      requiredServiceSlugs.some((reqSlug: string) =>
         partnerServices.some(
           (ps) => ps === reqSlug || ps === "general-housekeeping" || reqSlug === "general-housekeeping",
         ),
@@ -200,11 +240,10 @@ export async function autoAssignPartner(
   });
 
   // If none match specific skill, relax to all approved non-busy partners
-  let pool = candidatePartners.length > 0 ? candidatePartners : approvedPartners.filter((p: any) => !busySet.has(p.uid));
+  const pool = candidatePartners.length > 0 ? candidatePartners : approvedPartners.filter((p: any) => !busySet.has(p.uid));
 
-  // In test mode / non-production, if all specialists are currently scheduled for this slot from previous test runs, fall back to approved partners to prevent QA test deadlocks
-  if (pool.length === 0 && (isTestModeEnabled() || !isProduction())) {
-    pool = approvedPartners;
+  if (pool.length === 0) {
+    return { success: false, reason: "No eligible approved partners available for dispatch." };
   }
 
   // Compute distance and evaluate location staleness for each candidate
@@ -278,14 +317,10 @@ export async function autoAssignPartner(
     ring3.sort(compareCandidates);
     selectedCandidate = ring3[0]!;
     searchRing = "Expanded Service Range (7 - 15km)";
-  } else if (scoredCandidates.length > 0) {
-    scoredCandidates.sort(compareCandidates);
-    selectedCandidate = scoredCandidates[0]!;
-    searchRing = "Service Area Standby Specialist";
   }
 
   if (!selectedCandidate) {
-    return { success: false, reason: "No partner available in distance range." };
+    return { success: false, reason: "No partner available in distance range (beyond 15km maximum dispatch perimeter)." };
   }
 
   const p = selectedCandidate.partner;
@@ -365,6 +400,7 @@ export async function autoAssignPartner(
       assignedAt: now,
       distanceKm: selectedCandidate.distanceKm,
       estimatedEtaMinutes: selectedCandidate.estimatedEtaMinutes,
+      etaDisclaimer: "Approximation based on 20 km/h urban traffic model (no live external routing provider)",
       searchRing,
       assignmentExpiresAt: expiresAt,
       isLocationFresh: selectedCandidate.isLocationFresh,
