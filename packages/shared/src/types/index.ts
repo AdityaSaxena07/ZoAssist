@@ -317,6 +317,7 @@ export interface NotificationPreferences {
   reminders: boolean;
   push: boolean;
   sms: boolean;
+  whatsapp?: boolean;
   email: boolean;
 }
 

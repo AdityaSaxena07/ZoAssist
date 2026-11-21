@@ -123,6 +123,38 @@ export default function AccountScreen() {
   const [notifPush, setNotifPush] = useState(true);
   const [notifWhatsapp, setNotifWhatsapp] = useState(true);
   const [notifSms, setNotifSms] = useState(true);
+  const [isSavingNotif, setIsSavingNotif] = useState(false);
+
+  React.useEffect(() => {
+    if (remoteProfile?.notificationPreferences) {
+      const prefs = remoteProfile.notificationPreferences;
+      if (typeof prefs.push === "boolean") setNotifPush(prefs.push);
+      if (typeof prefs.whatsapp === "boolean") setNotifWhatsapp(prefs.whatsapp);
+      if (typeof prefs.sms === "boolean") setNotifSms(prefs.sms);
+    }
+  }, [remoteProfile]);
+
+  const handleSaveNotificationPreferences = async () => {
+    if (!firebaseToken) {
+      setIsNotifModalOpen(false);
+      return;
+    }
+    setIsSavingNotif(true);
+    try {
+      await userApi.updateNotificationPreferences(
+        { push: notifPush, whatsapp: notifWhatsapp, sms: notifSms },
+        firebaseToken,
+      );
+      await queryClient.invalidateQueries({ queryKey: ["userProfile"] });
+      triggerHaptic("light");
+      Alert.alert("Preferences Saved", "Your notification preferences have been saved to your account.");
+      setIsNotifModalOpen(false);
+    } catch (err: any) {
+      Alert.alert("Update Failed", err.message || "Could not save notification preferences.");
+    } finally {
+      setIsSavingNotif(false);
+    }
+  };
 
   // Account Deletion Modal
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
@@ -385,6 +417,12 @@ export default function AccountScreen() {
           />
           <MenuItem
             icon="notifications-outline"
+            label="Activity & Notifications"
+            sublabel="View recent service alerts and updates"
+            onPress={() => router.push("/notifications" as any)}
+          />
+          <MenuItem
+            icon="options-outline"
             label="Notification Preferences"
             sublabel="Booking updates on WhatsApp, SMS, and Push"
             onPress={() => setIsNotifModalOpen(true)}
@@ -567,11 +605,14 @@ export default function AccountScreen() {
             </View>
 
             <TouchableOpacity
-              style={styles.saveBtn}
-              onPress={() => setIsNotifModalOpen(false)}
+              style={[styles.saveBtn, isSavingNotif && { opacity: 0.7 }]}
+              onPress={handleSaveNotificationPreferences}
+              disabled={isSavingNotif}
               activeOpacity={0.8}
             >
-              <Text style={styles.saveBtnText}>Save Preferences</Text>
+              <Text style={styles.saveBtnText}>
+                {isSavingNotif ? "Saving Preferences..." : "Save Preferences"}
+              </Text>
             </TouchableOpacity>
           </View>
         </View>

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { connectMongo } from "../lib/mongodb.js";
 import { getParam } from "../lib/params.js";
 import { UserProfile } from "../models/UserProfile.js";
+import { Notification, type INotification } from "../models/Notification.js";
 import { WaitlistRegistration } from "../models/Other.js";
 import { SupportTicket } from "../models/SupportTicket.js";
 import { requireAuth, type AuthRequest } from "../middleware/auth.js";
@@ -35,10 +36,21 @@ async function handleGetProfile(req: AuthRequest, res: Response): Promise<void> 
 userRouter.get("/", requireAuth, handleGetProfile);
 userRouter.get("/profile", requireAuth, handleGetProfile);
 
+const notifPrefSchema = z.object({
+  bookingUpdates: z.boolean().optional(),
+  promotions: z.boolean().optional(),
+  reminders: z.boolean().optional(),
+  push: z.boolean().optional(),
+  sms: z.boolean().optional(),
+  whatsapp: z.boolean().optional(),
+  email: z.boolean().optional(),
+});
+
 const profileUpdateSchema = z.object({
   displayName: z.string().min(1).max(80).optional(),
   email: z.union([z.string().email(), z.literal(""), z.null()]).optional(),
   phone: z.string().max(20).optional(),
+  notificationPreferences: notifPrefSchema.optional(),
 });
 
 userRouter.put("/profile", requireAuth, async (req: AuthRequest, res: Response): Promise<void> => {
@@ -59,6 +71,7 @@ userRouter.put("/profile", requireAuth, async (req: AuthRequest, res: Response):
       displayName: parsed.data.displayName || "Customer",
       email: parsed.data.email || null,
       phone: req.user?.phone || "",
+      notificationPreferences: parsed.data.notificationPreferences || {},
     });
   } else {
     if (parsed.data.displayName !== undefined) {
@@ -69,6 +82,12 @@ userRouter.put("/profile", requireAuth, async (req: AuthRequest, res: Response):
     }
     if (parsed.data.phone !== undefined) {
       existing.phone = parsed.data.phone;
+    }
+    if (parsed.data.notificationPreferences !== undefined) {
+      existing.notificationPreferences = {
+        ...(existing.notificationPreferences || {}),
+        ...parsed.data.notificationPreferences,
+      };
     }
   }
 
@@ -176,6 +195,138 @@ userRouter.put("/addresses/:addressId/default", requireAuth, async (req: AuthReq
 
   await profile.save();
   res.json({ data: profile.savedAddresses });
+});
+
+// ─── Notification preferences & device tokens ────────────────────────────────
+
+export async function createInAppNotification(params: {
+  recipientUid: string;
+  type: INotification["type"];
+  title: string;
+  body: string;
+  data?: Record<string, unknown>;
+}): Promise<INotification> {
+  await connectMongo();
+  return Notification.create({
+    id: `NOTIF-${randomUUID().replace(/-/g, "").toUpperCase().slice(0, 12)}`,
+    recipientUid: params.recipientUid,
+    type: params.type,
+    title: params.title,
+    body: params.body,
+    data: params.data ?? {},
+    read: false,
+  });
+}
+
+userRouter.put("/notifications/preferences", requireAuth, async (req: AuthRequest, res: Response): Promise<void> => {
+  const parsed = notifPrefSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Invalid notification preferences.", details: parsed.error.flatten() });
+    return;
+  }
+  await connectMongo();
+  const profile = await UserProfile.findOne({ uid: req.user!.uid });
+  if (!profile) {
+    res.status(404).json({ error: "User profile not found." });
+    return;
+  }
+
+  const current = profile.notificationPreferences || {};
+  profile.notificationPreferences = {
+    ...current,
+    ...parsed.data,
+  };
+
+  await profile.save();
+  res.json({ data: profile.notificationPreferences });
+});
+
+const deviceTokenSchema = z.object({
+  token: z.string().min(5).max(500),
+  platform: z.enum(["ios", "android", "web"]).optional(),
+});
+
+userRouter.post("/device-token", requireAuth, async (req: AuthRequest, res: Response): Promise<void> => {
+  const parsed = deviceTokenSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Invalid device token payload.", details: parsed.error.flatten() });
+    return;
+  }
+  await connectMongo();
+  await UserProfile.updateOne(
+    { uid: req.user!.uid },
+    { $addToSet: { fcmTokens: parsed.data.token } },
+  );
+  res.status(201).json({ data: { success: true, token: parsed.data.token } });
+});
+
+userRouter.delete("/device-token", requireAuth, async (req: AuthRequest, res: Response): Promise<void> => {
+  const parsed = deviceTokenSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Invalid device token payload.", details: parsed.error.flatten() });
+    return;
+  }
+  await connectMongo();
+  await UserProfile.updateOne(
+    { uid: req.user!.uid },
+    { $pull: { fcmTokens: parsed.data.token } },
+  );
+  res.json({ data: { success: true } });
+});
+
+// ─── In-app Notifications Feed ───────────────────────────────────────────────
+
+userRouter.get("/notifications", requireAuth, async (req: AuthRequest, res: Response): Promise<void> => {
+  await connectMongo();
+  const limit = Math.min(Number(req.query.limit) || 20, 50);
+  const skip = Math.max(Number(req.query.skip) || 0, 0);
+
+  const [notifications, unreadCount, total] = await Promise.all([
+    Notification.find({ recipientUid: req.user!.uid })
+      .sort({ createdAt: -1, _id: -1 })
+      .skip(skip)
+      .limit(limit)
+      .lean(),
+    Notification.countDocuments({ recipientUid: req.user!.uid, read: false }),
+    Notification.countDocuments({ recipientUid: req.user!.uid }),
+  ]);
+
+  res.json({
+    data: notifications,
+    meta: {
+      unreadCount,
+      total,
+      limit,
+      skip,
+    },
+  });
+});
+
+userRouter.patch("/notifications/:notificationId/read", requireAuth, async (req: AuthRequest, res: Response): Promise<void> => {
+  await connectMongo();
+  const notificationId = getParam(req, "notificationId");
+  const notification = await Notification.findOneAndUpdate(
+    { id: notificationId, recipientUid: req.user!.uid },
+    { $set: { read: true } },
+    { returnDocument: "after" },
+  );
+
+  if (!notification) {
+    res.status(404).json({ error: "Notification not found." });
+    return;
+  }
+
+  res.json({ data: notification });
+});
+
+userRouter.post("/notifications/read-all", requireAuth, async (req: AuthRequest, res: Response): Promise<void> => {
+  await connectMongo();
+  const result = await Notification.updateMany(
+    { recipientUid: req.user!.uid, read: false },
+    { $set: { read: true } },
+  );
+
+  res.json({ data: { updatedCount: result.modifiedCount } });
 });
 
 // ─── Waitlist ─────────────────────────────────────────────────────────────────

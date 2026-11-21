@@ -330,20 +330,36 @@ export default function HomeScreen() {
           <ZoAssistLogo size={28} variant="dark" />
         </View>
 
-        {/* Compact Location Pill */}
-        <TouchableOpacity
-          style={styles.locationSelector}
-          onPress={() => router.push("/location")}
-          activeOpacity={0.8}
-          accessibilityRole="button"
-          accessibilityLabel={`Service location: ${locationTitle}`}
-        >
-          <Ionicons name="location-sharp" size={13} color={BRAND} />
-          <Text style={styles.locationTitle} numberOfLines={1}>
-            {locationTitle}
-          </Text>
-          <Ionicons name="chevron-down" size={11} color={INK} />
-        </TouchableOpacity>
+        <View style={styles.headerRightActions}>
+          {/* Compact Location Pill */}
+          <TouchableOpacity
+            style={styles.locationSelector}
+            onPress={() => router.push("/location")}
+            activeOpacity={0.8}
+            accessibilityRole="button"
+            accessibilityLabel={`Service location: ${locationTitle}`}
+          >
+            <Ionicons name="location-sharp" size={13} color={BRAND} />
+            <Text style={styles.locationTitle} numberOfLines={1}>
+              {locationTitle}
+            </Text>
+            <Ionicons name="chevron-down" size={11} color={INK} />
+          </TouchableOpacity>
+
+          {/* Notifications Icon Button */}
+          <TouchableOpacity
+            style={styles.notifIconButton}
+            onPress={() => {
+              triggerHaptic("light");
+              router.push("/notifications" as any);
+            }}
+            activeOpacity={0.7}
+            accessibilityRole="button"
+            accessibilityLabel="Notifications and activity"
+          >
+            <Ionicons name="notifications-outline" size={18} color={INK} />
+          </TouchableOpacity>
+        </View>
       </View>
 
       {/* ── Delivery Sub-bar (Dedicated Full-Width Address Strip) ── */}
@@ -822,6 +838,21 @@ const styles = StyleSheet.create({
   },
   brandWrapper: {
     flexShrink: 0,
+  },
+  headerRightActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  notifIconButton: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: "#F1F5F9",
+    borderWidth: 1,
+    borderColor: LINE,
+    justifyContent: "center",
+    alignItems: "center",
   },
 
   // Compact Location Pill (Swiggy / Zomato Pattern)

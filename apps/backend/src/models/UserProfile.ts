@@ -47,6 +47,7 @@ const notificationPrefSchema = new Schema(
     reminders: { type: Boolean, default: true },
     push: { type: Boolean, default: true },
     sms: { type: Boolean, default: true },
+    whatsapp: { type: Boolean, default: true },
     email: { type: Boolean, default: false },
   },
   { _id: false },
