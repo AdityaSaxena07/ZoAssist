@@ -221,3 +221,30 @@ One writer per area. Subagents edit only their listed files, do **not** commit, 
 | Customer/worker screen inventory (read-only report) | Inventory subagent |
 | Subscriptions/passes, earnings wording, plans overflow, sandbox docs, dev-runtime docs, orchestration docs | Orchestrator |
 | Customer/worker UX fixes from the inventory | Orchestrator, after the env-config subagent releases its files |
+
+---
+
+## 12. Orchestrator Acceptance Decision: TSK-SUBSCRIPTION-EXTENSION-LIFECYCLE-001 (2026-11-22)
+
+- **Task ID:** `TSK-SUBSCRIPTION-EXTENSION-LIFECYCLE-001`
+- **Ownership Decision: ACCEPT**
+- **Verification Evidence:**
+  1. **Backend Subscriptions Full Lifecycle Engine:**
+     - Created `apps/backend/src/services/subscription-lifecycle.ts` implementing `cancelSubscription`, `pauseSubscription`, and `resumeSubscription` with atomic CAS state transitions (`$nin: ["CANCELLED", "COMPLETED"]`, `$set: { status }`), self-healing resweep on interrupted cascades, and cascading ScheduledVisit status updates (upcoming visits held during pause, restored or marked `SKIPPED` on resume).
+     - Customer endpoints wired in `apps/backend/src/routes/subscriptions.ts` (`POST /:id/cancel`, `POST /:id/pause`, `POST /:id/resume`, and enriched `GET /my` with batched billing cadence) strictly scoped to `req.user.uid` returning HTTP 404 on IDOR attempts.
+     - Admin endpoints in `apps/backend/src/routes/admin.ts` enforcing `requireAdminPermission("subscriptions:write")` and `ADMIN_ROUTE_RULES` table policy, with comprehensive `AuditLog` recording before/after statuses and IP logging.
+  2. **In-Service Duration Extensions Approval & Rejection:**
+     - Atomic CAS approval on `POST /v1/bookings/:bookingId/extensions/:extensionId/approve` in `apps/backend/src/routes/bookings.ts`, matching `scheduledWindowEnd === previousWindowEnd`, `status === "IN_PROGRESS"`, and `extensions.status === "PENDING"`, incrementing duration and paise totals atomically with idempotent replay on duplicates.
+     - Added `POST /v1/bookings/:bookingId/extensions/:extensionId/decline` marking extension `REJECTED` and preserving duration and payment totals.
+     - Fortified `apps/backend/src/routes/partner.ts` with single-pending extension invariant returning HTTP 409 `EXTENSION_ALREADY_PENDING` on duplicate in-flight requests.
+  3. **Customer Mobile UI & Screen Integration:**
+     - Typed API bindings in `apps/mobile/src/lib/api.ts` (`subscriptionsApi.pause`, `resume`, `cancel`, and `bookingApi.declineExtension`).
+     - Delivered `ActiveSubscriptionCard.tsx` on Plans screen (`app/plans/index.tsx`) with status themes, cadence, specialist detail, destructive confirmation dialogs, and anti-double-tap locking.
+     - Delivered `PendingExtensionCard.tsx` on Booking screen (`app/booking/[bookingId].tsx`) rendering partner extension requests in real time with price formatting, new window end, [Accept & Extend], and [Decline] buttons.
+  4. **Automated Test Results:**
+     - `subscription-and-extension-lifecycle.test.ts`: 22/22 PASS (backend).
+     - `subscription-management-and-extension.test.tsx`: 20/20 PASS (mobile).
+     - Full Monorepo Regression: Backend 67/67 files, 806/806 tests PASS; Mobile 50/50 suites, 433/433 tests PASS (Total 1,239/1,239 tests PASS, 100%).
+     - Monorepo TypeScript: 0 errors across backend, mobile, and shared workspaces.
+  5. **Independent Review:**
+     - Subagent Agent 5 (Independent Reviewer) issued formal **APPROVE** verdict with 0 defects.

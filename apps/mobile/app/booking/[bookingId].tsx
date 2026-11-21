@@ -36,6 +36,7 @@ import {
   type HeaderTone,
 } from "@/lib/customer-booking";
 import { useIsScreenFocused } from "@/lib/partner-focus";
+import { PendingExtensionCard, findPendingPartnerExtension } from "@/ui/PendingExtensionCard";
 import { formatBookingSchedule } from "@/lib/booking-status";
 
 const HEADER_COLORS: Record<HeaderTone, { badgeBg: string; badgeColor: string; iconColor: string; iconBg: string }> = {
@@ -114,6 +115,7 @@ export default function BookingInvoiceDetailScreen() {
 
   const booking = data?.data;
   const gatePassData = (booking as any)?.societyPass;
+  const pendingPartnerExtension = findPendingPartnerExtension(booking);
 
   useEffect(() => {
     if (!showRescheduleModal || !rescheduleDate) return;
@@ -859,6 +861,19 @@ Status: ${booking.status}`;
               <Text style={styles.otpSecurityText}>Verified Check-In • Prevents premature start</Text>
             </View>
           </View>
+        )}
+
+        {/* Partner-requested extension awaiting the customer's answer */}
+        {!isEnded && pendingPartnerExtension && firebaseToken && (
+          <PendingExtensionCard
+            bookingId={booking.bookingId}
+            extension={pendingPartnerExtension}
+            token={firebaseToken}
+            onResolved={async () => {
+              await queryClient.invalidateQueries({ queryKey: ["booking", rawBookingId] });
+              await refetch();
+            }}
+          />
         )}
 
         {/* Service Completion End OTP Card */}

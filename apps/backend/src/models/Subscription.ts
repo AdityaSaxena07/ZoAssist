@@ -84,6 +84,8 @@ const subscriptionSchema = new Schema(
     },
     cancelledAt: { type: Date, default: null },
     cancellationReason: { type: String, default: null },
+    pausedAt: { type: Date, default: null },
+    resumedAt: { type: Date, default: null },
   },
   { timestamps: true }
 );
@@ -108,10 +110,13 @@ const scheduledVisitSchema = new Schema(
     },
     status: {
       type: String,
-      enum: ["SCHEDULED", "ASSIGNED", "COMPLETED", "SKIPPED", "CANCELLED"],
+      // PAUSED: held while the parent subscription is paused (services/subscription-lifecycle.ts).
+      enum: ["SCHEDULED", "ASSIGNED", "PAUSED", "COMPLETED", "SKIPPED", "CANCELLED"],
       default: "SCHEDULED",
       index: true,
     },
+    /** Status to restore on resume; set only while status is PAUSED. */
+    pausedFromStatus: { type: String, enum: ["SCHEDULED", "ASSIGNED", null], default: null },
     bookingId: { type: String, default: null },
     partnerId: { type: String, default: null },
     completedAt: { type: Date, default: null },

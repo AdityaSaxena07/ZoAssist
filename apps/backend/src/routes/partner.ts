@@ -1926,6 +1926,16 @@ async function handlePartnerRequestExtension(req: AuthRequest, res: Response): P
       return;
     }
 
+    // Single-pending invariant: the customer answers one extension request at a time.
+    const pendingExtensionConflict = {
+      error: "An extension request is already pending customer approval.",
+      code: "EXTENSION_ALREADY_PENDING",
+    };
+    if (((booking as any).extensions ?? []).some((e: any) => e.status === "PENDING")) {
+      res.status(409).json(pendingExtensionConflict);
+      return;
+    }
+
     const newWindowEnd = addMinutesToTimeString(booking.scheduledWindowEnd, durationMinutes);
 
     const availability = await checkPartnerAvailability(
@@ -1964,8 +1974,21 @@ async function handlePartnerRequestExtension(req: AuthRequest, res: Response): P
       createdAt: new Date(),
     };
 
-    (booking as any).extensions.push(extensionRecord);
-    await booking.save();
+    // Conditional push: matches only while no extension is PENDING (`$ne` on an array field means
+    // "no element equals"), so two concurrent requests cannot both create a pending extension.
+    const pushed = await Booking.updateOne(
+      { _id: booking._id, status: "IN_PROGRESS", "extensions.status": { $ne: "PENDING" } },
+      { $push: { extensions: extensionRecord } },
+    );
+    if (pushed.modifiedCount !== 1) {
+      const latest = await Booking.findById(booking._id).select("status").lean();
+      if (latest && latest.status !== "IN_PROGRESS") {
+        res.status(400).json({ error: `Cannot request extension when service status is "${latest.status}". Service must be IN_PROGRESS.` });
+        return;
+      }
+      res.status(409).json(pendingExtensionConflict);
+      return;
+    }
 
     res.status(201).json({
       success: true,

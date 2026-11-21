@@ -19,6 +19,7 @@ import { subscriptionsApi } from "@/lib/api";
 import { isGatewayUnavailableError, loadRazorpayWebCheckout, payForBooking } from "@/lib/checkout-payment";
 import { BRAND, INK, LINE, MUTED, Card, errorMessage } from "@/ui";
 import { useAuthStore, useLocationStore } from "@/store";
+import { ActiveSubscriptionCard, manageableSubscriptions } from "@/ui/ActiveSubscriptionCard";
 
 interface Specialist {
   partnerUid: string;
@@ -74,6 +75,14 @@ export default function PlansScreen() {
     queryFn: () => (firebaseToken ? subscriptionsApi.getMyPasses(firebaseToken) : Promise.resolve({ data: [] })),
     enabled: Boolean(firebaseToken),
   });
+
+  // Fetch the customer's recurring subscriptions (server is the source of truth for status).
+  const { data: mySubsData, refetch: refetchMySubscriptions } = useQuery({
+    queryKey: ["my-subscriptions", uid],
+    queryFn: () => subscriptionsApi.getMySubscriptions(firebaseToken!),
+    enabled: Boolean(firebaseToken),
+  });
+  const manageableSubs = manageableSubscriptions(mySubsData?.data);
 
   const packs = packsData?.data ?? [];
   const myPasses = (passesData?.data ?? []).filter((p: any) => p.status === "ACTIVE" && p.remainingVisits > 0);
@@ -295,6 +304,7 @@ export default function PlansScreen() {
 
       const chosenSpecialist = selectedSpecialist;
       setActivePlan(null);
+      void refetchMySubscriptions();
 
       const isActive = (created as any)?.data?.subscription?.status === "ACTIVE";
       Alert.alert(
@@ -358,6 +368,17 @@ export default function PlansScreen() {
       </ScrollView>
 
       <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
+        {/* Active / Paused Subscription management */}
+        {firebaseToken &&
+          manageableSubs.map((sub) => (
+            <ActiveSubscriptionCard
+              key={sub._id}
+              subscription={sub}
+              token={firebaseToken}
+              onChanged={() => refetchMySubscriptions()}
+            />
+          ))}
+
         {/* Active Pre-Purchased Passes Banner */}
         {myPasses.length > 0 && selectedFrequency !== "PACKS" && (
           <TouchableOpacity

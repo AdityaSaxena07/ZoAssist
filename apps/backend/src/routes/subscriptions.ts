@@ -16,6 +16,14 @@ import {
   isRazorpayConfigured,
 } from "../lib/razorpay.js";
 import { PackOrder } from "../models/PackOrder.js";
+import mongoose from "mongoose";
+import {
+  SubscriptionLifecycleError,
+  cancelSubscription,
+  pauseSubscription,
+  resumeSubscription,
+  normalizeCancellationReason,
+} from "../services/subscription-lifecycle.js";
 
 const router = Router();
 
@@ -302,7 +310,15 @@ router.get("/my", requireAuth, async (req: AuthRequest, res: Response): Promise<
     const subscriptions = await Subscription.find({ userId: req.user!.uid })
       .sort({ createdAt: -1 })
       .lean();
-    res.json({ data: subscriptions });
+    // Billing cadence lives on the plan; attach it with one batched lookup for the plan cards.
+    const planIds = [...new Set(subscriptions.map((s) => String(s.planId)))];
+    const plans = planIds.length
+      ? await ServicePlan.find({ _id: { $in: planIds } }).select("billingFrequency").lean()
+      : [];
+    const cadenceByPlan = new Map(plans.map((p) => [String(p._id), p.billingFrequency]));
+    res.json({
+      data: subscriptions.map((s) => ({ ...s, billingFrequency: cadenceByPlan.get(String(s.planId)) ?? null })),
+    });
   } catch (err) {
     res.status(500).json({ error: "Failed to fetch your subscriptions." });
   }
@@ -653,7 +669,12 @@ router.post("/admin/plans", requireAuth, requireRole("ADMIN"), async (req: Reque
 router.get("/:id", requireAuth, async (req: AuthRequest, res: Response): Promise<void> => {
   try {
     await connectMongo();
-    const subscription = await Subscription.findById(req.params["id"]).lean();
+    const subId = String(req.params["id"]);
+    if (!mongoose.isValidObjectId(subId)) {
+      res.status(404).json({ error: "Subscription not found." });
+      return;
+    }
+    const subscription = await Subscription.findById(subId).lean();
     if (!subscription) {
       res.status(404).json({ error: "Subscription not found." });
       return;
@@ -674,37 +695,49 @@ router.get("/:id", requireAuth, async (req: AuthRequest, res: Response): Promise
   }
 });
 
-// POST /v1/subscriptions/:id/pause
-router.post("/:id/pause", requireAuth, async (req: AuthRequest, res: Response): Promise<void> => {
+function sendLifecycleError(res: Response, err: unknown, fallback: string): void {
+  if (err instanceof SubscriptionLifecycleError) {
+    res.status(err.httpStatus).json({ error: err.message, code: err.code, currentStatus: err.currentStatus });
+    return;
+  }
+  res.status(500).json({ error: fallback });
+}
+
+// POST /v1/subscriptions/:id/cancel — owner cancels; cascades to every open scheduled visit.
+router.post("/:id/cancel", requireAuth, async (req: AuthRequest, res: Response): Promise<void> => {
   try {
     await connectMongo();
-    const sub = await Subscription.findOne({ _id: req.params["id"], userId: req.user!.uid });
-    if (!sub) {
-      res.status(404).json({ error: "Subscription not found." });
-      return;
-    }
-    sub.status = "PAUSED";
-    await sub.save();
-    res.json({ data: sub });
+    const reason = normalizeCancellationReason(req.body?.reason, "Customer requested cancellation");
+    const result = await cancelSubscription(String(req.params["id"]), { userId: req.user!.uid }, reason);
+    res.json({ data: result.subscription, cancelledVisitsCount: result.affectedVisitsCount });
   } catch (err) {
-    res.status(500).json({ error: "Failed to pause subscription." });
+    sendLifecycleError(res, err, "Failed to cancel subscription.");
   }
 });
 
-// POST /v1/subscriptions/:id/resume
+// POST /v1/subscriptions/:id/pause — ACTIVE → PAUSED; upcoming visits are held.
+router.post("/:id/pause", requireAuth, async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    await connectMongo();
+    const result = await pauseSubscription(String(req.params["id"]), { userId: req.user!.uid });
+    res.json({ data: result.subscription, pausedVisitsCount: result.affectedVisitsCount });
+  } catch (err) {
+    sendLifecycleError(res, err, "Failed to pause subscription.");
+  }
+});
+
+// POST /v1/subscriptions/:id/resume — PAUSED → ACTIVE; held visits are restored.
 router.post("/:id/resume", requireAuth, async (req: AuthRequest, res: Response): Promise<void> => {
   try {
     await connectMongo();
-    const sub = await Subscription.findOne({ _id: req.params["id"], userId: req.user!.uid });
-    if (!sub) {
-      res.status(404).json({ error: "Subscription not found." });
-      return;
-    }
-    sub.status = "ACTIVE";
-    await sub.save();
-    res.json({ data: sub });
+    const result = await resumeSubscription(String(req.params["id"]), { userId: req.user!.uid });
+    res.json({
+      data: result.subscription,
+      resumedVisitsCount: result.affectedVisitsCount,
+      skippedVisitsCount: result.skippedVisitsCount ?? 0,
+    });
   } catch (err) {
-    res.status(500).json({ error: "Failed to resume subscription." });
+    sendLifecycleError(res, err, "Failed to resume subscription.");
   }
 });
 
