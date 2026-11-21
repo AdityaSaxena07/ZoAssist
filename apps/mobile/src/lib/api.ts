@@ -586,8 +586,8 @@ export const availabilityApi = {
           windowStart: string;
           windowEnd: string;
           capacity: number;
-          availableWorkers: number;
-          candidateWorkerUids?: string[];
+          availableCapacity: number;
+          isAvailable: boolean;
         }>;
       }>(`/availability/worker-slots?${params.toString()}`);
     } catch {

@@ -278,3 +278,62 @@ One writer per area. Subagents edit only their listed files, do **not** commit, 
      - Monorepo TypeScript: 0 errors across backend, mobile, and shared workspaces (`tsc --noEmit`).
   4. **Independent Review:**
      - Subagent Agent 5 (Independent Reviewer, conversationId `a0cd770e-7410-4b26-92f0-0b26821386ad`) conducted audit and re-audit, issuing formal **FINAL VERDICT: APPROVE** with 0 open defects.
+
+---
+
+## 14. Orchestrator Acceptance Decision: TSK-AUTH-IDOR-001 / CDE-003 (2026-11-22)
+
+- **Task ID:** `TSK-AUTH-IDOR-001` (also tracked as `CDE-003`)
+- **Title:** Systematic Authorization & IDOR Sweep (Customer ↔ Worker ↔ Admin Isolation)
+- **Ownership Decision: ACCEPT**
+- **Verification Evidence:**
+  1. **Cross-Role Boundary & IDOR Isolation Test Suite:**
+     - Created `apps/backend/src/tests/authorization-and-idor-isolation.test.ts` (1,037 lines) validating 39 comprehensive adversarial vectors against live Express handlers, real Mongoose models, and real cryptographic tokens:
+       - **Part 1: Customer-to-Customer Resource Isolation (Read IDOR Defense - 9/9 PASS):**
+         - Booking details (`GET /v1/bookings/:bookingId` -> 404 Not Found for non-owning customer)
+         - Gate pass (`GET /v1/bookings/:bookingId/gate-pass` -> 404 Not Found)
+         - Live tracking (`GET /v1/bookings/:bookingId/tracking` -> 404 Not Found)
+         - Invoices (`GET /v1/bookings/:bookingId/invoice` -> 404 Not Found)
+         - Extension options (`GET /v1/bookings/:bookingId/extensions/options` -> 404 Not Found)
+         - Payment status (`GET /v1/payments/:bookingId` -> 404 Not Found)
+         - Subscriptions (`GET /v1/subscriptions/:id` -> 403 Forbidden)
+         - Visit passes (`GET /v1/subscriptions/passes/:userPassId` -> 404 Not Found)
+         - Support tickets (`GET /v1/support/tickets/:ticketId` -> 404 Not Found)
+       - **Part 2: Customer-to-Customer Action & Mutation IDOR Defense (17/17 PASS):**
+         - Atomic rejection of cross-customer booking cancellations (404)
+         - Reschedule attempts (404)
+         - Extension requests (404), approvals (404), and declines (404)
+         - Payment order creation (404), verification (404), reconciliation (403), and refunds (403)
+         - Subscription cancellations (404) and pauses (404)
+         - Address deletion protection (cross-user delete does not affect owner's addresses)
+         - Address default setting (404)
+         - Notification read marking (404)
+         - Device session revocation (cross-user revoke cannot terminate owner's session)
+         - Profile selection without verified phone ownership (404)
+         - Cryptographic quote token tampering / customer mismatch rejection (QTE-03: 403/409)
+       - **Part 3: Partner-to-Partner Job & Profile IDOR Defense (8/8 PASS):**
+         - Job details (`GET /v1/partner/jobs/:bookingId` -> 403 Forbidden for unassigned partner)
+         - Gate-pass inspection (`GET /v1/partner/jobs/:bookingId/gate-pass` -> 403 Forbidden)
+         - Gate-pass clearance (`POST .../gate-pass/clear` -> 403 Forbidden)
+         - Job rejection (`POST .../reject` -> 404 for unoffered partner)
+         - Dual-OTP doorstep verification (`POST .../verify-otp` -> 403 Forbidden)
+         - Job status transition (`PATCH .../status` -> 404 for unassigned partner)
+         - Extension request (`POST .../extensions/request` -> 403 Forbidden)
+         - Partner profile endpoint (`GET /v1/partner/profile` returns strictly authenticated partner's profile)
+       - **Part 4: Cross-Role Boundary Defense (5/5 PASS):**
+         - Customer JWT on Partner routes -> HTTP 403 Forbidden
+         - Customer JWT on Admin routes -> HTTP 401 Unauthorized
+         - Partner JWT on Admin routes -> HTTP 401 Unauthorized
+         - Anonymous requests -> HTTP 401 Unauthorized
+         - Admin `READONLY_ANALYST` role on mutation endpoints -> HTTP 403 Forbidden per `ADMIN_ROUTE_RULES` fail-closed policy
+  2. **Data Model & Client Contract Alignment:**
+     - `apps/backend/src/models/WorkerDayLedger.ts`: Added TTL index on `updatedAt` to automatically purge ledger records older than 120 days (`expireAfterSeconds: 120 * 86400`).
+     - `apps/mobile/src/lib/api.ts`: Corrected `getWorkerSlots` typing to align with backend schema (`availableCapacity: number, isAvailable: boolean`, stripped partner UIDs).
+  3. **Automated Test Results:**
+     - `authorization-and-idor-isolation.test.ts`: 39/39 PASS.
+     - Full Backend Test Suite: 69/69 test files PASS, 855/855 tests PASS (100%).
+     - Full Mobile Test Suite: 50/50 test suites PASS, 433/433 tests PASS (100%).
+     - Monorepo Total: 1,288/1,288 tests PASS across backend and mobile.
+     - Monorepo TypeScript: 0 errors across backend, mobile, and shared workspaces (`npm run typecheck`).
+  4. **Independent Review:**
+     - Subagent Agent 5 (Independent Reviewer, conversationId `9772678c-a3e0-4c4a-b3e7-adbc9e9942df`) conducted audit and issued formal **FINAL VERDICT: APPROVE** with 0 open defects.

@@ -18,6 +18,9 @@ const workerDayLedgerSchema = new Schema(
   { timestamps: true, versionKey: false },
 );
 
+// TTL index to automatically prune historical ledger records after 120 days
+workerDayLedgerSchema.index({ updatedAt: 1 }, { expireAfterSeconds: 120 * 86400 });
+
 export const WorkerDayLedger = model("WorkerDayLedger", workerDayLedgerSchema);
 
 export function workerDayLedgerKey(partnerUid: string, date: string): string {
