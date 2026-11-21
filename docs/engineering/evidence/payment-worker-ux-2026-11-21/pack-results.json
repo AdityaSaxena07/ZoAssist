@@ -1,0 +1,83 @@
+{
+  "at": "2026-11-21T16:50:24.623Z",
+  "results": [
+    {
+      "name": "plans screen renders (no crash)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "plans screen shows a pack to buy",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "gateway window opens for the pack at the server price",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "closing the window activates nothing",
+      "ok": true,
+      "detail": "Payment not completed\n\nYou haven't been charged."
+    },
+    {
+      "name": "customer is told nothing was charged",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "verified payment activates exactly one pass",
+      "ok": true,
+      "detail": "0 → 1"
+    },
+    {
+      "name": "success shown only after the server activated it",
+      "ok": true,
+      "detail": "Pass activated\n\nYour Home Cleaning 5-Visit Pack is active with 5 visits."
+    },
+    {
+      "name": "no uncaught page exceptions",
+      "ok": true,
+      "detail": ""
+    }
+  ],
+  "dialogs": [
+    "Activate Visit Pass\n\nPurchase Home Cleaning 5-Visit Pack (5 visits) for ₹499?",
+    "Payment not completed\n\nYou haven't been charged.",
+    "Activate Visit Pass\n\nPurchase Home Cleaning 5-Visit Pack (5 visits) for ₹499?",
+    "Pass activated\n\nYour Home Cleaning 5-Visit Pack is active with 5 visits."
+  ],
+  "stubLog": {
+    "orders": [
+      {
+        "id": "order_stub_a110f131b7d5",
+        "amount": 49900,
+        "currency": "INR",
+        "receipt": "PKO-9F023CB9-E21",
+        "status": "created",
+        "payments": 1
+      }
+    ],
+    "log": [
+      {
+        "at": "2026-11-21T16:49:43.735Z",
+        "kind": "order",
+        "id": "order_stub_a110f131b7d5",
+        "amount": 49900,
+        "receipt": "PKO-9F023CB9-E21"
+      },
+      {
+        "at": "2026-11-21T16:49:45.571Z",
+        "kind": "declined",
+        "order": "order_stub_a110f131b7d5"
+      },
+      {
+        "at": "2026-11-21T16:50:21.565Z",
+        "kind": "captured",
+        "order": "order_stub_a110f131b7d5",
+        "payment": "pay_stub_916b6ae8c8a9"
+      }
+    ]
+  }
+}

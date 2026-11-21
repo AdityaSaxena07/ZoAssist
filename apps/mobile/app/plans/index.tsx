@@ -779,11 +779,11 @@ export default function PlansScreen() {
                     >
                       <View style={styles.specialistHeader}>
                         <View style={styles.avatarCircle}>
-                          <Text style={styles.avatarInitial}>{partner.name.charAt(0)}</Text>
+                          <Text style={styles.avatarInitial}>{(partner.name || "S").charAt(0)}</Text>
                         </View>
                         <View style={{ flex: 1 }}>
                           <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                            <Text style={styles.specialistName}>{partner.name}</Text>
+                            <Text style={styles.specialistName}>{partner.name || "Specialist"}</Text>
                             <Ionicons name="checkmark-circle" size={15} color={BRAND} />
                             <View style={styles.genderTag}>
                               <Text style={styles.genderTagText}>

@@ -1403,3 +1403,48 @@ Fix:
 - An intermittent failure was seen once in about 8 full runs: `partner-lifecycle-integrity.test.ts` "two workers holding offers cannot both accept", where both accepts lost. It passed 5/5 in isolation. The accept route is untouched by this task. Owner: Antigravity.
 - Bracket-notation `process.env["EXPO_PUBLIC_*"]` remains in `firebase.ts`, `partner-support.ts`, `support/index.tsx` and `booking/[bookingId].tsx`. Expo does not inline these on native builds.
 - The earnings screen says "Paid visits: completed visits with a payout record" even when there are no payouts. The copy needs an owner decision.
+
+## Addendum: P0 follow-up, independent review, final state (2026-11-21, late)
+
+**Additional commits**
+| Commit | Scope |
+|---|---|
+| `8e4ec90` | Visit-pack purchase bound to a single-use, server-priced `PackOrder` |
+| `ff94701` | Remediation of the independent-review findings |
+| (this commit) | Plans screen crash guard; pack purchase browser E2E |
+
+**The pack defect was Critical.** I found it during the P0 sweep, and the independent reviewer reported it independently as finding #1. `/packs/purchase` accepted any valid signature, with no binding to the pack, price or customer and no replay protection, and it waived payment entirely in test mode.
+
+**Independent review** (adversarial subagent, `df26574..c298f57`): 1 Critical, 1 High, 5 Medium, 3 Low. All are fixed in `8e4ec90` and `ff94701`, with 8 new regression tests:
+- **#2:** subscriptions are never ACTIVE or WAIVED without payment.
+- **#3:** the sweeper uses a compare-and-set on `PENDING_PAYMENT`.
+- **#4:** a repeated capture is a no-op.
+- **#5:** test keys fail closed when `NODE_ENV` is unset.
+- **#6:** partial settings writes are audited, and versions are required.
+- **#7:** refunds are never simulated outside local dev.
+- **#8:** the proxy validates Host and script-escapes the injected JSON.
+- **#9:** no "pay again" after a gateway success, and no inferring cancellation from numeric SDK codes.
+- **#10:** the stub URL is local-dev only.
+
+The reviewer could not break: order binding, idempotency and races, key gating, the demo OTP gate, seed safety, settings validation and RBAC, search escaping and role filtering, `admin.js` escaping, the payout filter, and the dispatch payment gate.
+
+**Pack browser E2E** (stub gateway, `zoassist_e2e`): 8/8.
+- The gateway order uses the server price (₹499 = 49900 paise).
+- Closing the window activates nothing and says "You haven't been charged".
+- A verified payment activates exactly one pass, and success is shown only after the server returns it ACTIVE.
+
+It also exposed a pre-existing crash: the plans screen died on a specialist without a `name`. Now guarded.
+
+**Final suites**
+- Backend 729/735. The 6 failures are `marketplace-synchronization` Workflow 1. They fail **identically on `df26574`**, the baseline before this task, when run after about 22:00 IST. That makes them time-of-day dependent and pre-existing, probably the default worker shift versus the clock. Owner: Antigravity.
+- Mobile 47 suites / 405 tests.
+
+**Open items (revised)**
+- **Real Razorpay sandbox checkout: NOT VERIFIED.** It needs `rzp_test_` keys (see `payments-sandbox-setup.md`).
+- **`:8082` is still the old redirector until `npm run dev` is restarted.**
+- **Subscription plans have no online payment flow at all.** They are created PENDING and the app now says "requested". Building plan checkout is a product decision.
+- Intermittent concurrent-accept failure in `partner-lifecycle-integrity` (owner: Antigravity).
+- Bracket `EXPO_PUBLIC_*` access in `firebase.ts`, `partner-support.ts` and two screens.
+- Plans page has a document-level horizontal overflow at 390px.
+- Earnings copy "Paid visits … with a payout record" needs an owner decision.
+- R3 test fixtures accumulate duplicate "Monthly Daily Cleaning" plans in `zoassist_e2e`.
