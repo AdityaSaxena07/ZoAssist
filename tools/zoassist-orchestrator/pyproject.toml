@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "zoassist-orchestrator"
+version = "1.0.0"
+description = "CrewAI Autonomous Engineering Orchestrator for ZoAssist"
+authors = [{ name = "ZoAssist Infrastructure Engineering" }]
+requires-python = ">=3.11"
+dependencies = [
+    "crewai==1.15.44",
+    "litellm>=1.110.0",
+    "pydantic>=2.10.0",
+    "pyyaml>=6.0",
+    "rich>=13.0.0",
+    "click>=8.0.0",
+]
+
+[project.scripts]
+zoassist-orchestrator = "zoassist_orchestrator.cli:main"

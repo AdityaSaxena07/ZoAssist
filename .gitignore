@@ -16,7 +16,11 @@ graphify-out/
 .env.*.local
 .venv/
 venv/
-tools/
+tools/*
+!tools/zoassist-orchestrator
+tools/zoassist-orchestrator/.venv/
+tools/zoassist-orchestrator/logs/
+tools/zoassist-orchestrator/state/
 
 # Expo
 .expo/
