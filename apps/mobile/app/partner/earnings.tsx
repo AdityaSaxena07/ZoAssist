@@ -30,6 +30,15 @@ import {
   triggerHaptic,
 } from "@/ui/tokens";
 
+/** Each visit's real payout state from the server (CDE-001). */
+const JOB_PAYOUT_LABEL: Record<string, string> = {
+  PENDING_PAYOUT: "Awaiting payout",
+  IN_PAYOUT: "In payout",
+  PAID: "Paid",
+  PAYOUT_FAILED: "Payout failed",
+  NOT_PAYABLE: "Not payable",
+};
+
 export default function PartnerEarningsScreen() {
   const router = useRouter();
   const { partnerToken, clearPartnerSession, partner } = usePartnerStore();
@@ -194,8 +203,8 @@ export default function PartnerEarningsScreen() {
 
               <View style={styles.breakdownRow}>
                 <View style={styles.rowLabelGroup}>
-                  <Text style={styles.rowLabel}>Performance Incentives</Text>
-                  <Text style={styles.rowSub}>Bonus credits on high-value jobs</Text>
+                  <Text style={styles.rowLabel}>High-value visit bonus</Text>
+                  <Text style={styles.rowSub}>₹50 added to each visit of ₹300 or more</Text>
                 </View>
                 <Text style={[styles.rowValue, { color: "#059669" }]}>
                   +{incentivesLabel}
@@ -225,6 +234,20 @@ export default function PartnerEarningsScreen() {
                   {earningsData?.completedJobsCount || 0}
                 </Text>
               </View>
+              {(earningsData?.excludedJobsCount ?? 0) > 0 ? (
+                <>
+                  <View style={styles.divider} />
+                  <View style={styles.breakdownRow} testID="earnings-excluded">
+                    <View style={styles.rowLabelGroup}>
+                      <Text style={styles.rowLabel}>Not paid out</Text>
+                      <Text style={styles.rowSub}>
+                        {earningsData?.excludedJobsCount} test, waived or refunded visit(s). Not counted in your earnings.
+                      </Text>
+                    </View>
+                    <Text style={styles.rowValue}>{formatRupees(earningsData?.excludedEarningsPaise || 0)}</Text>
+                  </View>
+                </>
+              ) : null}
             </View>
 
             {/* Weekly Settlement Breakdown */}
@@ -278,7 +301,7 @@ export default function PartnerEarningsScreen() {
                         <Text style={styles.jobEarningAmount}>
                           +{formatRupees(job.netEarningsPaise)}
                         </Text>
-                        <Text style={styles.jobStatusPill}>{humanizeStatus(job.status)}</Text>
+                        <Text style={styles.jobStatusPill}>{JOB_PAYOUT_LABEL[job.status] ?? humanizeStatus(job.status)}</Text>
                       </View>
                     </View>
                     {idx < earningsData.recentJobs.length - 1 && (

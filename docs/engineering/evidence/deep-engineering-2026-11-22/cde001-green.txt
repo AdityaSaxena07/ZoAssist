@@ -1,0 +1,2 @@
+ ✓ src/tests/partner-earnings-integrity.test.ts (10 tests) 369ms
+      Tests  10 passed (10)

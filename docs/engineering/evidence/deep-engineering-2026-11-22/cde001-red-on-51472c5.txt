@@ -1,0 +1,6 @@
+   × CDE-001 · earnings & payout integrity > accuracy (GET /v1/partner/earnings) > pending settlement subtracts ALL paid payouts, not just the 20 newest 251ms
+     → expected 316800 to be 396000 // Object.is equality
+   × CDE-001 · earnings & payout integrity > accuracy (GET /v1/partner/earnings) > test or waived visits are never counted as owed 41ms
+     → expected 47520 to be 15840 // Object.is equality
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯
+      Tests  2 failed | 8 passed (10)

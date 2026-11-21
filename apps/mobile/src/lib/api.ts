@@ -660,6 +660,11 @@ export const subscriptionsApi = {
     api.post<{ data: import("@zoassist/shared").Subscription }>("/subscriptions", body, token),
   getMySubscriptions: (token: string) =>
     api.get<{ data: import("@zoassist/shared").Subscription[] }>("/subscriptions/my", token),
+  // Lifecycle (TSK-SUBSCRIPTION-EXTENSION-LIFECYCLE-001): server enforces ownership and allowed transitions.
+  pause: (id: string, token: string) => api.post<{ data: any }>(`/subscriptions/${encodeURIComponent(id)}/pause`, {}, token),
+  resume: (id: string, token: string) => api.post<{ data: any }>(`/subscriptions/${encodeURIComponent(id)}/resume`, {}, token),
+  cancel: (id: string, reason?: string, token?: string) =>
+    api.post<{ data: any; cancelledVisitsCount?: number }>(`/subscriptions/${encodeURIComponent(id)}/cancel`, { reason }, token),
   getPartners: (params?: {
     serviceAreaId?: string | undefined;
     serviceId?: string | undefined;
@@ -787,6 +792,8 @@ export const bookingApi = {
     api.post<{ data: any }>(`/bookings/${bookingId}/extensions`, body, token),
   approveExtension: (bookingId: string, extensionId: string, token?: string) =>
     api.post<{ data: any }>(`/bookings/${bookingId}/extensions/${extensionId}/approve`, {}, token),
+  declineExtension: (bookingId: string, extensionId: string, reason?: string, token?: string) =>
+    api.post<{ data: any }>(`/bookings/${bookingId}/extensions/${extensionId}/decline`, { reason }, token),
   reschedule: (
     bookingId: string,
     body: {
@@ -1345,7 +1352,12 @@ export interface PartnerEarningsData {
   monthlyEarningsPaise?: number;
   pendingPayoutPaise: number;
   paidPayoutPaise?: number;
+  /** Of pending: already in a payout being processed. */
+  inPayoutPaise?: number;
   completedJobsCount: number;
+  /** Completed visits that are never paid out (test/demo, waived, refunded or failed payment). */
+  excludedJobsCount?: number;
+  excludedEarningsPaise?: number;
   incentivesTotalPaise: number;
   deductionsTotalPaise: number;
   weeklyBreakdown: Array<{

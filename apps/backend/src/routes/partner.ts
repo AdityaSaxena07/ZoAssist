@@ -1,4 +1,5 @@
 import { Router, type Response } from "express";
+import { calculatePartnerJobEarnings, loadPartnerEarningsSummary } from "../services/partner-earnings.js";
 import { timingSafeEqual, randomUUID, randomBytes } from "node:crypto";
 import { z } from "zod";
 import { connectMongo } from "../lib/mongodb.js";
@@ -811,48 +812,21 @@ router.get("/dashboard", requirePartnerAuth, async (req: AuthRequest, res: Respo
     }
 
     // 4. Completed jobs & earnings aggregations: Today, This Week, This Month
-    const todayDateStr = now.toISOString().split("T")[0]!;
-    const oneWeekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
-    const monthStartStr = now.toISOString().slice(0, 7);
 
     const allCompleted = await Booking.find({
       "assignedPartner.partnerUid": partnerUid,
       status: "COMPLETED",
     }).lean();
 
-    let todayEarningsPaise = 0;
-    let todayCount = 0;
-    let todayGrossPaise = 0;
-
-    let weeklyEarningsPaise = 0;
-    let weeklyCount = 0;
-
-    let monthlyEarningsPaise = 0;
-    let monthlyCount = 0;
-
-    for (const b of allCompleted) {
-      const jobEarnings = calculatePartnerJobEarnings(b);
-      const bDate = b.completedAt ? new Date(b.completedAt) : new Date(b.scheduledDate);
-
-      // Today
-      if (b.scheduledDate === todayDateStr) {
-        todayEarningsPaise += jobEarnings.netEarningsPaise;
-        todayCount += 1;
-        todayGrossPaise += Number(b.subtotalPaise || 0);
-      }
-
-      // Past 7 days
-      if (bDate >= oneWeekAgo) {
-        weeklyEarningsPaise += jobEarnings.netEarningsPaise;
-        weeklyCount += 1;
-      }
-
-      // Current Month
-      if ((b.scheduledDate || "").startsWith(monthStartStr)) {
-        monthlyEarningsPaise += jobEarnings.netEarningsPaise;
-        monthlyCount += 1;
-      }
-    }
+    // Same numbers as the earnings screen: payable visits only, India-time day/month (CDE-001).
+    const earn = await loadPartnerEarningsSummary(partnerUid, now);
+    const todayEarningsPaise = earn.todayEarningsPaise;
+    const todayCount = earn.todayJobsCount;
+    const todayGrossPaise = earn.todayGrossPaise;
+    const weeklyEarningsPaise = earn.weeklyEarningsPaise;
+    const weeklyCount = earn.weeklyJobsCount;
+    const monthlyEarningsPaise = earn.monthlyEarningsPaise;
+    const monthlyCount = earn.monthlyJobsCount;
 
     // Shift telemetry
     const lastOnlineDate = partner.lastOnlineAt ? new Date(partner.lastOnlineAt) : null;
@@ -2267,208 +2241,14 @@ router.get("/schedule/reservations", requirePartnerAuth, async (req: AuthRequest
 
 // ─── Partner Earnings & Payout Breakdown (ZA-PAR-004 / Master Spec §4.7) ──────
 
-export interface PartnerJobEarnings {
-  bookingId: string;
-  serviceName: string;
-  scheduledDate: string;
-  completedAt: string | null;
-  baseFarePaise: number;
-  extensionsFarePaise: number;
-  incentivesPaise: number;
-  deductionsPaise: number;
-  netEarningsPaise: number;
-  status: "PAID" | "PENDING_PAYOUT";
-}
-
-export interface PartnerEarningsSummary {
-  partnerUid: string;
-  totalEarningsPaise: number;
-  baseTotalPaise?: number;
-  extensionsTotalPaise?: number;
-  todayEarningsPaise: number;
-  weeklyEarningsPaise: number;
-  monthlyEarningsPaise: number;
-  pendingPayoutPaise: number;
-  paidPayoutPaise: number;
-  completedJobsCount: number;
-  incentivesTotalPaise: number;
-  deductionsTotalPaise: number;
-  weeklyBreakdown: Array<{
-    weekLabel: string;
-    jobsCount: number;
-    earningsPaise: number;
-  }>;
-  monthlyBreakdown: Array<{
-    monthLabel: string;
-    jobsCount: number;
-    earningsPaise: number;
-  }>;
-  payoutHistory: Array<{
-    payoutId: string;
-    netPayoutPaise: number;
-    status: string;
-    periodStart: string;
-    periodEnd: string;
-    paidAt?: string | null;
-    utr?: string | null;
-  }>;
-  recentJobs: PartnerJobEarnings[];
-}
-
-export function calculatePartnerJobEarnings(booking: any): PartnerJobEarnings {
-  const serviceName = booking.items?.[0]?.serviceName || "Household Service";
-  const baseSubtotal = Number(booking.subtotalPaise || 0);
-  const baseFarePaise = Math.round(baseSubtotal * 0.8);
-
-  let extensionsTotalPaise = 0;
-  if (Array.isArray(booking.extensions)) {
-    for (const ext of booking.extensions) {
-      if (ext.status === "COMPLETED" || ext.status === "APPROVED") {
-        extensionsTotalPaise += Number(ext.additionalPaise || 0);
-      }
-    }
-  }
-  const extensionsFarePaise = Math.round(extensionsTotalPaise * 0.8);
-  const incentivesPaise = baseSubtotal >= 30000 ? 5000 : 0;
-  const deductionsPaise = Math.round((baseFarePaise + extensionsFarePaise) * 0.01);
-  const grossPayable = baseFarePaise + extensionsFarePaise + incentivesPaise;
-  const netEarningsPaise = Math.max(0, grossPayable - deductionsPaise);
-
-  const completedAt = booking.completedAt ? new Date(booking.completedAt).toISOString() : null;
-
-  return {
-    bookingId: booking.bookingId || "unknown",
-    serviceName,
-    scheduledDate: booking.scheduledDate || new Date().toISOString().split("T")[0]!,
-    completedAt,
-    baseFarePaise,
-    extensionsFarePaise,
-    incentivesPaise,
-    deductionsPaise,
-    netEarningsPaise,
-    status: "PENDING_PAYOUT",
-  };
-}
-
-export function computePartnerEarningsSummary(
-  partnerUid: string,
-  completedBookings: any[],
-  payouts: any[] = [],
-): PartnerEarningsSummary {
-  const now = new Date();
-  const todayDateStr = now.toISOString().split("T")[0]!;
-  const oneWeekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
-  const currentMonthStr = now.toISOString().slice(0, 7);
-
-  let totalEarningsPaise = 0;
-  let baseTotalPaise = 0;
-  let extensionsTotalPaise = 0;
-  let todayEarningsPaise = 0;
-  let weeklyEarningsPaise = 0;
-  let monthlyEarningsPaise = 0;
-  let incentivesTotalPaise = 0;
-  let deductionsTotalPaise = 0;
-
-  const jobEarningsList: PartnerJobEarnings[] = [];
-  const weeklyMap = new Map<string, { jobsCount: number; earningsPaise: number }>();
-  const monthlyMap = new Map<string, { jobsCount: number; earningsPaise: number }>();
-
-  for (const b of completedBookings) {
-    const job = calculatePartnerJobEarnings(b);
-    jobEarningsList.push(job);
-    totalEarningsPaise += job.netEarningsPaise;
-    baseTotalPaise += job.baseFarePaise;
-    extensionsTotalPaise += job.extensionsFarePaise;
-    incentivesTotalPaise += job.incentivesPaise;
-    deductionsTotalPaise += job.deductionsPaise;
-
-    const bDate = b.completedAt ? new Date(b.completedAt) : new Date(b.scheduledDate);
-
-    // Today
-    if (job.scheduledDate === todayDateStr) {
-      todayEarningsPaise += job.netEarningsPaise;
-    }
-
-    // Past 7 days
-    if (bDate >= oneWeekAgo) {
-      weeklyEarningsPaise += job.netEarningsPaise;
-    }
-
-    // Current month
-    if (job.scheduledDate.startsWith(currentMonthStr)) {
-      monthlyEarningsPaise += job.netEarningsPaise;
-    }
-
-    // Weekly map
-    const weekLabel = job.scheduledDate.slice(0, 10);
-    const currWeek = weeklyMap.get(weekLabel) || { jobsCount: 0, earningsPaise: 0 };
-    currWeek.jobsCount += 1;
-    currWeek.earningsPaise += job.netEarningsPaise;
-    weeklyMap.set(weekLabel, currWeek);
-
-    // Monthly map
-    const monthLabel = job.scheduledDate.slice(0, 7);
-    const currMonth = monthlyMap.get(monthLabel) || { jobsCount: 0, earningsPaise: 0 };
-    currMonth.jobsCount += 1;
-    currMonth.earningsPaise += job.netEarningsPaise;
-    monthlyMap.set(monthLabel, currMonth);
-  }
-
-  // Calculate settled payouts vs pending
-  let paidPayoutPaise = 0;
-  for (const p of payouts) {
-    if (p.status === "PAID") {
-      paidPayoutPaise += Number(p.netPayoutPaise || 0);
-    }
-  }
-
-  const pendingPayoutPaise = Math.max(0, totalEarningsPaise - paidPayoutPaise);
-
-  const weeklyBreakdown = Array.from(weeklyMap.entries())
-    .slice(0, 12)
-    .map(([weekLabel, val]) => ({
-      weekLabel,
-      jobsCount: val.jobsCount,
-      earningsPaise: val.earningsPaise,
-    }));
-
-  const monthlyBreakdown = Array.from(monthlyMap.entries())
-    .slice(0, 6)
-    .map(([monthLabel, val]) => ({
-      monthLabel,
-      jobsCount: val.jobsCount,
-      earningsPaise: val.earningsPaise,
-    }));
-
-  const payoutHistory = payouts.map((p) => ({
-    payoutId: p.payoutId,
-    netPayoutPaise: p.netPayoutPaise,
-    status: p.status,
-    periodStart: new Date(p.periodStart).toISOString().split("T")[0]!,
-    periodEnd: new Date(p.periodEnd).toISOString().split("T")[0]!,
-    paidAt: p.paidAt ? new Date(p.paidAt).toISOString() : null,
-    utr: p.utr || null,
-  }));
-
-  return {
-    partnerUid,
-    totalEarningsPaise,
-    baseTotalPaise,
-    extensionsTotalPaise,
-    todayEarningsPaise,
-    weeklyEarningsPaise,
-    monthlyEarningsPaise,
-    pendingPayoutPaise,
-    paidPayoutPaise,
-    completedJobsCount: completedBookings.length,
-    incentivesTotalPaise,
-    deductionsTotalPaise,
-    weeklyBreakdown,
-    monthlyBreakdown,
-    payoutHistory,
-    recentJobs: jobEarningsList.slice(0, 20),
-  };
-}
+// Earnings formula, summary and payout logic live in services/partner-earnings.ts (CDE-001).
+// Re-exported here so existing importers (admin routes, tests) keep working.
+export {
+  calculatePartnerJobEarnings,
+  computePartnerEarningsSummary,
+  type PartnerJobEarnings,
+  type PartnerEarningsSummary,
+} from "../services/partner-earnings.js";
 
 // GET /v1/partner/earnings — Specialist Earnings, History & Net Payout Summary (ZA-PAR-004)
 router.get("/earnings", requirePartnerAuth, async (req: AuthRequest, res: Response): Promise<void> => {
@@ -2476,17 +2256,8 @@ router.get("/earnings", requirePartnerAuth, async (req: AuthRequest, res: Respon
     await connectMongo();
     const partnerUid = req.user!.uid;
 
-    const [completedBookings, payouts] = await Promise.all([
-      Booking.find({
-        "assignedPartner.partnerUid": partnerUid,
-        status: "COMPLETED",
-      })
-        .sort({ completedAt: -1, updatedAt: -1 })
-        .lean(),
-      PartnerPayout.find({ partnerUid }).sort({ createdAt: -1 }).limit(20).lean(),
-    ]);
-
-    const summary = computePartnerEarningsSummary(partnerUid, completedBookings, payouts);
+    // All payouts and line items: settled/pending are exact, never truncated (CDE-001).
+    const summary = await loadPartnerEarningsSummary(partnerUid);
 
     res.json({
       data: summary,
