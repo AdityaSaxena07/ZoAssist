@@ -188,6 +188,11 @@ describe("CDE-001 · earnings & payout integrity", () => {
       const b = bookingDoc();
       await Booking.create(b);
       await PayoutLineItem.create({ bookingId: b.bookingId, payoutId: "PO-PEI-CRASHED", partnerUid: P, baseFarePaise: 16000, extensionsFarePaise: 0, incentivesPaise: 0, deductionsPaise: 160, netEarningsPaise: net20000, completedAt: b.completedAt });
+      // Within the lease the claim may still be in flight: recovery must wait.
+      const early = await generatePartnerPayouts({ partnerUids: [P, P2] });
+      expect(early.recoveredPayoutIds).not.toContain("PO-PEI-CRASHED");
+      expect(await PartnerPayout.countDocuments({ payoutId: "PO-PEI-CRASHED" })).toBe(0);
+      await PayoutLineItem.collection.updateOne({ bookingId: b.bookingId }, { $set: { createdAt: new Date(Date.now() - 10 * 60 * 1000) } });
       const r = await generatePartnerPayouts({ partnerUids: [P, P2] });
       expect(r.recoveredPayoutIds).toContain("PO-PEI-CRASHED");
       const p = await PartnerPayout.findOne({ payoutId: "PO-PEI-CRASHED" }).lean();
@@ -233,6 +238,28 @@ describe("CDE-001 · earnings & payout integrity", () => {
       const created = r.generated.filter((p) => p.partnerUid === P);
       expect(created).toHaveLength(1);
       expect(created[0].bookingIds).toEqual([b2.bookingId]); // b1 is not paid a third time
+    });
+
+    it("a booking listed in an older payout is never re-paid, even if reassigned to another worker", async () => {
+      const b = bookingDoc({ assignedPartner: { partnerUid: P2 } }); // now assigned to P2
+      await Booking.create(b);
+      await PartnerPayout.create({ payoutId: "PO-PEI-OLD-P1", partnerUid: P, periodStart: new Date(), periodEnd: new Date(), grossEarningsPaise: 1, netPayoutPaise: net20000, completedJobsCount: 1, bookingIds: [b.bookingId], status: "PAID" });
+      const r = await generatePartnerPayouts({ partnerUids: [P2] }); // scoped run that doesn't load P's payouts as legacy
+      expect(r.generated.filter((p) => p.partnerUid === P2)).toHaveLength(0);
+    });
+
+    it("an invalid booking is skipped and reported, never silently dropped, and does not block other payouts", async () => {
+      const good = bookingDoc();
+      const bad = bookingDoc({ subtotalPaise: -5000 });
+      await Booking.create(good);
+      // Legacy/corrupted data written outside Mongoose validation (a negative fare).
+      await Booking.collection.insertOne(bad as any);
+      const r = await generatePartnerPayouts({ partnerUids: [P, P2] });
+      expect(r.invalidBookingIds).toEqual([bad.bookingId]);
+      expect(r.generated.find((p) => p.partnerUid === P)?.bookingIds).toEqual([good.bookingId]);
+      expect(await PayoutLineItem.countDocuments({ bookingId: bad.bookingId })).toBe(0);
+      // Still reported on the next run (not silently forgotten).
+      expect((await generatePartnerPayouts({ partnerUids: [P, P2] })).invalidBookingIds).toEqual([bad.bookingId]);
     });
 
     it("never batches test or waived visits", async () => {

@@ -265,8 +265,8 @@ export function computePartnerEarningsSummary(
       payoutId: p.payoutId,
       netPayoutPaise: p.netPayoutPaise,
       status: p.status,
-      periodStart: new Date(p.periodStart).toISOString().split("T")[0]!,
-      periodEnd: new Date(p.periodEnd).toISOString().split("T")[0]!,
+      periodStart: istDateKey(new Date(p.periodStart)),
+      periodEnd: istDateKey(new Date(p.periodEnd)),
       paidAt: p.paidAt ? new Date(p.paidAt).toISOString() : null,
       utr: p.utr || null,
     }));
@@ -300,11 +300,19 @@ function lineItemFor(b: any, payoutId: string, source: "generated" | "legacy") {
   };
 }
 
+/** A line item is valid only with finite, non-negative amounts and a worker. */
+function isValidLineItem(d: any): boolean {
+  return Boolean(d.partnerUid) && ["baseFarePaise", "extensionsFarePaise", "incentivesPaise", "deductionsPaise", "netEarningsPaise"]
+    .every((k) => Number.isFinite(d[k]) && d[k] >= 0);
+}
+
 /** Inserts line items, ignoring ones whose booking is already claimed. Returns how many were refused. */
 async function claimLineItems(docs: any[]): Promise<number> {
   if (!docs.length) return 0;
   try {
-    await PayoutLineItem.insertMany(docs, { ordered: false });
+    // throwOnValidationError: never let an invalid line item be skipped silently (it would leave
+    // the booking unclaimed and payable again).
+    await PayoutLineItem.insertMany(docs, { ordered: false, throwOnValidationError: true } as any);
     return 0;
   } catch (err: any) {
     // Only "already claimed" (duplicate bookingId) is expected; anything else is a real failure.
@@ -397,6 +405,8 @@ export interface PayoutGenerationResult {
   legacyBackfilled: number;
   /** Bookings found in more than one older payout (paid twice before this fix). Needs finance review. */
   legacyDuplicateBookingIds: string[];
+  /** Completed bookings whose amounts are invalid (e.g. negative or non-numeric fare): skipped, never paid, need data repair. */
+  invalidBookingIds: string[];
 }
 
 /**
@@ -426,15 +436,25 @@ export async function generatePartnerPayouts(opts: { partnerUids?: string[] } = 
     const bookings = await Booking.find({ bookingId: { $in: [...legacyIds] } }).lean();
     for (const b of bookings) legacyDocs.push(lineItemFor(b, seenLegacy.get(b.bookingId)!, "legacy"));
   }
-  await claimLineItems(legacyDocs.filter((d) => d.partnerUid));
+  const invalidBookingIds: string[] = [];
+  const validLegacy = legacyDocs.filter((d) => (isValidLineItem(d) ? true : (invalidBookingIds.push(d.bookingId), false)));
+  await claimLineItems(validLegacy);
 
   // 2. Crash recovery: line items claimed by a run that died before writing its payout.
   const claimedPayoutIds = await PayoutLineItem.distinct("payoutId", scope);
   const recoveredPayoutIds: string[] = [];
   const generated: any[] = [];
+  const RECOVERY_LEASE_MS = 2 * 60 * 1000;
+  const leaseCutoff = new Date(Date.now() - RECOVERY_LEASE_MS);
+  const hasPayout = new Set((await PartnerPayout.find({ payoutId: { $in: claimedPayoutIds } }, { payoutId: 1 }).lean()).map((p) => p.payoutId));
   for (const pid of claimedPayoutIds) {
-    // Every claimed payoutId is reconciled, not only missing ones: a payout written with a
-    // partial membership (concurrent claimers of the same id) is completed here.
+    // Existing payouts are always reconciled (partial membership is completed). A MISSING payout is
+    // only created once its claim has been quiet for the lease period, so recovery never builds a
+    // payout from a claim another run is still inserting.
+    if (!hasPayout.has(pid)) {
+      const newest = await PayoutLineItem.findOne({ payoutId: pid }).sort({ createdAt: -1 }).lean();
+      if (newest && (newest as any).createdAt > leaseCutoff) continue;
+    }
     const r = await finalizePayout(pid);
     if (r?.created) {
       recoveredPayoutIds.push(r.payout.payoutId);
@@ -442,8 +462,12 @@ export async function generatePartnerPayouts(opts: { partnerUids?: string[] } = 
     }
   }
 
-  // 3. New payable visits not yet claimed.
+  // 3. New payable visits not yet claimed. Exclude anything in a line item OR listed in ANY payout
+  // (regardless of scope or current assignee), so a booking already paid is never paid again.
   const claimed = new Set((await PayoutLineItem.find({}, { bookingId: 1 }).lean()).map((x) => x.bookingId));
+  for (const p of await PartnerPayout.find({ "bookingIds.0": { $exists: true } }, { bookingIds: 1 }).lean()) {
+    for (const bid of p.bookingIds || []) claimed.add(bid);
+  }
   const completed = await Booking.find({
     status: "COMPLETED",
     "assignedPartner.partnerUid": { $exists: true, $ne: null },
@@ -462,7 +486,8 @@ export async function generatePartnerPayouts(opts: { partnerUids?: string[] } = 
   for (const [partnerUid, list] of byPartner.entries()) {
     const ids = list.map((b) => b.bookingId).sort();
     const payoutId = `PO-${createHash("sha256").update(`${partnerUid}|${ids.join(",")}`).digest("hex").slice(0, 12).toUpperCase()}`;
-    await claimLineItems(list.map((b) => lineItemFor(b, payoutId, "generated")));
+    const docs = list.map((b) => lineItemFor(b, payoutId, "generated"));
+    await claimLineItems(docs.filter((d) => (isValidLineItem(d) ? true : (invalidBookingIds.push(d.bookingId), false))));
     const r = await finalizePayout(payoutId);
     if (r?.created) {
       generated.push(r.payout);
@@ -475,7 +500,8 @@ export async function generatePartnerPayouts(opts: { partnerUids?: string[] } = 
     totalNetPaise: generated.reduce((n, p) => n + (p.netPayoutPaise || 0), 0),
     totalBookingsIncluded,
     recoveredPayoutIds,
-    legacyBackfilled: legacyDocs.length,
+    legacyBackfilled: validLegacy.length,
     legacyDuplicateBookingIds: [...new Set(legacyDuplicateBookingIds)],
+    invalidBookingIds: [...new Set(invalidBookingIds)],
   };
 }

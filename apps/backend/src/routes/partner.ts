@@ -813,11 +813,6 @@ router.get("/dashboard", requirePartnerAuth, async (req: AuthRequest, res: Respo
 
     // 4. Completed jobs & earnings aggregations: Today, This Week, This Month
 
-    const allCompleted = await Booking.find({
-      "assignedPartner.partnerUid": partnerUid,
-      status: "COMPLETED",
-    }).lean();
-
     // Same numbers as the earnings screen: payable visits only, India-time day/month (CDE-001).
     const earn = await loadPartnerEarningsSummary(partnerUid, now);
     const todayEarningsPaise = earn.todayEarningsPaise;
@@ -835,18 +830,17 @@ router.get("/dashboard", requirePartnerAuth, async (req: AuthRequest, res: Respo
         ? Math.max(0, Math.round((now.getTime() - lastOnlineDate.getTime()) / 60000))
         : 0;
 
-    // Recent activity (last 5 completed/assigned jobs)
-    const recentActivity = allCompleted.slice(0, 5).map((b) => {
-      const e = calculatePartnerJobEarnings(b);
-      return {
-        bookingId: b.bookingId,
-        serviceName: b.items?.[0]?.serviceName || "Household Service",
-        scheduledDate: b.scheduledDate,
-        status: b.status,
-        netEarningsPaise: e.netEarningsPaise,
-        completedAt: b.completedAt,
-      };
-    });
+    // Recent activity: newest completed visits from the same summary, with their real payout state,
+    // so it can never contradict the totals above (CDE-001 review #4).
+    const recentActivity = earn.recentJobs.slice(0, 5).map((j) => ({
+      bookingId: j.bookingId,
+      serviceName: j.serviceName,
+      scheduledDate: j.scheduledDate,
+      status: "COMPLETED",
+      netEarningsPaise: j.netEarningsPaise,
+      completedAt: j.completedAt,
+      payoutStatus: j.status,
+    }));
 
     // Actionable alerts
     const alerts: Array<{
@@ -899,7 +893,7 @@ router.get("/dashboard", requirePartnerAuth, async (req: AuthRequest, res: Respo
     const realReviewCount = revStats ? revStats.count : (partner.reviewCount || 0);
     const realRating = revStats ? revStats.average : (realReviewCount > 0 ? (partner.rating ?? null) : null);
     const hasEstablishedRating = Boolean(realRating !== null && realReviewCount > 0);
-    const completedBookingsCount = allCompleted.length > 0 ? allCompleted.length : (partner.completedBookings ?? 0);
+    const completedBookingsCount = earn.completedJobsCount > 0 ? earn.completedJobsCount : (partner.completedBookings ?? 0);
 
     res.json({
       data: {
