@@ -174,7 +174,7 @@ interface LocationState {
   updateSavedAddress: (address: SavedAddress) => void;
   removeSavedAddress: (id: string) => void;
   setDefaultSavedAddress: (id: string) => void;
-  setServiceability: (result: ServiceabilityResult) => void;
+  setServiceability: (result: ServiceabilityResult | null) => void;
   clearLocation: () => void;
 }
 
@@ -290,9 +290,9 @@ export const useLocationStore = create<LocationState>()(
       setServiceability: (result) => {
         set({
           serviceability: result,
-          activeServiceArea: result.serviceArea,
+          activeServiceArea: result?.serviceArea ?? null,
         });
-        if (result.serviceArea?.cityId && typeof useCartStore?.getState === "function") {
+        if (result?.serviceArea?.cityId && typeof useCartStore?.getState === "function") {
           useCartStore.getState().setServiceAreaId(result.serviceArea.cityId);
         }
       },

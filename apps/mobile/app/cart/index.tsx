@@ -59,6 +59,7 @@ export default function CartScreen() {
       typeof selectedAddress.latitude !== "number" ||
       typeof selectedAddress.longitude !== "number"
     ) {
+      useLocationStore.getState().setServiceability(null);
       return;
     }
     let mounted = true;
