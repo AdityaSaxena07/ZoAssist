@@ -7,6 +7,7 @@ import path from "path";
 import { fileURLToPath } from "url";
 import mongoose from "mongoose";
 import { requestLogger, errorHandler } from "./middleware/logging.js";
+import { idempotencyGuard } from "./middleware/idempotency.js";
 import { isProduction, isTestModeEnabled, isLocalDev } from "./lib/env-validator.js";
 
 // Route imports
@@ -130,8 +131,10 @@ export function createApp() {
         "x-admin-key",
         "x-admin-role",
         "x-request-id",
+        "x-idempotency-key",
+        "idempotency-key",
       ],
-      exposedHeaders: ["x-request-id"],
+      exposedHeaders: ["x-request-id", "x-idempotency-key", "x-idempotency-replayed"],
       maxAge: 86400,
     }),
   );
@@ -242,6 +245,9 @@ export function createApp() {
 
   app.get("/v1/ready", readinessHandler);
   app.get("/v1/health/ready", readinessHandler);
+
+  // ─── Idempotency Engine (QTE-07 / Master Spec 25.3) ────────────────────────
+  app.use(idempotencyGuard);
 
   // ─── Public routes ────────────────────────────────────────────────────────
   app.use("/v1/auth", authRouter);
