@@ -14,6 +14,11 @@ graphify-out/
 .env
 .env.local
 .env.*.local
+.venv/
+venv/
+tools/
+.venv/
+venv/
 
 # Expo
 .expo/
