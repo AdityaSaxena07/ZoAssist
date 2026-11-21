@@ -28,6 +28,11 @@ import { UserProfile } from "../models/UserProfile.js";
 import { SafetyIncident } from "../models/SafetyIncident.js";
 import { autoAssignPartner } from "../services/partner-assignment.js";
 import { partnerReviewStats } from "../services/partner-metrics.js";
+import {
+  computeProductMetrics,
+  computeAnalyticsSummary,
+  type AnalyticsTimeframe,
+} from "../services/analytics.js";
 import { DemandPool, PoolCommitment } from "../models/DemandPool.js";
 import { verifyBearerToken } from "../lib/firebase-admin.js";
 import { invalidateSessionCache } from "../middleware/auth.js";
@@ -597,6 +602,50 @@ router.get("/overview", requireAdminPermission("overview:read"), async (_req: Re
       })),
       timestamp: new Date().toISOString(),
     },
+  });
+});
+
+// GET /v1/admin/analytics/metrics — Authoritative Product Analytics & Operational Metrics (Master Spec Domain 5.9 / Part 26)
+router.get("/analytics/metrics", requireAdminPermission("overview:read"), async (req: Request, res: Response): Promise<void> => {
+  await connectMongo();
+  const { timeframe, serviceAreaId, bookingIdPrefix } = req.query as {
+    timeframe?: string;
+    serviceAreaId?: string;
+    bookingIdPrefix?: string;
+  };
+
+  const validTimeframe = (["day", "week", "month", "all"].includes(timeframe || "")
+    ? (timeframe as AnalyticsTimeframe)
+    : "all");
+
+  const metrics = await computeProductMetrics({
+    timeframe: validTimeframe,
+    serviceAreaId: serviceAreaId && serviceAreaId.trim() ? serviceAreaId.trim() : null,
+    bookingIdPrefix: bookingIdPrefix && bookingIdPrefix.trim() ? bookingIdPrefix.trim() : undefined,
+  });
+
+  res.json({
+    success: true,
+    data: metrics,
+  });
+});
+
+// GET /v1/admin/analytics/summary — Executive Analytics Summary across Day, Week, Month, and All Time (Domain 5.9)
+router.get("/analytics/summary", requireAdminPermission("overview:read"), async (req: Request, res: Response): Promise<void> => {
+  await connectMongo();
+  const { serviceAreaId, bookingIdPrefix } = req.query as {
+    serviceAreaId?: string;
+    bookingIdPrefix?: string;
+  };
+
+  const summary = await computeAnalyticsSummary(
+    serviceAreaId && serviceAreaId.trim() ? serviceAreaId.trim() : null,
+    bookingIdPrefix && bookingIdPrefix.trim() ? bookingIdPrefix.trim() : undefined,
+  );
+
+  res.json({
+    success: true,
+    data: summary,
   });
 });
 

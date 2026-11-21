@@ -585,6 +585,7 @@ function intField(value, fieldName, { min = 0, max = 1e9, optional = false } = {
 const VIEWS = {};
 const ROUTES = [
   { id: "overview", group: "Operate", title: "Overview", icon: "grid", perm: "overview:read" },
+  { id: "analytics", group: "Operate", title: "Analytics & KPIs", icon: "activity", perm: "overview:read" },
   { id: "bookings", group: "Operate", title: "Bookings & Dispatch", icon: "calendar", perm: "dispatch:read" },
   { id: "live", group: "Operate", title: "Live Operations", icon: "activity", perm: "dispatch:read" },
   { id: "customers", group: "People", title: "Customers", icon: "users", perm: "support:read" },
@@ -819,6 +820,118 @@ VIEWS.overview = {
       { label: "Paid bookings", align: "right", render: (a) => h`<span class="num">${num(a.bookingsCount)}</span>` },
       { label: "Cash revenue", align: "right", render: (a) => h`<span class="num strong">${inr(a.totalRevenuePaise)}</span>` },
     ], d.serviceAreaBreakdown || [], { empty: stateEmpty("No paid bookings yet", "Revenue appears here once bookings are paid.") }));
+  },
+};
+
+/* Analytics & Business KPIs (Domain 5.9 / Part 26) ---------------------------- */
+VIEWS.analytics = {
+  pollMs: 60000,
+  timeframe: "all",
+  serviceAreaId: "",
+  mount(el) {
+    const tf = this.timeframe || "all";
+    setHtml(el, h`<div class="view">
+      <div class="page-head">
+        <div>
+          <p>Domain 5.9 Authoritative Product Analytics & Operational Metrics Engine. Verified against Master Specification Part 26.</p>
+        </div>
+        <div class="page-actions">
+          <label for="an-timeframe" class="xs strong muted">Timeframe:</label>
+          <select class="input input-sm" id="an-timeframe" data-action="setAnalyticsTimeframe">
+            <option value="day" ${tf === "day" ? "selected" : ""}>Today (00:00 IST)</option>
+            <option value="week" ${tf === "week" ? "selected" : ""}>This Week</option>
+            <option value="month" ${tf === "month" ? "selected" : ""}>This Month</option>
+            <option value="all" ${tf === "all" ? "selected" : ""}>All Time</option>
+          </select>
+          <span class="sync-note" data-sync-note>Loading…</span>
+        </div>
+      </div>
+
+      <div class="kpi-section">
+        <h2>Commercial Performance & Revenue Metrics</h2>
+        <div class="kpis" id="an-revenue">${kpiSkeletons(4)}</div>
+      </div>
+
+      <div class="kpi-section">
+        <h2>Operational Efficiency & Supply Metrics</h2>
+        <div class="kpis" id="an-operations">${kpiSkeletons(4)}</div>
+      </div>
+
+      <div class="grid-main">
+        <div class="card">
+          ${cardHead("Fulfillment & Pipeline Ratios", "Dispatch, cancellation, and dispute percentage breakdown")}
+          <div class="card-body" id="an-ratios">${stateLoading(3)}</div>
+        </div>
+        <div class="card">
+          ${cardHead("Supply & Utilization Audit", "Active specialist service hours vs total online shift capacity")}
+          <div class="card-body" id="an-utilization">${stateLoading(3)}</div>
+        </div>
+      </div>
+
+      <div class="card">
+        ${cardHead("Authoritative Metrics Audit Register", "Raw inputs, commission calculations, and transparent mathematical values")}
+        <div class="card-body flush" id="an-audit-table">${stateLoading(4)}</div>
+      </div>
+    </div>`);
+  },
+  showError: viewErrorHandler(["an-revenue", "an-operations", "an-ratios", "an-utilization", "an-audit-table"]),
+  async load({ seq }) {
+    const tf = this.timeframe || "all";
+    const area = this.serviceAreaId || "";
+    const url = `/v1/admin/analytics/metrics?timeframe=${encodeURIComponent(tf)}${area ? `&serviceAreaId=${encodeURIComponent(area)}` : ""}`;
+    const res = await GET(url);
+    if (!current(seq)) return;
+    const d = res.data || {};
+
+    setHtml(document.getElementById("an-revenue"), [
+      kpi("Gross Merchandise Value (GMV)", inr(d.gmvPaise || 0), "SUM(totalPaise WHERE status='COMPLETED')", { tone: "ok" }),
+      kpi("Net Platform Revenue", inr(d.netPlatformRevenuePaise || 0), "20% commission - platform discounts", { tone: "ok" }),
+      kpi("Platform Take Rate", `${d.platformTakeRatePercentage || 0}%`, "(Net Platform Revenue / GMV) * 100", { tone: "ok" }),
+      kpi("Platform Discounts", inr(d.totalDiscountPaise || 0), "Promotional deductions funded by platform", { tone: d.totalDiscountPaise ? "warn" : "" }),
+    ]);
+
+    setHtml(document.getElementById("an-operations"), [
+      kpi("Partner Utilization", `${d.partnerUtilizationRatePercentage || 0}%`, "(Active Service Hours / Online Shift Hours) * 100", { tone: "ok" }),
+      kpi("Dispatch Fulfillment", `${d.dispatchFulfillmentRatePercentage || 0}%`, "(Completed / Total Confirmed Requests) * 100", { tone: "ok" }),
+      kpi("Cancellation Rate", `${d.cancellationRatePercentage || 0}%`, "(Cancelled / Total Confirmed Bookings) * 100", { tone: d.cancellationRatePercentage > 10 ? "warn" : "" }),
+      kpi("Dispute Rate", `${d.disputeRatePercentage || 0}%`, "(Disputed Bookings / Completed Bookings) * 100", { tone: d.disputeRatePercentage > 5 ? "bad" : "" }),
+    ]);
+
+    setHtml(document.getElementById("an-ratios"), bars([
+      { label: "Dispatch Fulfillment Rate", value: d.dispatchFulfillmentRatePercentage || 0, tone: "ok" },
+      { label: "Cancellation Rate", value: d.cancellationRatePercentage || 0, tone: "warn" },
+      { label: "Dispute Rate", value: d.disputeRatePercentage || 0, tone: "bad" },
+    ]));
+
+    setHtml(document.getElementById("an-utilization"), h`
+      ${bars([
+        { label: "Partner Utilization Rate", value: d.partnerUtilizationRatePercentage || 0, tone: "violet" },
+      ])}
+      <p class="small muted">
+        Active Service Duration: <strong>${d.activeServiceHours || 0} hrs</strong> ·
+        Online Shift Capacity: <strong>${d.onlineShiftHours || 0} hrs</strong>
+      </p>
+    `);
+
+    const auditRows = [
+      { metric: "Gross Merchandise Value (GMV)", formula: "SUM(Booking.totalPaise WHERE status = 'COMPLETED')", value: inr(d.gmvPaise || 0) },
+      { metric: "Total Platform Commission (20%)", formula: "Math.round(GMV * 0.20)", value: inr(d.totalPlatformCommissionPaise || 0) },
+      { metric: "Platform Discounts Deducted", formula: "SUM(Booking.discountPaise WHERE status = 'COMPLETED')", value: inr(d.totalDiscountPaise || 0) },
+      { metric: "Net Platform Revenue", formula: "Total Commission - Platform Discounts", value: inr(d.netPlatformRevenuePaise || 0) },
+      { metric: "Platform Take Rate", formula: "(Net Platform Revenue / GMV) * 100", value: `${d.platformTakeRatePercentage || 0}%` },
+      { metric: "Completed Bookings", formula: "COUNT(Booking WHERE status = 'COMPLETED')", value: num(d.completedBookings || 0) },
+      { metric: "Total Confirmed Requests", formula: "COUNT(Booking WHERE status IN confirmedStatuses)", value: num(d.totalConfirmedBookings || 0) },
+      { metric: "Cancelled Bookings", formula: "COUNT(Booking WHERE status IN ['CANCELLED', 'REFUNDED'])", value: num(d.cancelledBookings || 0) },
+      { metric: "Disputed Bookings", formula: "COUNT(Tickets/Reviews on completed bookings)", value: num(d.disputedBookings || 0) },
+      { metric: "Active Service Hours", formula: "SUM(completedAt - startedAt)", value: `${d.activeServiceHours || 0} hrs` },
+      { metric: "Online Shift Capacity", formula: "Active approved specialists * shift hours", value: `${d.onlineShiftHours || 0} hrs` },
+    ];
+
+    setHtml(document.getElementById("an-audit-table"), table([
+      { label: "Authoritative Metric", render: (r) => cell(r.metric, "", true) },
+      { label: "Mathematical Definition / Formula", render: (r) => h`<code class="small muted">${r.formula}</code>` },
+      { label: "Computed Result", align: "right", render: (r) => h`<span class="num strong">${r.value}</span>` },
+    ], auditRows));
   },
 };
 
@@ -2749,6 +2862,10 @@ const ACTIONS = Object.freeze({
   closeNav: () => closeNav(),
   toggleNavGroup: (_el, name) => toggleNavGroup(name),
   dialogTab: (_el, tabId) => dialogTab(tabId),
+  setAnalyticsTimeframe: (el) => {
+    VIEWS.analytics.timeframe = el.value;
+    load(VIEWS.analytics, { silent: false });
+  },
   // Bookings & dispatch
   openBooking: (_el, id) => openBooking(id),
   bookingStatus: (_el, status) => setState(VIEWS.bookings, { status, page: 1 }),
