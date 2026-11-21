@@ -1,0 +1,114 @@
+{
+  "scenario": "stub",
+  "at": "2026-11-21T15:55:03.786Z",
+  "results": [
+    {
+      "name": "review shows real quote total",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "sandbox disclosure is shown next to the pay button",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Confirm & Pay hit-test",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "payment window opened",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "double tap opened exactly one payment window",
+      "ok": true,
+      "detail": "1 window(s)"
+    },
+    {
+      "name": "cancel → 'Payment not completed', not success",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "cancel → stays on review (no confirmation screen)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "booking exists and is PENDING_PAYMENT after cancel",
+      "ok": true,
+      "detail": "ZA-MWQL9WP1"
+    },
+    {
+      "name": "retry reopens gateway",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "decline → reason shown, not success",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "paid → confirmation screen (only after server verification)",
+      "ok": true,
+      "detail": "/checkout/confirmation"
+    },
+    {
+      "name": "server: payment CAPTURED",
+      "ok": true,
+      "detail": "{\"status\":\"CAPTURED\",\"amountPaise\":16800}"
+    },
+    {
+      "name": "server: booking confirmed",
+      "ok": true,
+      "detail": "CONFIRMED"
+    },
+    {
+      "name": "exactly one gateway order for the booking across 3 attempts",
+      "ok": true,
+      "detail": "[{\"id\":\"order_stub_f79fe9ddc024\",\"amount\":16800,\"currency\":\"INR\",\"receipt\":\"ZA-MWQL9WP1\",\"status\":\"created\",\"payments\":1}]"
+    },
+    {
+      "name": "only one new booking across all retries",
+      "ok": true,
+      "detail": "68 → 69"
+    },
+    {
+      "name": "no uncaught page exceptions",
+      "ok": true,
+      "detail": ""
+    }
+  ],
+  "events": {
+    "console": [
+      {
+        "type": "warning",
+        "text": "\"shadow*\" style props are deprecated. Use \"boxShadow\"."
+      },
+      {
+        "type": "warning",
+        "text": "\"textShadow*\" style props are deprecated. Use \"textShadow\"."
+      },
+      {
+        "type": "warning",
+        "text": "props.pointerEvents is deprecated. Use style.pointerEvents"
+      },
+      {
+        "type": "warning",
+        "text": "\"shadow*\" style props are deprecated. Use \"boxShadow\"."
+      },
+      {
+        "type": "warning",
+        "text": "\"textShadow*\" style props are deprecated. Use \"textShadow\"."
+      }
+    ],
+    "exceptions": [],
+    "csp": [],
+    "network": [],
+    "securityLog": []
+  }
+}

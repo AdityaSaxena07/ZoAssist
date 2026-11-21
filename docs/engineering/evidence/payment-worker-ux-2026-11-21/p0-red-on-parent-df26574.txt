@@ -1,0 +1,26 @@
+   × TSK-PAYMENT-WORKER-UX-001 · P0 payment gateway integrity > 1. Root cause: test mode never waives payment > Confirm & Pay creates a PENDING_PAYMENT booking, not a CONFIRMED/WAIVED one 40ms
+   × TSK-PAYMENT-WORKER-UX-001 · P0 payment gateway integrity > 1. Root cause: test mode never waives payment > POST /orders without credentials fails closed with an explicit 503 code and creates no payment 16ms
+   × TSK-PAYMENT-WORKER-UX-001 · P0 payment gateway integrity > 1. Root cause: test mode never waives payment > POST /verify with only a bookingId (the old waiver) cannot confirm 12ms
+   × TSK-PAYMENT-WORKER-UX-001 · P0 payment gateway integrity > 1. Root cause: test mode never waives payment > POST /reconcile in test mode cannot confirm 15ms
+   × TSK-PAYMENT-WORKER-UX-001 · P0 payment gateway integrity > 1. Root cause: test mode never waives payment > GET /config tells checkout up front that payment is unavailable 1ms
+   × TSK-PAYMENT-WORKER-UX-001 · P0 payment gateway integrity > 2. Sandbox vs live key gating > refuses a live key outside production without calling the gateway 0ms
+   × TSK-PAYMENT-WORKER-UX-001 · P0 payment gateway integrity > 2. Sandbox vs live key gating > refuses test keys in production, at runtime and at boot 0ms
+   × TSK-PAYMENT-WORKER-UX-001 · P0 payment gateway integrity > 2. Sandbox vs live key gating > reports sandbox mode when rzp_test_ keys are configured locally 2ms
+   × TSK-PAYMENT-WORKER-UX-001 · P0 payment gateway integrity > 3. Order creation > uses the server-calculated booking total, ignoring any client-supplied amount 12ms
+   × TSK-PAYMENT-WORKER-UX-001 · P0 payment gateway integrity > 3. Order creation > double-tapping Confirm & Pay binds exactly one gateway order to the booking 11ms
+   × TSK-PAYMENT-WORKER-UX-001 · P0 payment gateway integrity > 4. Client verification > confirms only after a valid signature, and reports PAID 10ms
+   × TSK-PAYMENT-WORKER-UX-001 · P0 payment gateway integrity > 4. Client verification > rejects a wrong signature and leaves the booking unpaid 10ms
+   × TSK-PAYMENT-WORKER-UX-001 · P0 payment gateway integrity > 4. Client verification > rejects an order that belongs to a different booking 10ms
+   × TSK-PAYMENT-WORKER-UX-001 · P0 payment gateway integrity > 4. Client verification > money captured after the checkout expired is flagged for refund, not attached 8ms
+   × TSK-PAYMENT-WORKER-UX-001 · P0 payment gateway integrity > 5. Webhook > rejects a capture whose gateway amount differs from the booking total 14ms
+   × TSK-PAYMENT-WORKER-UX-001 · P0 payment gateway integrity > 5. Webhook > rejects a capture in a foreign currency 13ms
+   × TSK-PAYMENT-WORKER-UX-001 · P0 payment gateway integrity > 5. Webhook > webhook and client verification racing confirm the booking exactly once 18ms
+   × TSK-PAYMENT-WORKER-UX-001 · P0 payment gateway integrity > 5. Webhook > an out-of-order payment.failed never regresses a captured payment 20ms
+   × TSK-PAYMENT-WORKER-UX-001 · P0 payment gateway integrity > 6. Dispatch, refund and status honesty > an unpaid booking is never offered to a worker 7ms
+   × TSK-PAYMENT-WORKER-UX-001 · P0 payment gateway integrity > 6. Dispatch, refund and status honesty > admin manual dispatch refuses an unpaid booking 5ms
+   × TSK-PAYMENT-WORKER-UX-001 · P0 payment gateway integrity > 6. Dispatch, refund and status honesty > the customer refund route never simulates a refund without a gateway 7ms
+   × TSK-PAYMENT-WORKER-UX-001 · P0 payment gateway integrity > 6. Dispatch, refund and status honesty > payment status is never reported as CAPTURED without a gateway record 5ms
+⎯⎯⎯⎯⎯⎯ Failed Tests 22 ⎯⎯⎯⎯⎯⎯⎯
+ Test Files  1 failed (1)
+      Tests  22 failed | 5 passed (27)
+df2657447ae3f1def3406bb2c8ea19a6dce825fa

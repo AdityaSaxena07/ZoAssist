@@ -1,0 +1,3 @@
+ ✓ src/tests/payment-gateway-integrity.test.ts (28 tests) 420ms
+ Test Files  1 passed (1)
+      Tests  28 passed (28)

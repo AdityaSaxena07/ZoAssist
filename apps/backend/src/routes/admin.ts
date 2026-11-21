@@ -26,7 +26,7 @@ import { PartnerKyc } from "../models/PartnerKyc.js";
 import { PartnerPayout } from "../models/Payout.js";
 import { UserProfile } from "../models/UserProfile.js";
 import { SafetyIncident } from "../models/SafetyIncident.js";
-import { autoAssignPartner, getDispatchMetrics } from "../services/partner-assignment.js";
+import { autoAssignPartner, getDispatchMetrics, isPaymentSettled } from "../services/partner-assignment.js";
 import { partnerReviewStats } from "../services/partner-metrics.js";
 import {
   computeProductMetrics,
@@ -2230,6 +2230,14 @@ router.post("/bookings/:bookingId/assign", requireAdminPermission("dispatch:writ
       error: `Cannot dispatch a booking in ${booking.status} status. Release the current specialist first, or check the booking is confirmed.`,
       code: "INVALID_BOOKING_STATUS",
       currentStatus: booking.status,
+    });
+    return;
+  }
+  if (!isPaymentSettled(booking.paymentStatus)) {
+    res.status(409).json({
+      error: "This booking has not been paid yet, so it can't be dispatched.",
+      code: "PAYMENT_NOT_SETTLED",
+      paymentStatus: booking.paymentStatus,
     });
     return;
   }

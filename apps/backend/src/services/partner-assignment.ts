@@ -44,6 +44,18 @@ export function calculateRoadEtaMinutes(distanceKm: number): number {
   return Math.max(5, Math.ceil((distanceKm / 20) * 60) + 5);
 }
 
+/**
+ * Payment states that allow dispatch: captured through the gateway, covered by a redeemed pass,
+ * or explicitly waived (legacy/test records only; checkout no longer creates WAIVED bookings).
+ */
+export const SETTLED_PAYMENT_STATUSES = ["PAID", "PASS_COVERED", "WAIVED"] as const;
+
+const DISPATCHABLE_BOOKING_STATUSES: readonly string[] = ["PENDING_PAYMENT", "CONFIRMED", "PARTNER_ASSIGNED", "ASSIGNMENT_FAILED"];
+
+export function isPaymentSettled(paymentStatus: unknown): boolean {
+  return (SETTLED_PAYMENT_STATUSES as readonly unknown[]).includes(paymentStatus);
+}
+
 export interface AutoAssignResult {
   success: boolean;
   partner?: {
@@ -90,6 +102,12 @@ export async function autoAssignPartner(
 
   if (!booking) {
     return { success: false, reason: "Booking not found" };
+  }
+
+  // Payment gate: a worker is never offered a booking whose payment is not settled.
+  // (Terminal/cancelled bookings are refused by the booking CAS below.)
+  if (DISPATCHABLE_BOOKING_STATUSES.includes(booking.status) && !isPaymentSettled(booking.paymentStatus)) {
+    return { success: false, reason: "PAYMENT_NOT_SETTLED" };
   }
 
   // If already accepted and in progress, preserve assignment
@@ -340,6 +358,7 @@ export async function autoAssignPartner(
     {
       bookingId: booking.bookingId,
       status: { $in: ["CONFIRMED", "PARTNER_ASSIGNED"] },
+      paymentStatus: { $in: [...SETTLED_PAYMENT_STATUSES] },
       $or: [
         { "assignedPartner.partnerUid": { $in: [null, undefined] } },
         { "assignedPartner.partnerUid": p.uid },

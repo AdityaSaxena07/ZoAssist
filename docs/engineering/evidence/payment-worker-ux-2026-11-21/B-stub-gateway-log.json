@@ -1,0 +1,114 @@
+{
+  "orders": [
+    {
+      "id": "order_stub_414a1927609a",
+      "amount": 16800,
+      "currency": "INR",
+      "receipt": "ZA-MWQL77IF",
+      "status": "created",
+      "payments": 1
+    },
+    {
+      "id": "order_stub_6701b0696087",
+      "amount": 16800,
+      "currency": "INR",
+      "receipt": "ZA-MWQL85AC",
+      "status": "created",
+      "payments": 1
+    },
+    {
+      "id": "order_stub_f79fe9ddc024",
+      "amount": 16800,
+      "currency": "INR",
+      "receipt": "ZA-MWQL9WP1",
+      "status": "created",
+      "payments": 1
+    }
+  ],
+  "log": [
+    {
+      "at": "2026-11-21T15:52:53.730Z",
+      "kind": "order",
+      "id": "order_stub_414a1927609a",
+      "amount": 16800,
+      "receipt": "ZA-MWQL77IF"
+    },
+    {
+      "at": "2026-11-21T15:52:54.362Z",
+      "kind": "declined",
+      "order": "order_stub_414a1927609a"
+    },
+    {
+      "at": "2026-11-21T15:52:55.313Z",
+      "kind": "captured",
+      "order": "order_stub_414a1927609a",
+      "payment": "pay_stub_4f29f96c3a93"
+    },
+    {
+      "at": "2026-11-21T15:52:55.366Z",
+      "kind": "webhook",
+      "status": 200,
+      "body": {
+        "received": true,
+        "status": "CAPTURED",
+        "bookingId": "ZA-MWQL77IF"
+      }
+    },
+    {
+      "at": "2026-11-21T15:53:37.488Z",
+      "kind": "order",
+      "id": "order_stub_6701b0696087",
+      "amount": 16800,
+      "receipt": "ZA-MWQL85AC"
+    },
+    {
+      "at": "2026-11-21T15:53:38.735Z",
+      "kind": "declined",
+      "order": "order_stub_6701b0696087"
+    },
+    {
+      "at": "2026-11-21T15:53:39.692Z",
+      "kind": "captured",
+      "order": "order_stub_6701b0696087",
+      "payment": "pay_stub_a870f7f5bf79"
+    },
+    {
+      "at": "2026-11-21T15:53:39.733Z",
+      "kind": "webhook",
+      "status": 200,
+      "body": {
+        "received": true,
+        "status": "CAPTURED",
+        "bookingId": "ZA-MWQL85AC"
+      }
+    },
+    {
+      "at": "2026-11-21T15:54:59.668Z",
+      "kind": "order",
+      "id": "order_stub_f79fe9ddc024",
+      "amount": 16800,
+      "receipt": "ZA-MWQL9WP1"
+    },
+    {
+      "at": "2026-11-21T15:55:00.941Z",
+      "kind": "declined",
+      "order": "order_stub_f79fe9ddc024"
+    },
+    {
+      "at": "2026-11-21T15:55:01.891Z",
+      "kind": "captured",
+      "order": "order_stub_f79fe9ddc024",
+      "payment": "pay_stub_2030311c6a0b"
+    },
+    {
+      "at": "2026-11-21T15:55:01.932Z",
+      "kind": "webhook",
+      "status": 200,
+      "body": {
+        "received": true,
+        "status": "CAPTURED",
+        "bookingId": "ZA-MWQL9WP1"
+      }
+    }
+  ]
+}

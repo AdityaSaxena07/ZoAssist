@@ -184,6 +184,18 @@ export function validateBootEnvironment(options: ValidationOptions = {}): boolea
         `[PAY-WARN] Razorpay is not configured in ${envLabel}. Online payments will fail closed with HTTP 503.`,
       );
     }
+    const keyId = (process.env["RAZORPAY_KEY_ID"] ?? "").trim();
+    if (prod && keyId.startsWith("rzp_test_")) {
+      return fail("FATAL: Razorpay test keys (rzp_test_) are not permitted in production. System refusing to boot.");
+    }
+  }
+
+  // Local/dev/test: a live key would charge real cards. The gateway refuses it at runtime
+  // (lib/razorpay.ts getPaymentGatewayStatus); say so loudly at boot too.
+  if (devOrTest && (process.env["RAZORPAY_KEY_ID"] ?? "").trim().startsWith("rzp_live_")) {
+    console.warn(
+      "[PAY-WARN] A live Razorpay key (rzp_live_) is set outside production. It is refused; online payments return HTTP 503 until you use rzp_test_ keys.",
+    );
   }
 
   // 1. JWT_SECRET Validation

@@ -13,7 +13,23 @@ import {
 import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { formatINR, isInsideBoundingBox, type PriceQuote } from "@zoassist/shared";
-import { authApi, bookingApi, getEffectiveAuthToken, paymentApi, quoteApi, serviceAreaApi, subscriptionsApi } from "@/lib/api";
+import { authApi, bookingApi, getEffectiveAuthToken, paymentApi, quoteApi, serviceAreaApi, subscriptionsApi, type PaymentGatewayConfig } from "@/lib/api";
+import {
+  isGatewayUnavailableError,
+  loadRazorpayWebCheckout,
+  payForBooking,
+  type GatewayOrder,
+} from "@/lib/checkout-payment";
+import { StatusCard as PaymentStatusCard } from "@/ui/StatusCard";
+import type { Tone } from "@/ui/tokens";
+
+interface PaymentNotice {
+  tone: Tone;
+  title: string;
+  message: string;
+  bookingId: string | null;
+  canRetry: boolean;
+}
 import { useAuthStore, useCartStore, useCheckoutStore, useLocationStore } from "@/store";
 import {
   BRAND,
@@ -26,26 +42,6 @@ import {
   Screen,
   errorMessage,
 } from "@/ui";
-
-function loadRazorpayWebScript(): Promise<boolean> {
-  return new Promise((resolve) => {
-    const g = globalThis as any;
-    if (typeof g.window === "undefined" || typeof g.document === "undefined") return resolve(false);
-    if (g.window.Razorpay) return resolve(true);
-    const doc = g.document;
-    const existing = doc.querySelector('script[src="https://checkout.razorpay.com/v1/checkout.js"]');
-    if (existing) {
-      existing.addEventListener("load", () => resolve(true));
-      existing.addEventListener("error", () => resolve(false));
-      return;
-    }
-    const script = doc.createElement("script");
-    script.src = "https://checkout.razorpay.com/v1/checkout.js";
-    script.onload = () => resolve(true);
-    script.onerror = () => resolve(false);
-    doc.body.appendChild(script);
-  });
-}
 
 export default function CheckoutReviewScreen() {
   const router = useRouter();
@@ -92,8 +88,32 @@ export default function CheckoutReviewScreen() {
   const [selectedPassId, setSelectedPassId] = useState<string | null>(null);
   const [createdBookingId, setCreatedBookingId] = useState<string | null>(null);
   const [sessionError, setSessionError] = useState<string | null>(null);
+  // Payment availability (GET /payments/config) and the inline outcome of the last attempt.
+  const [paymentConfig, setPaymentConfig] = useState<PaymentGatewayConfig | null>(null);
+  const [paymentNotice, setPaymentNotice] = useState<PaymentNotice | null>(null);
+  // Synchronous re-entrancy lock: state updates are async, a ref is not (double tap protection).
+  const submittingRef = useRef(false);
+  // Alert/notice callbacks are created in older renders; read the booking id through a ref so a
+  // retry pays the SAME booking instead of creating a second one.
+  const createdBookingIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    createdBookingIdRef.current = createdBookingId;
+  }, [createdBookingId]);
+  useEffect(() => {
+    let alive = true;
+    paymentApi
+      .config()
+      .then((res) => alive && setPaymentConfig(res.data))
+      .catch(() => alive && setPaymentConfig(null)); // unknown: the server still decides per order
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   const effectiveAuthToken = firebaseToken || getEffectiveAuthToken();
+  // Payment is required whenever there is something to pay; only the server can waive it (a pass).
+  const paymentRequired = Boolean(quote && quote.totalPaise > 0);
+  const paymentBlocked = Boolean(paymentRequired && paymentConfig && !paymentConfig.enabled);
   const isAuthenticated = Boolean(uid && effectiveAuthToken);
   const lastQuoteRequestKeyRef = useRef<string>("");
 
@@ -292,6 +312,13 @@ export default function CheckoutReviewScreen() {
     setCouponInput("");
   }
 
+  function goToMyBookings() {
+    isNavigatingAwayRef.current = true;
+    clearCart();
+    resetCheckout();
+    router.replace("/(tabs)/bookings");
+  }
+
   function navigateToConfirmation(confirmedBookingId: string) {
     isNavigatingAwayRef.current = true;
     clearCart();
@@ -378,8 +405,18 @@ export default function CheckoutReviewScreen() {
   }
 
   async function handleConfirmAndPay() {
-    // 0. Double-tap guard
-    if (isSubmitting) return;
+    // 0. Double-tap guard (synchronous; covers the gap before isSubmitting re-renders)
+    if (submittingRef.current) return;
+    submittingRef.current = true;
+    setPaymentNotice(null);
+    try {
+      await runConfirmAndPay();
+    } finally {
+      submittingRef.current = false;
+    }
+  }
+
+  async function runConfirmAndPay() {
 
     // 1. Auth-Hydration Readiness Gate: Check if store is still rehydrating
     const initialLoading = useAuthStore.getState().isLoading;
@@ -433,7 +470,7 @@ export default function CheckoutReviewScreen() {
 
     setIsSubmitting(true);
     try {
-      let bookingId = createdBookingId;
+      let bookingId = createdBookingIdRef.current ?? createdBookingId;
 
       if (!bookingId) {
         // 1. Create booking on backend (deduplicated on retries)
@@ -470,216 +507,102 @@ export default function CheckoutReviewScreen() {
 
         const bookingRes = await bookingApi.create(bookingPayload, token);
         bookingId = bookingRes.data.id;
+        createdBookingIdRef.current = bookingId;
         setCreatedBookingId(bookingId);
 
-        // If fully covered by pre-purchased pass or confirmed, navigate straight to confirmation
-        if (bookingRes.data.status === "CONFIRMED" || quote.totalPaise === 0) {
+        // Only the server decides a booking is confirmed without payment (a fully covering pass).
+        if (bookingRes.data.status === "CONFIRMED") {
           navigateToConfirmation(bookingId);
           return;
         }
       }
 
-      // 2. Initialize payment
+      // 2. Pay through the gateway. isSubmitting stays true until a server-verified outcome,
+      //    so the button cannot be tapped again while the payment window is open.
+      let order: GatewayOrder;
       try {
         const orderRes = await paymentApi.createOrder(bookingId, token);
-        if (orderRes.data.testMode) {
-          navigateToConfirmation(bookingId);
-          return;
-        }
-
-        // Web Razorpay checkout
-        if (Platform.OS === "web") {
-          const loaded = await loadRazorpayWebScript();
-          const Razorpay = (globalThis as any).window?.Razorpay;
-          if (loaded && Razorpay) {
-            const rzp = new Razorpay({
-              key: orderRes.data.keyId,
-              amount: orderRes.data.amountPaise,
-              currency: orderRes.data.currency || "INR",
-              name: "ZoAssist",
-              description: `ZoAssist Booking #${bookingId}`,
-              order_id: orderRes.data.orderId,
-              theme: { color: BRAND },
-              handler: async function (response: any) {
-                try {
-                  await paymentApi.verify(
-                    {
-                      bookingId,
-                      razorpayOrderId: response.razorpay_order_id,
-                      razorpayPaymentId: response.razorpay_payment_id,
-                      razorpaySignature: response.razorpay_signature,
-                    },
-                    token,
-                  );
-                  navigateToConfirmation(bookingId);
-                } catch (verifyErr) {
-                  console.log("Payment verification error:", verifyErr);
-                  setIsSubmitting(false);
-                  Alert.alert(
-                    "Payment Verification Issue",
-                    "Payment was processed by Razorpay but server verification is pending. Please check My Bookings to track confirmation.",
-                  );
-                }
-              },
-              modal: {
-                ondismiss: function () {
-                  setIsSubmitting(false);
-                  Alert.alert(
-                    "Payment Incomplete",
-                    "Payment was not finished. You can complete payment at any time in My Bookings.",
-                    [
-                      {
-                        text: "View My Bookings",
-                        onPress: () => {
-                          isNavigatingAwayRef.current = true;
-                          clearCart();
-                          resetCheckout();
-                          router.replace("/(tabs)/bookings");
-                        },
-                      },
-                      { text: "Stay Here", style: "cancel" },
-                    ],
-                  );
-                },
-              },
-            });
-            rzp.open();
-            return;
-          }
-        }
-
-        // Native Razorpay handling
-        let paymentVerified = false;
-        try {
-          const RazorpayCheckout = require("react-native-razorpay").default;
-          if (RazorpayCheckout && typeof RazorpayCheckout.open === "function") {
-            const options = {
-              description: `ZoAssist Booking #${bookingId}`,
-              currency: orderRes.data.currency || "INR",
-              key: orderRes.data.keyId,
-              amount: orderRes.data.amountPaise,
-              name: "ZoAssist",
-              order_id: orderRes.data.orderId,
-              theme: { color: BRAND },
-            };
-            const rzpData = await RazorpayCheckout.open(options);
-            if (rzpData?.razorpay_payment_id) {
-              try {
-                await paymentApi.verify(
-                  {
-                    bookingId,
-                    razorpayOrderId: rzpData.razorpay_order_id || orderRes.data.orderId,
-                    razorpayPaymentId: rzpData.razorpay_payment_id,
-                    razorpaySignature: rzpData.razorpay_signature,
-                  },
-                  token,
-                );
-                paymentVerified = true;
-              } catch (verifyErr) {
-                console.log("Payment verification error:", verifyErr);
-              }
-            }
-          }
-        } catch (rzpErr: any) {
-          console.log("Native Razorpay checkout cancelled or failed:", rzpErr);
-          setIsSubmitting(false);
-          const isCancelled = rzpErr?.code === 0 || rzpErr?.description?.toLowerCase?.().includes("cancel");
-          Alert.alert(
-            isCancelled ? "Payment Cancelled" : "Payment Incomplete",
-            isCancelled
-              ? "Payment was cancelled. Your booking was not confirmed. You can complete payment at any time in My Bookings."
-              : "Payment could not be completed. Your booking is saved in My Bookings.",
-            [
-              {
-                text: "View My Bookings",
-                onPress: () => {
-                  isNavigatingAwayRef.current = true;
-                  clearCart();
-                  resetCheckout();
-                  router.replace("/(tabs)/bookings");
-                },
-              },
-              {
-                text: "Retry Payment",
-                onPress: () => {
-                  void handleConfirmAndPay();
-                },
-              },
-              { text: "Stay Here", style: "cancel" },
-            ],
-          );
-          return;
-        }
-
-        if (paymentVerified) {
-          navigateToConfirmation(bookingId);
-        } else {
-          setIsSubmitting(false);
-          Alert.alert(
-            "Payment Incomplete",
-            "Payment was not completed. Your booking has been saved as Payment Pending in My Bookings.",
-            [
-              {
-                text: "View My Bookings",
-                onPress: () => {
-                  isNavigatingAwayRef.current = true;
-                  clearCart();
-                  resetCheckout();
-                  router.replace("/(tabs)/bookings");
-                },
-              },
-              { text: "Stay Here", style: "cancel" },
-            ],
-          );
-        }
+        order = orderRes.data;
       } catch (payErr: any) {
-        setIsSubmitting(false);
         const isAuthError =
           payErr?.status === 401 ||
           payErr?.code === "SESSION_REVOKED" ||
           payErr?.code === "SESSION_REQUIRED" ||
           payErr?.code === "AUTH_TOKEN_INVALID";
-
         if (isAuthError) {
           useAuthStore.getState().clearUser();
           setSessionError("Your session has expired. Please sign in to complete payment for your booking.");
-          setIsSubmitting(false);
           navigateToSignIn();
           return;
         }
+        if (isGatewayUnavailableError(payErr)) {
+          setPaymentNotice({
+            tone: "error",
+            title: "Online payment isn't available",
+            message: "We couldn't start a secure payment on this server. You haven't been charged. Please try again later.",
+            bookingId,
+            canRetry: false,
+          });
+          return;
+        }
+        setPaymentNotice({
+          tone: "error",
+          title: "Payment didn't start",
+          message: `${errorMessage(payErr, "We couldn't start the payment.")} You haven't been charged.`,
+          bookingId,
+          canRetry: true,
+        });
+        return;
+      }
 
-        const payErrMsg = errorMessage(payErr, "Could not initialize payment.");
-        setQuoteError(payErrMsg);
-        Alert.alert(
-          "Payment Pending",
-          `${payErrMsg}\n\nYour booking #${bookingId} was created. You can retry payment now or complete it in My Bookings.`,
-          [
-            {
-              text: "Retry Payment",
-              onPress: () => {
-                void handleConfirmAndPay();
-              },
-            },
-            {
-              text: "View Booking",
-              onPress: () => {
-                isNavigatingAwayRef.current = true;
-                clearCart();
-                resetCheckout();
-                router.replace(`/booking/${bookingId}`);
-              },
-            },
-            {
-              text: "My Bookings",
-              onPress: () => {
-                isNavigatingAwayRef.current = true;
-                clearCart();
-                resetCheckout();
-                router.replace("/(tabs)/bookings");
-              },
-            },
-          ],
-        );
+      const outcome = await payForBooking(order, {
+        platform: Platform.OS,
+        loadWebCheckout: loadRazorpayWebCheckout,
+        loadNativeCheckout: () => {
+          try {
+            return require("react-native-razorpay");
+          } catch {
+            return null;
+          }
+        },
+        verify: (body) => paymentApi.verify(body, token),
+        reconcile: (id) => paymentApi.reconcile(id, token),
+        brandColor: BRAND,
+      });
+
+      switch (outcome.kind) {
+        case "paid":
+          navigateToConfirmation(outcome.bookingId);
+          return;
+        case "cancelled":
+          setPaymentNotice({
+            tone: "warning",
+            title: outcome.lastFailure ? "Payment didn't go through" : "Payment not completed",
+            message: `${outcome.lastFailure ? `${outcome.lastFailure} ` : ""}You haven't been charged. Your slot is held for a few minutes, so you can try again now.`,
+            bookingId,
+            canRetry: true,
+          });
+          return;
+        case "failed":
+        case "unavailable":
+          setPaymentNotice({
+            tone: "error",
+            title: outcome.kind === "failed" ? "Payment failed" : "Couldn't open payment",
+            message: outcome.message,
+            bookingId,
+            canRetry: true,
+          });
+          return;
+        case "verification_pending":
+          // Money may have moved: never offer "pay again" here.
+          setPaymentNotice({
+            tone: "info",
+            title: "Confirming your payment",
+            message: outcome.message,
+            bookingId,
+            canRetry: false,
+          });
+          return;
       }
     } catch (err: any) {
       const isAuthError =
@@ -714,34 +637,71 @@ export default function CheckoutReviewScreen() {
     <Screen
       title="Review Order"
       footer={
-        <PrimaryButton
-          label={
-            sessionError
-              ? "Sign In to Confirm Booking"
-              : !isAuthenticated
-                ? quote
-                  ? `Sign In to Pay · ${formatINR(quote.totalPaise)}`
-                  : "Sign In to Place Order"
-                : quote
-                  ? quote.totalPaise === 0 && selectedPassId
-                    ? "Confirm Booking (Free with Pass)"
-                    : `Confirm & Pay · ${formatINR(quote.totalPaise)}`
-                  : quoteError
-                    ? "Retry Quote Calculation"
-                    : "Calculating total..."
-          }
-          onPress={() => {
-            if (sessionError || !isAuthenticated) {
-              navigateToSignIn();
-            } else if (quote) {
-              void handleConfirmAndPay();
-            } else if (quoteError) {
-              setRetryCount((c) => c + 1);
+        <View>
+          {/* Payment status lives next to the one action it affects. */}
+          {paymentBlocked && isAuthenticated && !sessionError ? (
+            <PaymentStatusCard
+              tone="error"
+              title="Online payment isn't available"
+              message="We can't take payments on this server right now, so this booking can't be placed. You won't be charged."
+            />
+          ) : paymentNotice ? (
+            <PaymentStatusCard
+              tone={paymentNotice.tone}
+              title={paymentNotice.title}
+              message={paymentNotice.message}
+              secondaryLabel={paymentNotice.bookingId && paymentNotice.canRetry ? "Pay later from My Bookings" : undefined}
+              onSecondary={paymentNotice.bookingId && paymentNotice.canRetry ? goToMyBookings : undefined}
+            />
+          ) : null}
+          {paymentNotice && !paymentNotice.canRetry && !paymentBlocked ? (
+            <PrimaryButton label="View My Bookings" onPress={goToMyBookings} />
+          ) : (
+          <PrimaryButton
+            label={
+              paymentBlocked && isAuthenticated && !sessionError
+                ? "Online payment unavailable"
+                : paymentNotice?.canRetry && quote && !sessionError
+                ? `Try payment again · ${formatINR(quote.totalPaise)}`
+                : sessionError
+                ? "Sign In to Confirm Booking"
+                : !isAuthenticated
+                  ? quote
+                    ? `Sign In to Pay · ${formatINR(quote.totalPaise)}`
+                    : "Sign In to Place Order"
+                  : quote
+                    ? quote.totalPaise === 0 && selectedPassId
+                      ? "Confirm Booking (Free with Pass)"
+                      : `Confirm & Pay · ${formatINR(quote.totalPaise)}`
+                    : quoteError
+                      ? "Retry Quote Calculation"
+                      : "Calculating total..."
             }
-          }}
-          disabled={loadingQuote || isSubmitting || (!quote && !quoteError && !sessionError && isAuthenticated)}
-          loading={isSubmitting || loadingQuote}
-        />
+            onPress={() => {
+              if (sessionError || !isAuthenticated) {
+                navigateToSignIn();
+              } else if (quote) {
+                void handleConfirmAndPay();
+              } else if (quoteError) {
+                setRetryCount((c) => c + 1);
+              }
+            }}
+            disabled={
+              loadingQuote ||
+              isSubmitting ||
+              (paymentBlocked && isAuthenticated && !sessionError) ||
+              (!quote && !quoteError && !sessionError && isAuthenticated)
+            }
+            {...(paymentRequired ? { accessibilityHint: "Opens the secure Razorpay payment window" } : {})}
+            loading={isSubmitting || loadingQuote}
+          />
+          )}
+          {!paymentBlocked && paymentRequired && paymentConfig?.mode === "test" && isAuthenticated && !sessionError ? (
+            <Text style={styles.sandboxCaption} accessibilityRole="text">
+              <Ionicons name="flask-outline" size={12} color="#92400E" /> Test payment (Razorpay sandbox). No real money is charged.
+            </Text>
+          ) : null}
+        </View>
       }
     >
       <ScrollView contentContainerStyle={styles.scroll}>
@@ -780,7 +740,9 @@ export default function CheckoutReviewScreen() {
                       slot.frequency === "MON_TO_SAT" ? "Mon to Sat" : "All 7 Days"
                     }`
                   : slot.isInstant
-                  ? `Estimated arrival: ${slot.windowStart} – ${slot.windowEnd}. Nearest specialist dispatched immediately.`
+                  ? slot.windowStart && slot.windowEnd
+                    ? `Arrives around ${slot.windowStart}–${slot.windowEnd}. The nearest specialist is sent once you pay.`
+                    : "The nearest available specialist is sent as soon as your payment is confirmed."
                   : `Arrival window: ${slot.windowStart} – ${slot.windowEnd}`}
               </Text>
             </View>
@@ -972,16 +934,6 @@ export default function CheckoutReviewScreen() {
             </View>
           )}
         </Card>
-
-        {/* Test Mode Disclosure Banner */}
-        {quote && (quote as any).testMode && (
-          <View style={styles.testModeBanner} accessibilityRole="alert">
-            <Ionicons name="flask-outline" size={16} color="#92400E" />
-            <Text style={styles.testModeBannerText}>
-              TEST MODE — Development preview. Total: {formatINR(quote.totalPaise)}. No live card charges will occur.
-            </Text>
-          </View>
-        )}
 
         {/* Session / Sign-In Required Banner */}
         {(!isAuthenticated || sessionError) ? (
@@ -1342,6 +1294,14 @@ const styles = StyleSheet.create({
     height: 10,
     borderRadius: 5,
     backgroundColor: "#0D5C58",
+  },
+  sandboxCaption: {
+    marginTop: 8,
+    textAlign: "center",
+    fontSize: 12,
+    lineHeight: 16,
+    color: "#92400E",
+    fontFamily: "Inter_500Medium",
   },
   testModeBanner: {
     flexDirection: "row",

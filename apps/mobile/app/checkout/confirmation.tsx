@@ -34,6 +34,10 @@ type Headline = {
 function headlineFor(booking: import("@zoassist/shared").Booking | null | undefined, loadFailed: boolean): Headline {
   const status = booking?.status;
   const isInstant = Boolean(booking?.isInstant || booking?.bookingType === "INSTANT");
+  // The API may return an empty assignedPartner object; only a real identity means "assigned".
+  const partner = booking?.assignedPartner as { partnerUid?: string | null; name?: string | null } | null | undefined;
+  const hasPartner = Boolean(partner?.partnerUid || partner?.name);
+  const partnerName = partner?.name?.trim() || null;
 
   if (status === "PENDING_PAYMENT") {
     return {
@@ -44,7 +48,7 @@ function headlineFor(booking: import("@zoassist/shared").Booking | null | undefi
       subtitle: "We'll confirm your booking as soon as the payment gateway confirms your payment. You can track it in My Bookings.",
     };
   }
-  if (isInstant && status === "CONFIRMED" && !booking?.assignedPartner) {
+  if (isInstant && status === "CONFIRMED" && !hasPartner) {
     return {
       icon: "search-outline",
       iconColor: "#B45309",
@@ -53,13 +57,13 @@ function headlineFor(booking: import("@zoassist/shared").Booking | null | undefi
       subtitle: "We're matching you with the nearest available verified specialist in your area for immediate dispatch.",
     };
   }
-  if (isInstant && (status === "PARTNER_ASSIGNED" || booking?.assignedPartner)) {
+  if (isInstant && status === "PARTNER_ASSIGNED" && hasPartner) {
     return {
       icon: "flash",
       iconColor: BRAND,
       iconBg: "#e8f5ef",
       title: "Specialist Assigned!",
-      subtitle: `Your specialist ${booking?.assignedPartner?.name || ""} is preparing to arrive. Track live arrival progress in real-time.`,
+      subtitle: `${partnerName ?? "Your specialist"} is getting ready to come over. You can follow their arrival live.`,
     };
   }
   if (status && isUpcomingBooking(status) && status !== "ASSIGNMENT_FAILED") {
@@ -105,7 +109,7 @@ export default function CheckoutConfirmationScreen() {
       const b = (query.state.data as any)?.data;
       if (!b) return false;
       if (b.status === "PENDING_PAYMENT") return PENDING_POLL_MS;
-      if (Boolean(b.isInstant || b.bookingType === "INSTANT") && b.status === "CONFIRMED" && !b.assignedPartner) {
+      if (Boolean(b.isInstant || b.bookingType === "INSTANT") && b.status === "CONFIRMED" && !(b.assignedPartner?.partnerUid || b.assignedPartner?.name)) {
         return 3_000;
       }
       return false;
@@ -173,7 +177,8 @@ export default function CheckoutConfirmationScreen() {
             label={
               booking?.status === "ASSIGNMENT_FAILED"
                 ? "View Booking & Retry"
-                : (booking?.isInstant || booking?.bookingType === "INSTANT") && booking?.assignedPartner
+                : (booking?.isInstant || booking?.bookingType === "INSTANT") &&
+                    ((booking?.assignedPartner as any)?.partnerUid || (booking?.assignedPartner as any)?.name)
                 ? "Track Specialist Live"
                 : "View Booking Details"
             }

@@ -1,0 +1,50 @@
+{
+  "scenario": "unavailable",
+  "at": "2026-11-21T15:55:26.872Z",
+  "results": [
+    {
+      "name": "review shows payment unavailable up front",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Confirm button is disabled and says why",
+      "ok": true,
+      "detail": "{\"disabled\":\"true\"}"
+    },
+    {
+      "name": "no booking was created",
+      "ok": true,
+      "detail": "69 → 69"
+    },
+    {
+      "name": "no uncaught page exceptions",
+      "ok": true,
+      "detail": ""
+    }
+  ],
+  "events": {
+    "console": [
+      {
+        "type": "warning",
+        "text": "\"shadow*\" style props are deprecated. Use \"boxShadow\"."
+      },
+      {
+        "type": "warning",
+        "text": "\"textShadow*\" style props are deprecated. Use \"textShadow\"."
+      },
+      {
+        "type": "warning",
+        "text": "\"shadow*\" style props are deprecated. Use \"boxShadow\"."
+      },
+      {
+        "type": "warning",
+        "text": "\"textShadow*\" style props are deprecated. Use \"textShadow\"."
+      }
+    ],
+    "exceptions": [],
+    "csp": [],
+    "network": [],
+    "securityLog": []
+  }
+}

@@ -824,9 +824,31 @@ export const societyApi = {
 
 // ─── Payment endpoints ────────────────────────────────────────────────────────
 
+export interface PaymentGatewayConfig {
+  enabled: boolean;
+  provider: "razorpay";
+  /** "test" = Razorpay sandbox (no real money); null when payment is unavailable. */
+  mode: "test" | "live" | null;
+  code: string | null;
+  message: string | null;
+}
+
 export const paymentApi = {
+  /** Public, secret-free: can online payment run on this server, and in which mode? */
+  config: () => api.get<{ data: PaymentGatewayConfig }>("/payments/config"),
   createOrder: (bookingId: string, token: string) =>
-    api.post<{ data: { orderId: string; amountPaise: number; currency: string; keyId?: string; testMode?: boolean } }>(
+    api.post<{
+      data: {
+        bookingId: string;
+        orderId: string;
+        amountPaise: number;
+        currency: string;
+        keyId: string;
+        mode: "test" | "live" | null;
+        merchantName?: string;
+        description?: string;
+      };
+    }>(
       "/payments/orders",
       { bookingId },
       token,
@@ -840,7 +862,7 @@ export const paymentApi = {
     },
     token: string,
   ) =>
-    api.post<{ data: { bookingId: string; status: string } }>(
+    api.post<{ data: { bookingId: string; status: string; paymentStatus?: string } }>(
       "/payments/verify",
       body,
       token,

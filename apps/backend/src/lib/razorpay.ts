@@ -15,19 +15,117 @@ export function getRazorpayCredentials(): RazorpayCredentials {
   if (!kId || !kSec) {
     throw new Error("Razorpay credentials are not configured.");
   }
+  // Every gateway call goes through here, so a live key outside production (or a test key in
+  // production) can never reach Razorpay, even from a code path that forgot to check first.
+  const status = getPaymentGatewayStatus();
+  if (!status.configured) {
+    throw new Error(`Razorpay is unavailable: ${status.code}.`);
+  }
   return { keyId: kId, keySecret: kSec };
 }
 
 /**
- * Returns true if Razorpay key ID and secret are configured.
+ * Razorpay REST base URL. Production always uses api.razorpay.com. Outside production, a
+ * loopback-only override (RAZORPAY_API_BASE_URL=http://127.0.0.1:<port>) lets local browser E2E
+ * run against a stub gateway; any non-loopback value is ignored, so it can never redirect
+ * payment traffic to a third party.
  */
-export function isRazorpayConfigured(): boolean {
-  const kId = (process.env["RAZORPAY_KEY_ID"] ?? "").trim();
-  const kSec = (process.env["RAZORPAY_KEY_SECRET"] ?? "").trim();
-  return Boolean(kId && kSec);
+export function getRazorpayApiBase(): string {
+  const override = (process.env["RAZORPAY_API_BASE_URL"] ?? "").trim();
+  if (override && !isProductionEnv()) {
+    try {
+      const u = new URL(override);
+      if (u.protocol === "http:" && (u.hostname === "127.0.0.1" || u.hostname === "localhost")) {
+        return override.replace(/\/$/, "");
+      }
+    } catch {
+      // ignored: fall back to the real gateway
+    }
+  }
+  return "https://api.razorpay.com";
 }
 
-export const razorpayConfigured = isRazorpayConfigured();
+export type RazorpayKeyMode = "test" | "live" | "unknown";
+
+/** Razorpay key ids carry their mode in the prefix: rzp_test_… (sandbox) or rzp_live_… (real money). */
+export function getRazorpayKeyMode(keyId: string): RazorpayKeyMode {
+  if (keyId.startsWith("rzp_test_")) return "test";
+  if (keyId.startsWith("rzp_live_")) return "live";
+  return "unknown";
+}
+
+export type PaymentGatewayUnavailableCode =
+  | "PAYMENT_GATEWAY_NOT_CONFIGURED"
+  | "PAYMENT_GATEWAY_LIVE_KEY_OUTSIDE_PRODUCTION"
+  | "PAYMENT_GATEWAY_TEST_KEY_IN_PRODUCTION"
+  | "PAYMENT_GATEWAY_KEY_UNRECOGNISED";
+
+export interface PaymentGatewayStatus {
+  configured: boolean;
+  /** "test" means Razorpay sandbox: no real money moves. Null when unavailable. */
+  mode: "test" | "live" | null;
+  code: PaymentGatewayUnavailableCode | null;
+  /** Operator-facing reason. Never contains a key or secret. */
+  reason: string | null;
+}
+
+function isProductionEnv(): boolean {
+  const env = (process.env["NODE_ENV"] ?? "").trim().toLowerCase();
+  return env === "production" || env === "prod";
+}
+
+/**
+ * Single source of truth for whether online payment can run.
+ * - Missing key id or secret: unavailable (never a simulated success).
+ * - Live keys outside production: refused, so local/staging can never charge real money.
+ * - Test keys in production: refused, so production can never "accept" sandbox payments.
+ */
+export function getPaymentGatewayStatus(): PaymentGatewayStatus {
+  const kId = (process.env["RAZORPAY_KEY_ID"] ?? "").trim();
+  const kSec = (process.env["RAZORPAY_KEY_SECRET"] ?? "").trim();
+  if (!kId || !kSec) {
+    return {
+      configured: false,
+      mode: null,
+      code: "PAYMENT_GATEWAY_NOT_CONFIGURED",
+      reason: "RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET are not set.",
+    };
+  }
+  const mode = getRazorpayKeyMode(kId);
+  const prod = isProductionEnv();
+  if (mode === "unknown") {
+    return {
+      configured: false,
+      mode: null,
+      code: "PAYMENT_GATEWAY_KEY_UNRECOGNISED",
+      reason: "RAZORPAY_KEY_ID must start with rzp_test_ or rzp_live_.",
+    };
+  }
+  if (mode === "live" && !prod) {
+    return {
+      configured: false,
+      mode: null,
+      code: "PAYMENT_GATEWAY_LIVE_KEY_OUTSIDE_PRODUCTION",
+      reason: "Live Razorpay keys are refused outside production. Use rzp_test_ keys locally.",
+    };
+  }
+  if (mode === "test" && prod) {
+    return {
+      configured: false,
+      mode: null,
+      code: "PAYMENT_GATEWAY_TEST_KEY_IN_PRODUCTION",
+      reason: "Razorpay test keys are refused in production.",
+    };
+  }
+  return { configured: true, mode, code: null, reason: null };
+}
+
+/**
+ * Returns true only when Razorpay credentials are present AND their mode matches the environment.
+ */
+export function isRazorpayConfigured(): boolean {
+  return getPaymentGatewayStatus().configured;
+}
 
 export function getRazorpayKeyId(): string {
   const { keyId } = getRazorpayCredentials();
@@ -65,7 +163,7 @@ export async function createRazorpayOrder(input: {
   receipt: string;
 }): Promise<RazorpayOrder> {
   const { keyId, keySecret } = getRazorpayCredentials();
-  const response = await fetch("https://api.razorpay.com/v1/orders", {
+  const response = await fetch(`${getRazorpayApiBase()}/v1/orders`, {
     method: "POST",
     headers: {
       authorization: `Basic ${Buffer.from(`${keyId}:${keySecret}`).toString("base64")}`,
@@ -91,7 +189,7 @@ export async function createRazorpayOrder(input: {
  */
 export async function fetchRazorpayOrder(orderId: string): Promise<RazorpayOrder> {
   const { keyId, keySecret } = getRazorpayCredentials();
-  const response = await fetch(`https://api.razorpay.com/v1/orders/${orderId}`, {
+  const response = await fetch(`${getRazorpayApiBase()}/v1/orders/${orderId}`, {
     method: "GET",
     headers: {
       authorization: `Basic ${Buffer.from(`${keyId}:${keySecret}`).toString("base64")}`,
@@ -108,7 +206,7 @@ export async function fetchRazorpayOrder(orderId: string): Promise<RazorpayOrder
  */
 export async function fetchRazorpayOrderPayments(orderId: string): Promise<{ items: any[] }> {
   const { keyId, keySecret } = getRazorpayCredentials();
-  const response = await fetch(`https://api.razorpay.com/v1/orders/${orderId}/payments`, {
+  const response = await fetch(`${getRazorpayApiBase()}/v1/orders/${orderId}/payments`, {
     method: "GET",
     headers: {
       authorization: `Basic ${Buffer.from(`${keyId}:${keySecret}`).toString("base64")}`,
@@ -129,7 +227,7 @@ export async function createRazorpayRefund(input: {
   notes?: Record<string, string>;
 }): Promise<RazorpayRefund> {
   const { keyId, keySecret } = getRazorpayCredentials();
-  const response = await fetch(`https://api.razorpay.com/v1/payments/${input.paymentId}/refund`, {
+  const response = await fetch(`${getRazorpayApiBase()}/v1/payments/${input.paymentId}/refund`, {
     method: "POST",
     headers: {
       authorization: `Basic ${Buffer.from(`${keyId}:${keySecret}`).toString("base64")}`,
@@ -171,12 +269,14 @@ export function verifyRazorpayPaymentSignature(
   signature: string,
 ): boolean {
   if (!signature) return false;
+  if (!isRazorpayConfigured()) return false;
   let secret: string;
   try {
     secret = getRazorpayCredentials().keySecret;
   } catch {
     return false;
   }
+  if (!/^[0-9a-f]{64}$/i.test(signature)) return false;
   const payload = `${orderId}|${paymentId}`;
   const expected = createHmac("sha256", secret).update(payload).digest("hex");
   const expectedBuf = Buffer.from(expected, "hex");

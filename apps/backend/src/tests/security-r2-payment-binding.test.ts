@@ -559,7 +559,7 @@ describe("Remediation Wave 2 (R2): Payment Verification Integrity & Replay Defen
 
   // ─── 9. Terminal State Protection & Concurrent /verify Defense ──────────────
   describe("9. Terminal State Protection & Concurrent /verify Defense", () => {
-    it("refuses to transition a FAILED or REFUNDED payment to CAPTURED", async () => {
+    it("refuses to transition a REFUNDED payment back to CAPTURED", async () => {
       const bookingId = "ZA-R2TEST-TERMINAL-01";
       await createTestBooking({ bookingId, customerUid: customerUidA });
 
@@ -572,7 +572,7 @@ describe("Remediation Wave 2 (R2): Payment Verification Integrity & Replay Defen
         customerUid: customerUidA,
         providerOrderId: orderId,
         amountPaise: 16800,
-        status: "FAILED", // Already marked FAILED
+        status: "REFUNDED", // Terminal: money already returned
       });
 
       const res = await request(app)
@@ -589,7 +589,44 @@ describe("Remediation Wave 2 (R2): Payment Verification Integrity & Replay Defen
       expect(res.body.code).toBe("PAYMENT_TERMINAL_STATE");
 
       const payment = await Payment.findOne({ providerOrderId: orderId });
-      expect(payment?.status).toBe("FAILED");
+      expect(payment?.status).toBe("REFUNDED");
+      const booking = await Booking.findOne({ bookingId });
+      expect(booking?.status).toBe("PENDING_PAYMENT");
+    });
+
+    // TSK-PAYMENT-WORKER-UX-001: Razorpay keeps an order payable after a failed attempt, so a
+    // payment.failed webhook followed by a successful, correctly signed retry on the SAME order
+    // must confirm. Refusing it (the previous behaviour) left customers charged but unconfirmed.
+    it("accepts a correctly signed retry on an order whose earlier attempt FAILED", async () => {
+      const bookingId = "ZA-R2TEST-RETRY-01";
+      await createTestBooking({ bookingId, customerUid: customerUidA });
+
+      const orderId = "order_r2_retry_01";
+      const paymentId = "pay_r2_retry_second_attempt";
+      await Payment.create({
+        bookingId,
+        customerUid: customerUidA,
+        providerOrderId: orderId,
+        amountPaise: 16800,
+        status: "FAILED", // first attempt declined
+      });
+
+      const res = await request(app)
+        .post("/v1/payments/verify")
+        .set("Authorization", `Bearer ${customerTokenA}`)
+        .send({
+          bookingId,
+          razorpayOrderId: orderId,
+          razorpayPaymentId: paymentId,
+          razorpaySignature: generateSignature(orderId, paymentId),
+        });
+
+      expect(res.status).toBe(200);
+      const payment = await Payment.findOne({ providerOrderId: orderId });
+      expect(payment?.status).toBe("CAPTURED");
+      expect(payment?.providerPaymentId).toBe(paymentId);
+      const booking = await Booking.findOne({ bookingId });
+      expect(booking?.paymentStatus).toBe("PAID");
     });
 
     it("handles two concurrent /verify calls safely without race condition", async () => {

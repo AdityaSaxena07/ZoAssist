@@ -1,0 +1,3 @@
+ Test Files  57 passed (57)
+      Tests  696 passed (696)
+mobile: 44 suites / 386 tests PASS (npx jest, apps/mobile)

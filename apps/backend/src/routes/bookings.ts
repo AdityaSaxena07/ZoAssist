@@ -708,14 +708,14 @@ router.post("/", requireAuth, async (req: AuthRequest, res: Response): Promise<v
     let status: "PENDING_PAYMENT" | "CONFIRMED" = "PENDING_PAYMENT";
     let paymentStatus: "PENDING" | "PAID" | "PASS_COVERED" | "WAIVED" = "PENDING";
 
+    // A booking is confirmed at creation only when a redeemed pass covers it in full.
+    // Everything else waits in PENDING_PAYMENT until the gateway capture is verified
+    // (routes/payments.ts). ZOASSIST_TEST_MODE never waives payment: it only enables the
+    // local demo OTP. Test bookings are still labelled with isTestBooking below.
     if (isFullyCovered) {
       status = "CONFIRMED";
       paymentStatus = "PASS_COVERED";
       passAmountRedeemedPaise = body.subtotalPaise;
-    } else if (testMode) {
-      status = "CONFIRMED";
-      paymentStatus = "WAIVED";
-      waivedAmountPaise = body.totalPaise;
     } else {
       status = "PENDING_PAYMENT";
       paymentStatus = "PENDING";

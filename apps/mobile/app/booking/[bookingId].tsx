@@ -19,8 +19,9 @@ import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { formatINR } from "@zoassist/shared";
 import { bookingApi, paymentApi, availabilityApi } from "@/lib/api";
+import { isGatewayUnavailableError, loadRazorpayWebCheckout, payForBooking, type GatewayOrder } from "@/lib/checkout-payment";
 import { useAuthStore } from "@/store";
-import { InteractiveTileMap } from "@/ui";
+import { InteractiveTileMap, errorMessage } from "@/ui";
 import { triggerEmergencyDialer } from "@/lib/safety";
 import {
   arrivalEtaText,
@@ -46,25 +47,6 @@ const HEADER_COLORS: Record<HeaderTone, { badgeBg: string; badgeColor: string; i
   neutral: { badgeBg: "#F1F5F9", badgeColor: "#334155", iconColor: "#475569", iconBg: "#F8FAFC" },
 };
 
-function loadRazorpayWebScript(): Promise<boolean> {
-  return new Promise((resolve) => {
-    const g = globalThis as any;
-    if (typeof g.window === "undefined" || typeof g.document === "undefined") return resolve(false);
-    if (g.window.Razorpay) return resolve(true);
-    const doc = g.document;
-    const existing = doc.querySelector('script[src="https://checkout.razorpay.com/v1/checkout.js"]');
-    if (existing) {
-      existing.addEventListener("load", () => resolve(true));
-      existing.addEventListener("error", () => resolve(false));
-      return;
-    }
-    const script = doc.createElement("script");
-    script.src = "https://checkout.razorpay.com/v1/checkout.js";
-    script.onload = () => resolve(true);
-    script.onerror = () => resolve(false);
-    doc.body.appendChild(script);
-  });
-}
 
 const BRAND = "#0D5C58";
 const INK = "#0F172A";
@@ -80,6 +62,7 @@ export default function BookingInvoiceDetailScreen() {
   const { firebaseToken, uid, isLoading: isAuthLoading } = useAuthStore();
   const [cancelling, setCancelling] = useState(false);
   const [paying, setPaying] = useState(false);
+  const payingRef = useRef(false);
   const [rating, setRating] = useState(5);
   const [reviewText, setReviewText] = useState("");
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
@@ -389,12 +372,12 @@ Status: ${booking.status}`;
         await queryClient.invalidateQueries({ queryKey: ["booking", bookingId] });
         await refetch();
         Alert.alert(
-          "Refund Processed",
-          `Refund #${res.refundId} for ${formatINR(res.refundAmountPaise)} has been processed.`,
+          (res as any).refundStatus === "PROCESSING" ? "Refund started" : "Refund processed",
+          res.message || `Refund #${res.refundId} for ${formatINR(res.refundAmountPaise)}.`,
         );
       }
     } catch (err: any) {
-      Alert.alert("Refund Status", err?.message || "Refund is being processed automatically.");
+      Alert.alert("Refund not started", errorMessage(err, "We couldn't start the refund. Please contact support."));
     } finally {
       setRequestingRefund(false);
     }
@@ -402,104 +385,62 @@ Status: ${booking.status}`;
 
   const handlePayNow = async () => {
     if (!firebaseToken || !booking) return;
+    if (payingRef.current) return; // synchronous double-tap lock
+    payingRef.current = true;
     setPaying(true);
+    const refreshBooking = async () => {
+      await queryClient.invalidateQueries({ queryKey: ["booking", bookingId] });
+      await queryClient.invalidateQueries({ queryKey: ["bookings", uid] });
+      await refetch();
+    };
     try {
-      const orderRes = await paymentApi.createOrder(booking.bookingId, firebaseToken);
-      if (orderRes.data.testMode) {
-        await queryClient.invalidateQueries({ queryKey: ["booking", bookingId] });
-        await queryClient.invalidateQueries({ queryKey: ["bookings", uid] });
-        await refetch();
-        Alert.alert("Payment Confirmed", "Your booking has been confirmed!");
+      let order: GatewayOrder;
+      try {
+        order = (await paymentApi.createOrder(booking.bookingId, firebaseToken)).data;
+      } catch (err) {
+        Alert.alert(
+          isGatewayUnavailableError(err) ? "Online payment isn't available" : "Payment didn't start",
+          isGatewayUnavailableError(err)
+            ? "We can't take payments on this server right now. You haven't been charged."
+            : `${errorMessage(err, "We couldn't start the payment.")} You haven't been charged.`,
+        );
         return;
       }
 
-      if (Platform.OS === "web") {
-        const loaded = await loadRazorpayWebScript();
-        const Razorpay = (globalThis as any).window?.Razorpay;
-        if (loaded && Razorpay) {
-          const rzp = new Razorpay({
-            key: orderRes.data.keyId,
-            amount: orderRes.data.amountPaise,
-            currency: orderRes.data.currency || "INR",
-            name: "ZoAssist",
-            description: `ZoAssist Booking #${booking.bookingId}`,
-            order_id: orderRes.data.orderId,
-            theme: { color: BRAND },
-            handler: async function (response: any) {
-              try {
-                await paymentApi.verify(
-                  {
-                    bookingId: booking.bookingId,
-                    razorpayOrderId: response.razorpay_order_id,
-                    razorpayPaymentId: response.razorpay_payment_id,
-                    razorpaySignature: response.razorpay_signature,
-                  },
-                  firebaseToken,
-                );
-              } catch (verifyErr) {
-                console.log("Payment verification warning:", verifyErr);
-              }
-              await queryClient.invalidateQueries({ queryKey: ["booking", bookingId] });
-              await queryClient.invalidateQueries({ queryKey: ["bookings", uid] });
-              await refetch();
-              Alert.alert("Payment Successful", "Your booking has been confirmed!");
-            },
-            modal: {
-              ondismiss: function () {
-                setPaying(false);
-              },
-            },
-          });
-          rzp.open();
-          return;
-        }
-      }
-
-      // Native Razorpay handling
-      try {
-        const RazorpayCheckout = require("react-native-razorpay").default;
-        if (RazorpayCheckout && typeof RazorpayCheckout.open === "function") {
-          const options = {
-            description: `ZoAssist Booking #${booking.bookingId}`,
-            currency: orderRes.data.currency || "INR",
-            key: orderRes.data.keyId,
-            amount: orderRes.data.amountPaise,
-            name: "ZoAssist",
-            order_id: orderRes.data.orderId,
-            theme: { color: BRAND },
-          };
-          const rzpData = await RazorpayCheckout.open(options);
-          if (rzpData?.razorpay_payment_id) {
-            await paymentApi.verify(
-              {
-                bookingId: booking.bookingId,
-                razorpayOrderId: rzpData.razorpay_order_id || orderRes.data.orderId,
-                razorpayPaymentId: rzpData.razorpay_payment_id,
-                razorpaySignature: rzpData.razorpay_signature,
-              },
-              firebaseToken,
-            );
-            await queryClient.invalidateQueries({ queryKey: ["booking", bookingId] });
-            await queryClient.invalidateQueries({ queryKey: ["bookings", uid] });
-            await refetch();
-            Alert.alert("Payment Successful", "Your booking has been confirmed!");
-          } else {
-            Alert.alert("Payment Cancelled", "Payment was not completed. Your booking remains in Payment Pending status.");
+      // Resolves only with a server-verified outcome; never reports success from the gateway alone.
+      const outcome = await payForBooking(order, {
+        platform: Platform.OS,
+        loadWebCheckout: loadRazorpayWebCheckout,
+        loadNativeCheckout: () => {
+          try {
+            return require("react-native-razorpay");
+          } catch {
+            return null;
           }
-        }
-      } catch (rzpErr: any) {
-        console.log("Native Razorpay checkout:", rzpErr);
-        const isCancelled = rzpErr?.code === 0 || rzpErr?.description?.toLowerCase?.().includes("cancel");
-        Alert.alert(
-          isCancelled ? "Payment Cancelled" : "Payment Incomplete",
-          isCancelled
-            ? "Payment was cancelled. Your booking remains in Payment Pending status."
-            : "Payment could not be completed. Please try again.",
-        );
+        },
+        verify: (body) => paymentApi.verify(body, firebaseToken),
+        reconcile: (id) => paymentApi.reconcile(id, firebaseToken),
+        brandColor: BRAND,
+      });
+      await refreshBooking();
+      switch (outcome.kind) {
+        case "paid":
+          Alert.alert("Payment confirmed", "Your booking is confirmed. We're assigning a specialist.");
+          return;
+        case "cancelled":
+          Alert.alert(
+            "Payment not completed",
+            `${outcome.lastFailure ? `${outcome.lastFailure} ` : ""}You haven't been charged. You can try again.`,
+          );
+          return;
+        case "verification_pending":
+          Alert.alert("Confirming your payment", outcome.message);
+          return;
+        default:
+          Alert.alert(outcome.kind === "failed" ? "Payment failed" : "Couldn't open payment", outcome.message);
       }
-    } catch (err) {
-      Alert.alert("Payment Error", "Unable to start payment. Please try again.");
     } finally {
+      payingRef.current = false;
       setPaying(false);
     }
   };
