@@ -292,7 +292,7 @@ export default function PartnerDashboardScreen() {
         endExpiredSession();
         return;
       }
-      const gone = err instanceof ApiError ? offerGoneMessage(err.status, "accept") : null;
+      const gone = err instanceof ApiError ? offerGoneMessage(err.status, "accept", err.code) : null;
       if (gone) {
         closeGoneOffer(gone);
         return;

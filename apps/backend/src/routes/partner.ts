@@ -1172,8 +1172,22 @@ router.post("/jobs/:bookingId/accept", requirePartnerAuth, async (req: AuthReque
     }
 
     // Atomically claim the assignment before assignmentExpiresAt deadline
-    // STRICT: Only status: "OFFERED" and assignmentExpiresAt strictly > now
-    const assignment = await Assignment.findOneAndUpdate(
+    // STRICT: Only status: "OFFERED" and assignmentExpiresAt strictly > now.
+    //
+    // Mutual exclusion (Stage 47 P0): the partial unique index `uniq_active_booking_assignment`
+    // admits ONE ACCEPTED+ assignment per booking, so the first worker whose claim lands wins.
+    // A concurrent claimant gets E11000 here; it is answered with OFFER_TAKEN and its offer closed.
+    const closeOwnOffer = (note: string) =>
+      Assignment.updateOne(
+        { bookingId, partnerUid, status: "OFFERED" },
+        {
+          $set: { status: "CANCELLED" },
+          $push: { statusHistory: { status: "CANCELLED", changedBy: "system:accept-guard", changedAt: new Date(), note } },
+        },
+      );
+    let assignment;
+    try {
+      assignment = await Assignment.findOneAndUpdate(
       {
         bookingId,
         partnerUid,
@@ -1196,8 +1210,30 @@ router.post("/jobs/:bookingId/accept", requirePartnerAuth, async (req: AuthReque
       },
       { returnDocument: "after" },
     );
+    } catch (claimErr: any) {
+      const bookingSlotTaken =
+        claimErr?.code === 11000 &&
+        (claimErr?.keyPattern?.bookingId !== undefined || String(claimErr?.message).includes("uniq_active_booking_assignment"));
+      if (bookingSlotTaken) {
+        await closeOwnOffer("Offer closed: another specialist accepted this booking first");
+        res.status(409).json({ error: "Another specialist accepted this job first.", code: "OFFER_TAKEN" });
+        return;
+      }
+      throw claimErr; // partner-level conflicts are answered by the outer handler (ALREADY_ASSIGNED)
+    }
 
     if (!assignment) {
+      // Taken by someone else (this worker's offer was closed when they won): a clear conflict.
+      const winnerHolds = await Assignment.exists({
+        bookingId,
+        partnerUid: { $ne: partnerUid },
+        status: { $in: ["ACCEPTED", "EN_ROUTE", "ARRIVED", "IN_PROGRESS", "COMPLETION_REQUESTED", "COMPLETED"] },
+      });
+      if (winnerHolds) {
+        await closeOwnOffer("Offer closed: another specialist accepted this booking first");
+        res.status(409).json({ error: "Another specialist accepted this job first.", code: "OFFER_TAKEN" });
+        return;
+      }
       // Inspect why acceptance failed
       const existingAssignment = await Assignment.findOne({ bookingId, partnerUid }).lean();
       if (!existingAssignment) {
@@ -1252,14 +1288,13 @@ router.post("/jobs/:bookingId/accept", requirePartnerAuth, async (req: AuthReque
     // time). Cancellation writes the booking before closing assignments, so any cancellation that
     // commits before this check is seen here; one that commits after it closes this ACCEPTED
     // assignment itself.
+    // No check on booking.assignedPartner here: dispatch writes the LAST offered candidate there,
+    // so requiring a match made the first (legitimate) claimant lose whenever two offers were live.
+    // Exclusivity is already guaranteed by the unique index claim above.
     const confirmed = await Booking.findOneAndUpdate(
       {
         bookingId,
         status: { $in: ["CONFIRMED", "PARTNER_ASSIGNED"] },
-        $or: [
-          { "assignedPartner.partnerUid": partnerUid },
-          { "assignedPartner.partnerUid": { $in: [null, undefined] } },
-        ],
       },
       {
         $set: {
@@ -1303,6 +1338,22 @@ router.post("/jobs/:bookingId/accept", requirePartnerAuth, async (req: AuthReque
     await PartnerProfile.updateOne(
       { uid: partnerUid },
       { $set: { dutyState: "BUSY", activeAssignment: assignment.assignmentId } },
+    );
+
+    // Close every other live offer on this booking so losing workers' dashboards clear.
+    await Assignment.updateMany(
+      { bookingId, _id: { $ne: assignment._id }, status: "OFFERED" },
+      {
+        $set: { status: "CANCELLED" },
+        $push: {
+          statusHistory: {
+            status: "CANCELLED",
+            changedBy: "system:accept-guard",
+            changedAt: new Date(),
+            note: `Offer closed: accepted by ${partnerUid}`,
+          },
+        },
+      },
     );
 
     dispatchLifecycleNotification({

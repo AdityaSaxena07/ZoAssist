@@ -174,3 +174,16 @@ describe("dashboard offer flow", () => {
     act(() => tree.unmount());
   });
 });
+
+describe("offerGoneMessage — Stage 47 accept conflict codes", () => {
+  const { offerGoneMessage } = require("../lib/partner-job");
+  it("says plainly when another specialist won the race", () => {
+    expect(offerGoneMessage(409, "accept", "OFFER_TAKEN")).toBe("Another specialist accepted this job first.");
+  });
+  it("explains a worker who already has an active job", () => {
+    expect(offerGoneMessage(409, "accept", "ALREADY_ASSIGNED")).toMatch(/already have an active job/);
+  });
+  it("keeps the generic 409 message for unknown codes", () => {
+    expect(offerGoneMessage(409, "accept")).toMatch(/no longer available/);
+  });
+});

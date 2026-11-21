@@ -51,8 +51,13 @@ export function jobEndedReason(bookingStatus?: string | null, assignmentStatus?:
  * (expired 410, taken 409, withdrawn 404), returns what to tell the partner;
  * null for other errors, which the offer modal shows as usual.
  */
-export function offerGoneMessage(status: number | undefined, action: "accept" | "reject"): string | null {
+export function offerGoneMessage(status: number | undefined, action: "accept" | "reject", code?: string): string | null {
   if (status === 410) return "That offer expired before it could be accepted.";
+  if (status === 409 && action === "accept") {
+    if (code === "OFFER_TAKEN") return "Another specialist accepted this job first.";
+    if (code === "ALREADY_ASSIGNED" || code === "PARTNER_ALREADY_BUSY") return "You already have an active job. Finish it before taking another.";
+    if (code === "BOOKING_NOT_ACCEPTABLE") return "This booking was cancelled or changed, so it can't be accepted.";
+  }
   if (status === 409) {
     return action === "accept"
       ? "That job is no longer available. It may have been taken by another specialist."

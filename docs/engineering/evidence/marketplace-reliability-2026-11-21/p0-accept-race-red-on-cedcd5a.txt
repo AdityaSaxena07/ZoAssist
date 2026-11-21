@@ -1,0 +1,10 @@
+   × Stage 47 · P0 concurrent offer acceptance > forced race: the first claimant wins even when the booking names the other offered worker 76ms
+     → expected [] to have a length of 1 but got +0
+   × Stage 47 · P0 concurrent offer acceptance > forced race with no named candidate on the booking 29ms
+     → expected 'ALREADY_ACCEPTED' to be 'OFFER_TAKEN' // Object.is equality
+   × Stage 47 · P0 concurrent offer acceptance > stress: 6 workers accept at once, 15 rounds, exactly one winner every time 23ms
+     → expected [] to have a length of 1 but got +0
+   × Stage 47 · P0 concurrent offer acceptance > a losing worker retrying later gets a clear conflict and does not re-open its offer 15ms
+     → expected 409 to be 200 // Object.is equality
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 4 ⎯⎯⎯⎯⎯⎯⎯
+      Tests  4 failed | 1 passed (5)

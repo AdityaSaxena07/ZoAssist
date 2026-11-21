@@ -204,3 +204,20 @@ Effective immediately, to ensure zero collisions, zero accidental rollbacks, and
   - **`worker-app-download` tests 4 and 5:** they asserted the defect (a redirect to `:8081`); test 5 replaced the real handler with an inline copy. They now test the real proxy module.
 - **Commits:** `6a41361`, `c061377`, `c298f57`.
 - **Return:** these paths revert to their matrix owners. Open items for owners are listed under "Not verified / open" in the engineering log.
+
+---
+
+## 11. Stage 47 writer map: TSK-MARKETPLACE-RELIABILITY-UX-002 (2026-11-21, Claude Code orchestrator)
+
+**Authority:** Product Owner brief "TSK-MARKETPLACE-RELIABILITY-UX-002 — Stage 47". The working tree was clean at the start (`cedcd5a`). ZoAssist has no project `AGENTS.md`; the only ones in the repo belong to the vendored `rea-main 2/` tool. This file and `.zoassist-orchestration/AGENT_ROLES.md` govern.
+
+One writer per area. Subagents edit only their listed files, do **not** commit, and do **not** run database-backed backend suites (the orchestrator runs those, so concurrent runs cannot collide on `zoassist_e2e`).
+
+| Area / files | Writer |
+|---|---|
+| P0 concurrent accept: `apps/backend/src/routes/partner.ts` (accept/reject), new `tests/partner-accept-concurrency.test.ts` | Orchestrator |
+| Expo env config: `apps/mobile/src/lib/firebase.ts`, `src/lib/partner-support.ts`, `app/support/index.tsx` (env lines only), `app/booking/[bookingId].tsx` (env lines only), `app.json`, `eas.json`, `.env.example`, new env lint check plus its test | Env-config subagent |
+| Admin console UX: `apps/backend/src/admin/{index.html,admin.js,admin.css}`, `tests/admin-csp-event-delegation.test.ts` fixtures | Admin-UX subagent |
+| Customer/worker screen inventory (read-only report) | Inventory subagent |
+| Subscriptions/passes, earnings wording, plans overflow, sandbox docs, dev-runtime docs, orchestration docs | Orchestrator |
+| Customer/worker UX fixes from the inventory | Orchestrator, after the env-config subagent releases its files |
