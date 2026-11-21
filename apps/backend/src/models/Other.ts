@@ -14,6 +14,7 @@ const partnerProfileSchema = new Schema(
       index: true,
     },
     zones: { type: [String], default: [] },
+    serviceAreaId: { type: String, default: null, index: true },
     verificationStatus: {
       type: String,
       enum: [

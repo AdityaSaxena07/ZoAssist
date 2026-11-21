@@ -19,6 +19,7 @@ import {
 } from "../lib/razorpay.js";
 import { requireAuth, requireRole, type AuthRequest } from "../middleware/auth.js";
 import { autoAssignPartner } from "../services/partner-assignment.js";
+import { confirmSlotReservation } from "../services/worker-slots.js";
 import { isProduction, isTestModeEnabled } from "../lib/env-validator.js";
 import { dispatchLifecycleNotification } from "../lib/notification-service.js";
 
@@ -220,6 +221,7 @@ router.post("/verify", requireAuth, async (req: AuthRequest, res: Response): Pro
     return;
   }
 
+  await confirmSlotReservation(booking.bookingId).catch(() => {});
   await autoAssignPartner(booking.bookingId).catch(() => {});
   dispatchLifecycleNotification({
     type: "BOOKING_CONFIRMED",
@@ -276,7 +278,8 @@ router.post("/orders", requireAuth, async (req: AuthRequest, res: Response): Pro
     booking.isTestBooking = true;
     booking.waivedAmountPaise = booking.totalPaise;
     await booking.save();
-    await autoAssignPartner(booking.bookingId).catch(() => {});
+    await confirmSlotReservation(booking.bookingId).catch(() => {});
+  await autoAssignPartner(booking.bookingId).catch(() => {});
     dispatchLifecycleNotification({
       type: "BOOKING_CONFIRMED",
       recipientUid: booking.customerUid,
@@ -484,6 +487,7 @@ router.post("/webhook", async (req: Request, res: Response): Promise<void> => {
             },
           },
         );
+        await confirmSlotReservation(payment.bookingId).catch(() => {});
         await autoAssignPartner(payment.bookingId).catch(() => {});
         dispatchLifecycleNotification({
           type: "BOOKING_CONFIRMED",
@@ -672,7 +676,8 @@ router.post("/reconcile/:bookingId", requireAuth, async (req: AuthRequest, res: 
           payment.reconciledAt = new Date();
           await payment.save();
         }
-        await autoAssignPartner(booking.bookingId).catch(() => {});
+        await confirmSlotReservation(booking.bookingId).catch(() => {});
+  await autoAssignPartner(booking.bookingId).catch(() => {});
         dispatchLifecycleNotification({
           type: "BOOKING_CONFIRMED",
           recipientUid: updatedBooking.customerUid,
@@ -757,7 +762,8 @@ router.post("/reconcile/:bookingId", requireAuth, async (req: AuthRequest, res: 
         return;
       }
 
-      await autoAssignPartner(booking.bookingId).catch(() => {});
+      await confirmSlotReservation(booking.bookingId).catch(() => {});
+  await autoAssignPartner(booking.bookingId).catch(() => {});
       dispatchLifecycleNotification({
         type: "BOOKING_CONFIRMED",
         recipientUid: updatedBooking.customerUid,

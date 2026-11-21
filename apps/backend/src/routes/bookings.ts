@@ -731,7 +731,9 @@ router.post("/", requireAuth, async (req: AuthRequest, res: Response): Promise<v
       ...(body.idempotencyKey ? { idempotencyKey: body.idempotencyKey } : {}),
     });
 
-    // Claim and confirm conflict-free worker slot reservation for scheduled capacity (TSK-WORKER-SLOTS-001)
+    // Claim conflict-free worker slot reservation for scheduled capacity (TSK-WORKER-SLOTS-001)
+    // If the booking is already confirmed (e.g. 100% discount, pass-covered, or test mode), confirm immediately.
+    // Otherwise, keep it as HELD (10-minute checkout hold) until payment capture verifies.
     claimSlotReservation({
       bookingId: booking.bookingId,
       serviceAreaId: slot.serviceAreaId || body.serviceAreaId,
@@ -741,7 +743,7 @@ router.post("/", requireAuth, async (req: AuthRequest, res: Response): Promise<v
       customerUid: req.user!.uid,
     })
       .then((res) => {
-        if (res.success && res.reservation) {
+        if (res.success && res.reservation && status === "CONFIRMED") {
           confirmSlotReservation(res.reservation.reservationId).catch(() => {});
         }
       })

@@ -3,6 +3,7 @@ import { PartnerProfile } from "../models/Other.js";
 import { Assignment } from "../models/Assignment.js";
 import { AvailabilitySlot } from "../models/Catalogue.js";
 import { revertCouponRedemption } from "./coupon-engine.js";
+import { releaseSlotReservation, sweepExpiredHeldSlots } from "./worker-slots.js";
 import { randomBytes } from "node:crypto";
 import { isProduction, isTestModeEnabled } from "../lib/env-validator.js";
 
@@ -521,6 +522,7 @@ export async function sweepExpiredPendingBookings(maxAgeMs = 10 * 60 * 1000): Pr
       }).catch(() => {});
     }
 
+    await releaseSlotReservation(b.bookingId, "EXPIRED_PENDING_PAYMENT").catch(() => {});
     await revertCouponRedemption(b.bookingId).catch(() => {});
     sweptCount++;
   }
@@ -597,10 +599,12 @@ export function startAssignmentSweeper(intervalMs = 10000): void {
   // Run once immediately on start (recovering from server restart)
   sweepExpiredOffers().catch(() => {});
   sweepExpiredPendingBookings().catch(() => {});
+  sweepExpiredHeldSlots().catch(() => {});
   reconcileCancelledBookingAssignments().catch(() => {});
   sweeperInterval = setInterval(() => {
     sweepExpiredOffers().catch(() => {});
     sweepExpiredPendingBookings().catch(() => {});
+    sweepExpiredHeldSlots().catch(() => {});
     reconcileCancelledBookingAssignments().catch(() => {});
   }, intervalMs);
   if (sweeperInterval.unref) {

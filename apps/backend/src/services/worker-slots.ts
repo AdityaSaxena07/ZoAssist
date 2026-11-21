@@ -212,7 +212,11 @@ export async function findAvailableSlots(query: {
     WorkerSchedule.find({ serviceAreaId, isActive: true }).lean(),
     PartnerProfile.find({
       verificationStatus: "APPROVED",
-      $or: [{ serviceAreaId }, { "serviceArea.id": serviceAreaId }],
+      $or: [
+        { serviceAreaId },
+        { "serviceArea.id": serviceAreaId },
+        { zones: serviceAreaId },
+      ],
     }).lean(),
   ]);
 
@@ -240,12 +244,24 @@ export async function findAvailableSlots(query: {
     }
   }
 
+  // Current time evaluation to filter expired windows on same-day queries
+  const now = new Date();
+  const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  const isToday = date === todayStr;
+  const currentMinutes = now.getHours() * 60 + now.getMinutes();
+  const MIN_ADVANCE_NOTICE_MINUTES = 30; // 30-minute advance notice window
+
   // Standard slot start times
   const standardStarts = ["09:00", "11:00", "13:00", "15:00", "17:00"];
   const results: SlotAvailabilityItem[] = [];
 
   for (const start of standardStarts) {
     const startMin = timeStringToMinutes(start);
+    // On same-day requests, skip slot windows that have already passed or start within 30 minutes
+    if (isToday && startMin <= currentMinutes + MIN_ADVANCE_NOTICE_MINUTES) {
+      continue;
+    }
+
     const endMin = startMin + durationMinutes;
     const end = minutesToTimeString(endMin);
 
@@ -292,7 +308,11 @@ export async function claimSlotReservation(
     WorkerSchedule.find({ serviceAreaId, isActive: true }).lean(),
     PartnerProfile.find({
       verificationStatus: "APPROVED",
-      $or: [{ serviceAreaId }, { "serviceArea.id": serviceAreaId }],
+      $or: [
+        { serviceAreaId },
+        { "serviceArea.id": serviceAreaId },
+        { zones: serviceAreaId },
+      ],
     }).lean(),
   ]);
 
@@ -362,19 +382,28 @@ export async function claimSlotReservation(
         heldUntil,
       });
 
-      // Double-check race collision: ensure no earlier overlapping reservation exists
+      // Double-check race collision: ensure no earlier overlapping reservation exists (deterministic millisecond + _id tie-breaker)
       const conflicting = await WorkerSlotReservation.findOne({
         partnerUid: uid,
         date,
         reservationId: { $ne: reservationId },
         status: { $in: ["HELD", "CONFIRMED"] },
-        $or: [
-          { status: "CONFIRMED" },
-          { status: "HELD", heldUntil: { $gt: now } },
-        ],
         bufferStartMinutes: { $lt: bufferEndMinutes },
         bufferEndMinutes: { $gt: bufferStartMinutes },
-        createdAt: { $lt: reservation.createdAt },
+        $and: [
+          {
+            $or: [
+              { status: "CONFIRMED" },
+              { status: "HELD", heldUntil: { $gt: now } },
+            ],
+          },
+          {
+            $or: [
+              { createdAt: { $lt: reservation.createdAt } },
+              { createdAt: reservation.createdAt, _id: { $lt: reservation._id } },
+            ],
+          },
+        ],
       }).lean();
 
       if (conflicting) {

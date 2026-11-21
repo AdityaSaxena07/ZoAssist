@@ -19,7 +19,7 @@ import {
 describe("TSK-WORKER-SLOTS-001: Scheduled Worker Availability & Conflict-Free Slot Reservations", () => {
   const TEST_PARTNER_1 = "ptr-slot-test-1";
   const TEST_PARTNER_2 = "ptr-slot-test-2";
-  const SERVICE_AREA = "greater-noida";
+  const SERVICE_AREA = "slots-test-area";
 
   beforeAll(async () => {
     await connectMongo();
@@ -44,6 +44,8 @@ describe("TSK-WORKER-SLOTS-001: Scheduled Worker Availability & Conflict-Free Sl
       primaryService: "general-housekeeping",
       skills: ["general-housekeeping"],
       verificationStatus: "APPROVED",
+      serviceAreaId: SERVICE_AREA,
+      zones: [SERVICE_AREA],
       isOnline: true,
       dutyState: "AVAILABLE",
     });
@@ -74,6 +76,8 @@ describe("TSK-WORKER-SLOTS-001: Scheduled Worker Availability & Conflict-Free Sl
       primaryService: "general-housekeeping",
       skills: ["general-housekeeping"],
       verificationStatus: "APPROVED",
+      serviceAreaId: SERVICE_AREA,
+      zones: [SERVICE_AREA],
       isOnline: true,
       dutyState: "AVAILABLE",
     });
@@ -373,6 +377,20 @@ describe("TSK-WORKER-SLOTS-001: Scheduled Worker Availability & Conflict-Free Sl
       expect(slot9am?.candidatePartnerUids).toContain(TEST_PARTNER_2);
       expect(slot9am?.candidatePartnerUids).not.toContain(TEST_PARTNER_1);
       expect(slot9am?.availableCapacity).toBe(1);
+    });
+
+    it("filters out past windows on same-day slot queries", async () => {
+      const now = new Date();
+      const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+      const slots = await findAvailableSlots({
+        serviceAreaId: SERVICE_AREA,
+        date: todayStr,
+      });
+
+      const currentMinutes = now.getHours() * 60 + now.getMinutes();
+      for (const slot of slots) {
+        expect(timeStringToMinutes(slot.windowStart)).toBeGreaterThan(currentMinutes + 30);
+      }
     });
   });
 });
