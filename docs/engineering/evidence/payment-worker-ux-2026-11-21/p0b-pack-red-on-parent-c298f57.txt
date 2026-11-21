@@ -1,0 +1,6 @@
+test mode no longer activates a pass without payment 28ms
+a booking's payment cannot be replayed to activate a pass 37ms
+a bound order at the server price activates exactly one pass 1ms
+pack orders fail closed without gateway credentials 1ms
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 4 ⎯⎯⎯⎯⎯⎯⎯
+      Tests  4 failed | 28 skipped (32)

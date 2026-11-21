@@ -8,7 +8,14 @@ import { PartnerProfile } from "../models/Other.js";
 import { requireAuth, requireRole, type AuthRequest } from "../middleware/auth.js";
 import { calculateDistanceKm } from "../services/partner-assignment.js";
 import { isTestModeEnabled } from "../lib/env-validator.js";
-import { verifyRazorpayPaymentSignature } from "../lib/razorpay.js";
+import {
+  verifyRazorpayPaymentSignature,
+  createRazorpayOrder,
+  getPaymentGatewayStatus,
+  getRazorpayKeyId,
+  isRazorpayConfigured,
+} from "../lib/razorpay.js";
+import { PackOrder } from "../models/PackOrder.js";
 
 const router = Router();
 
@@ -392,53 +399,149 @@ router.get("/packs", async (req: Request, res: Response): Promise<void> => {
 });
 
 // POST /v1/subscriptions/packs/purchase — purchase and activate a multi-visit pass
-router.post("/packs/purchase", requireAuth, async (req: AuthRequest, res: Response): Promise<void> => {
+async function findPurchasablePack(packId: string): Promise<any | null> {
+  const pack = await VisitPack.findOne({ packId, isActive: true }).lean();
+  return pack || (DEFAULT_VISIT_PACKS.find((p) => p.packId === packId) as any) || null;
+}
+
+// POST /v1/subscriptions/packs/orders — create (or reuse) a gateway order for a visit pack.
+// The amount is the server's pack price; the order is bound to this customer and pack.
+router.post("/packs/orders", requireAuth, async (req: AuthRequest, res: Response): Promise<void> => {
   try {
-    await connectMongo();
-    const { packId, paymentMethod, razorpayOrderId, razorpayPaymentId, razorpaySignature } = req.body;
-    if (!packId || typeof packId !== "string") {
+    const packId = typeof req.body?.packId === "string" ? req.body.packId.trim().slice(0, 80) : "";
+    if (!packId) {
       res.status(400).json({ error: "Valid packId is required." });
       return;
     }
-
-    let pack = await VisitPack.findOne({ packId, isActive: true }).lean();
-    if (!pack) {
-      pack = DEFAULT_VISIT_PACKS.find((p) => p.packId === packId) as any;
-    }
-
+    await connectMongo();
+    const pack = await findPurchasablePack(packId);
     if (!pack) {
       res.status(404).json({ error: "Multi-visit pack not found." });
       return;
     }
+    const gateway = getPaymentGatewayStatus();
+    if (!gateway.configured) {
+      res.status(503).json({ error: "Payment service is not configured.", code: gateway.code, reason: gateway.reason });
+      return;
+    }
+    const amountPaise = Number(pack.pricePaise);
+    if (!Number.isInteger(amountPaise) || amountPaise < 100) {
+      res.status(409).json({ error: "This pack has no payable price.", code: "PACK_NOT_PAYABLE" });
+      return;
+    }
+    const orderData = (o: any) => ({
+      data: { packOrderId: o.packOrderId, packId, orderId: o.providerOrderId, amountPaise: o.amountPaise, currency: "INR", keyId: getRazorpayKeyId(), mode: o.mode, merchantName: "ZoAssist", description: pack.name },
+    });
 
-    const testMode = isTestModeEnabled();
-    let paymentId: string | null = null;
-    let isTestPass = false;
+    // Double taps and retries reuse the open order for the same customer, pack and price.
+    const reusable = await PackOrder.findOne({
+      customerUid: req.user!.uid,
+      packId,
+      amountPaise,
+      status: "CREATED",
+      createdAt: { $gt: new Date(Date.now() - 30 * 60 * 1000) },
+    }).sort({ createdAt: -1 }).lean();
+    if (reusable) {
+      res.json(orderData(reusable));
+      return;
+    }
 
-    if (testMode) {
-      paymentId = paymentMethod ? `PAY-${randomUUID().slice(0, 8).toUpperCase()}` : "PAY-TEST-WAIVED";
-      isTestPass = true;
-    } else {
-      if (razorpayOrderId && razorpayPaymentId && razorpaySignature) {
-        const isValid = verifyRazorpayPaymentSignature(razorpayOrderId, razorpayPaymentId, razorpaySignature);
-        if (!isValid) {
-          res.status(400).json({ error: "Invalid payment signature." });
-          return;
-        }
-        paymentId = razorpayPaymentId;
-      } else {
-        res.status(402).json({
-          error: "Payment verification required to purchase a visit pack.",
-          pack: { packId: pack.packId, pricePaise: pack.pricePaise },
-        });
+    const packOrderId = `PKO-${randomUUID().slice(0, 12).toUpperCase()}`;
+    let order;
+    try {
+      order = await createRazorpayOrder({ amountPaise, receipt: packOrderId });
+    } catch (err) {
+      console.error("[PACK-ORDER] Gateway order creation failed:", (err as Error)?.message);
+      res.status(502).json({ error: "We couldn't start the payment. Please try again.", code: "PAYMENT_GATEWAY_ERROR" });
+      return;
+    }
+    if (order.amount !== amountPaise || (order.currency || "INR").toUpperCase() !== "INR") {
+      res.status(502).json({ error: "We couldn't start the payment. Please try again.", code: "PAYMENT_GATEWAY_ERROR" });
+      return;
+    }
+    const created = await PackOrder.create({
+      packOrderId,
+      customerUid: req.user!.uid,
+      packId,
+      amountPaise,
+      providerOrderId: order.id,
+      mode: gateway.mode === "live" ? "live" : "test",
+    });
+    res.json(orderData(created));
+  } catch (err) {
+    res.status(500).json({ error: "Failed to start visit pack payment." });
+  }
+});
+
+// POST /v1/subscriptions/packs/purchase — activate a pass ONLY for a verified payment on an order
+// created above for this customer and pack. Each order activates at most one pass.
+router.post("/packs/purchase", requireAuth, async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    await connectMongo();
+    const { packId, razorpayOrderId, razorpayPaymentId, razorpaySignature } = req.body || {};
+    if (!packId || typeof packId !== "string") {
+      res.status(400).json({ error: "Valid packId is required." });
+      return;
+    }
+    const pack = await findPurchasablePack(packId);
+    if (!pack) {
+      res.status(404).json({ error: "Multi-visit pack not found." });
+      return;
+    }
+    // No test-mode shortcut: a pass is never activated without a verified gateway payment.
+    if (![razorpayOrderId, razorpayPaymentId, razorpaySignature].every((v) => typeof v === "string" && v.length > 0 && v.length <= 256)) {
+      res.status(402).json({
+        error: "Payment verification required to purchase a visit pack.",
+        pack: { packId: pack.packId, pricePaise: pack.pricePaise },
+      });
+      return;
+    }
+    if (!isRazorpayConfigured()) {
+      const g = getPaymentGatewayStatus();
+      res.status(503).json({ error: "Payment gateway is not configured.", code: g.code });
+      return;
+    }
+    if (!verifyRazorpayPaymentSignature(razorpayOrderId, razorpayPaymentId, razorpaySignature)) {
+      res.status(400).json({ error: "Invalid payment signature.", code: "PAYMENT_SIGNATURE_INVALID" });
+      return;
+    }
+    const packOrder = await PackOrder.findOne({ providerOrderId: razorpayOrderId }).lean();
+    if (!packOrder || packOrder.customerUid !== req.user!.uid || packOrder.packId !== packId) {
+      res.status(400).json({ error: "This payment is not for this pack.", code: "PAYMENT_ORDER_MISMATCH" });
+      return;
+    }
+    if (packOrder.status === "PAID") {
+      // Idempotent repeat of the same verified payment; anything else is a replay.
+      if (packOrder.providerPaymentId === razorpayPaymentId && packOrder.userPassId) {
+        const existing = await UserPass.findOne({ userPassId: packOrder.userPassId }).lean();
+        res.json({ data: existing, message: "This pass is already active." });
         return;
       }
+      res.status(409).json({ error: "This payment has already been used.", code: "PAYMENT_ALREADY_USED" });
+      return;
+    }
+
+    const userPassId = `PASS-${randomUUID().slice(0, 8).toUpperCase()}`;
+    let claimed;
+    try {
+      claimed = await PackOrder.findOneAndUpdate(
+        { _id: packOrder._id, status: "CREATED" },
+        { $set: { status: "PAID", providerPaymentId: razorpayPaymentId, userPassId } },
+        { returnDocument: "after" },
+      );
+    } catch (err: any) {
+      if (err?.code === 11000) {
+        res.status(409).json({ error: "This payment has already been used.", code: "PAYMENT_ALREADY_USED" });
+        return;
+      }
+      throw err;
+    }
+    if (!claimed) {
+      res.status(409).json({ error: "This payment has already been used.", code: "PAYMENT_ALREADY_USED" });
+      return;
     }
 
     const validityDays = pack.validityDays || 30;
-    const validUntil = new Date(Date.now() + validityDays * 24 * 60 * 60 * 1000);
-    const userPassId = `PASS-${randomUUID().slice(0, 8).toUpperCase()}`;
-
     const userPass = await UserPass.create({
       userPassId,
       customerUid: req.user!.uid,
@@ -447,18 +550,18 @@ router.post("/packs/purchase", requireAuth, async (req: AuthRequest, res: Respon
       serviceId: pack.serviceId,
       totalVisits: pack.totalVisits,
       remainingVisits: pack.totalVisits,
-      pricePaidPaise: pack.pricePaise,
+      pricePaidPaise: packOrder.amountPaise,
       purchasedAt: new Date(),
-      validUntil,
+      validUntil: new Date(Date.now() + validityDays * 24 * 60 * 60 * 1000),
       status: "ACTIVE",
-      paymentId,
-      isTestPass,
+      paymentId: razorpayPaymentId,
+      isTestPass: packOrder.mode === "test",
       history: [],
     });
 
     res.status(201).json({
       data: userPass,
-      message: `Successfully purchased ${pack.name} with ${pack.totalVisits} visits!`,
+      message: `Your ${pack.name} is active with ${pack.totalVisits} visits.`,
     });
   } catch (err) {
     res.status(500).json({ error: "Failed to purchase visit pack." });

@@ -706,8 +706,17 @@ export const subscriptionsApi = {
       return { data: [] };
     }
   },
-  purchasePack: (packId: string, token?: string, paymentMethod?: string) =>
-    api.post<{ data: any; message: string }>("/subscriptions/packs/purchase", { packId, paymentMethod }, token),
+  /** Server-priced gateway order for a visit pack (bound to this customer and pack). */
+  createPackOrder: (packId: string, token: string) =>
+    api.post<{
+      data: { packOrderId: string; packId: string; orderId: string; amountPaise: number; currency: string; keyId: string; mode: "test" | "live" | null; merchantName?: string; description?: string };
+    }>("/subscriptions/packs/orders", { packId }, token),
+  /** Activates a pass only for a verified payment on an order from createPackOrder. */
+  purchasePack: (
+    packId: string,
+    token: string,
+    payment: { razorpayOrderId: string; razorpayPaymentId: string; razorpaySignature: string },
+  ) => api.post<{ data: any; message: string }>("/subscriptions/packs/purchase", { packId, ...payment }, token),
   getMyPasses: async (token?: string) => {
     try {
       return await api.get<{ data: any[] }>("/subscriptions/passes/my", token);

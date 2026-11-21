@@ -182,3 +182,25 @@ Effective immediately, to ensure zero collisions, zero accidental rollbacks, and
 
 
 
+
+
+---
+
+## 10. PO-directed cross-ownership edits: TSK-PAYMENT-WORKER-UX-001 (2026-11-21, Claude Code)
+
+- **Authority:** Product Owner sprint brief TSK-PAYMENT-WORKER-UX-001 (payment integrity, worker routing, demo worker, UX, admin configuration).
+- **Files outside Claude Code's matrix that were edited** (the working tree was clean beforehand, so no uncommitted work of another writer was touched):
+  - `apps/backend/src/routes/{payments,bookings,partner,download}.ts`
+  - `services/{partner-assignment,payment-settlement,platform-settings}.ts`
+  - `lib/{razorpay,env-validator,notification-service}.ts`
+  - `models/{Other,AuditLog,PlatformSetting}.ts`
+  - `seed/seed-demo-worker.ts`
+  - `tests/{security-r2-payment-binding,worker-app-download}.test.ts`
+  - `apps/mobile/app/checkout/*`, `app/booking/[bookingId].tsx`, `app/(tabs)/home.tsx`, `app/index.tsx`, `app/_layout.tsx`
+  - `src/lib/api.ts`, `src/store/index.ts`, `src/ui/tokens.ts`
+  - `scripts/dev.mjs`
+- **Test assertions changed, with rationale** (see the engineering log):
+  - **R2 "FAILED → CAPTURED refused":** Razorpay keeps an order payable after a failed attempt, so a correctly signed retry must confirm. REFUNDED stays terminal, and a new test covers the retry.
+  - **`worker-app-download` tests 4 and 5:** they asserted the defect (a redirect to `:8081`); test 5 replaced the real handler with an inline copy. They now test the real proxy module.
+- **Commits:** `6a41361`, `c061377`, `c298f57`.
+- **Return:** these paths revert to their matrix owners. Open items for owners are listed under "Not verified / open" in the engineering log.

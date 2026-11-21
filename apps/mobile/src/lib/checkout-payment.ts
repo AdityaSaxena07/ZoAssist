@@ -58,7 +58,9 @@ export interface CheckoutDeps {
     razorpayOrderId: string;
     razorpayPaymentId: string;
     razorpaySignature: string;
-  }) => Promise<VerifyResult>;
+  }) => Promise<any>;
+  /** Server-side success test for the verify response. Defaults to "booking live and PAID". */
+  isPaid?: (verifyResponse: any) => boolean;
   /** Optional gateway poll used once when client verification itself errors. */
   reconcile?: (bookingId: string) => Promise<{ reconciled: boolean; status: string }>;
   brandColor?: string;
@@ -186,8 +188,9 @@ export async function payForBooking(order: GatewayOrder, deps: CheckoutDeps): Pr
       razorpayPaymentId: r.razorpay_payment_id,
       razorpaySignature: r.razorpay_signature,
     });
-    if (isConfirmedAndPaid(verified?.data)) {
-      return { kind: "paid", bookingId: order.bookingId, bookingStatus: verified.data.status };
+    const paid = deps.isPaid ? deps.isPaid(verified) : isConfirmedAndPaid(verified?.data);
+    if (paid) {
+      return { kind: "paid", bookingId: order.bookingId, bookingStatus: String(verified?.data?.status ?? "CONFIRMED") };
     }
     return {
       kind: "verification_pending",

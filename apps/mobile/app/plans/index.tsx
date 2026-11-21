@@ -1,8 +1,9 @@
-import React, { useMemo, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
   Modal,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -15,7 +16,8 @@ import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { formatINR, type ServicePlan } from "@zoassist/shared";
 import { subscriptionsApi } from "@/lib/api";
-import { BRAND, INK, LINE, MUTED, Card } from "@/ui";
+import { isGatewayUnavailableError, loadRazorpayWebCheckout, payForBooking } from "@/lib/checkout-payment";
+import { BRAND, INK, LINE, MUTED, Card, errorMessage } from "@/ui";
 import { useAuthStore, useLocationStore } from "@/store";
 
 interface Specialist {
@@ -48,6 +50,7 @@ export default function PlansScreen() {
   const [selectedSlot, setSelectedSlot] = useState<string>("08:00 AM - 09:00 AM");
   const [candidateGender, setCandidateGender] = useState<"ALL" | "FEMALE" | "MALE">("ALL");
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const packPayingRef = useRef(false);
 
   // Fetch plans
   const { data: plansData, isLoading: plansLoading, error: plansError, refetch: refetchPlans } = useQuery({
@@ -161,24 +164,65 @@ export default function PlansScreen() {
         {
           text: "Confirm & Activate",
           onPress: async () => {
+            if (packPayingRef.current) return; // synchronous double-tap lock
+            packPayingRef.current = true;
+            setIsSubmitting(true);
             try {
-              setIsSubmitting(true);
-              const res = await subscriptionsApi.purchasePack(pack.packId, firebaseToken);
-              await refetchPasses();
-              Alert.alert(
-                "Pass Activated!",
-                res.message || `Your ${pack.name} is now active with ${pack.totalVisits} visits!`,
-                [
-                  {
-                    text: "Book Service",
-                    onPress: () => router.push("/(tabs)/services"),
+              // Same verified flow as booking checkout: server-priced order → gateway → server verify.
+              let order;
+              try {
+                order = (await subscriptionsApi.createPackOrder(pack.packId, firebaseToken)).data;
+              } catch (err) {
+                Alert.alert(
+                  isGatewayUnavailableError(err) ? "Online payment isn't available" : "Payment didn't start",
+                  isGatewayUnavailableError(err)
+                    ? "We can't take payments on this server right now. You haven't been charged."
+                    : errorMessage(err, "We couldn't start the payment. You haven't been charged."),
+                );
+                return;
+              }
+              let activated: any = null;
+              const outcome = await payForBooking(
+                { ...order, bookingId: order.packOrderId },
+                {
+                  platform: Platform.OS,
+                  loadWebCheckout: loadRazorpayWebCheckout,
+                  loadNativeCheckout: () => {
+                    try {
+                      return require("react-native-razorpay");
+                    } catch {
+                      return null;
+                    }
                   },
-                  { text: "Done" },
-                ]
+                  verify: async (body) => {
+                    activated = await subscriptionsApi.purchasePack(pack.packId, firebaseToken, {
+                      razorpayOrderId: body.razorpayOrderId,
+                      razorpayPaymentId: body.razorpayPaymentId,
+                      razorpaySignature: body.razorpaySignature,
+                    });
+                    return activated;
+                  },
+                  isPaid: (r) => r?.data?.status === "ACTIVE",
+                  brandColor: BRAND,
+                },
               );
-            } catch (err: any) {
-              Alert.alert("Purchase Failed", err?.message || "Could not complete pass activation.");
+              await refetchPasses();
+              if (outcome.kind === "paid") {
+                Alert.alert(
+                  "Pass activated",
+                  activated?.message || `Your ${pack.name} is active with ${pack.totalVisits} visits.`,
+                  [
+                    { text: "Book a service", onPress: () => router.push("/(tabs)/services") },
+                    { text: "Done" },
+                  ],
+                );
+              } else if (outcome.kind === "cancelled") {
+                Alert.alert("Payment not completed", `${outcome.lastFailure ? `${outcome.lastFailure} ` : ""}You haven't been charged.`);
+              } else {
+                Alert.alert(outcome.kind === "verification_pending" ? "Confirming your payment" : "Payment failed", outcome.message);
+              }
             } finally {
+              packPayingRef.current = false;
               setIsSubmitting(false);
             }
           },

@@ -1321,3 +1321,85 @@ Every request to `localhost:4000` intercepted and answered from labelled fixture
 - The fail-closed and 401 logic is now repeated in three screens. A shared `usePartnerSessionToken()` hook in `src/lib/partner-*.ts` would remove the duplication. Other partner screens (`active-job`, `profile`, `documents`, `support`) should get the same treatment.
 - `PartnerDashboardData.partner.rating` / `performance.rating` are typed `number` in `api.ts`, but the server now sends `null`, and `hasEstablishedRating` is missing from the type. The `api.ts` owner should widen them.
 - A hydration gate in the partner store (`persist.hasHydrated()`) would let screens tell "not loaded yet" from "logged out".
+
+---
+
+# TSK-PAYMENT-WORKER-UX-001: Payment gateway, worker origin, demo worker, UX and configurability (2026-11-21)
+
+**Authority:** Product Owner sprint brief "TSK-PAYMENT-WORKER-UX-001". It explicitly authorises the payment, worker-routing, demo-seed, UX and admin-configuration work across the backend, mobile and admin, including files that the matrix assigns to Antigravity. See `TASK_OWNERSHIP.md` §10. The working tree was clean at the start, so no other writer's uncommitted work was touched.
+
+## Commits
+| Commit | Scope |
+|---|---|
+| `6a41361` | P0: payments require a verified Razorpay capture before any booking is paid |
+| `c061377` | P1+P2: worker app on its own origin; demo worker account; next-action worker dashboard |
+| `c298f57` | P3 admin + P4: audited platform settings, global search, payout integrity |
+
+## P0: root cause
+With the shipped local config (`NODE_ENV=development`, `ZOASSIST_TEST_MODE=true`, no Razorpay keys), four paths waived payment:
+- `POST /v1/bookings` created bookings as `CONFIRMED`/`WAIVED`;
+- `POST /payments/orders` confirmed the booking and returned `test_order`;
+- `POST /payments/verify` confirmed with only a `bookingId`;
+- `POST /payments/reconcile` confirmed.
+
+The client also routed `testMode`, and any `CONFIRMED` create response, straight to the confirmation screen. The booking-details "Pay now" flow showed "Payment Successful" even when `/verify` failed.
+
+## P0: what changed
+- All waivers are removed. `ZOASSIST_TEST_MODE` now only enables the demo OTP.
+- `getPaymentGatewayStatus()` returns explicit 503 codes. It refuses live keys outside production and test keys in production, both at runtime and at boot.
+- New public `GET /v1/payments/config`.
+- `services/payment-settlement.ts` is the single settlement path for verify, webhook and reconcile. It checks the order↔booking↔customer binding plus amount and currency, uses compare-and-set transitions, never revives a refunded payment, and flags captures for expired bookings for refund.
+- Order creation: the server computes the amount, order reuse makes double taps safe, and binding uses a compare-and-set.
+- **Bug found and fixed in my own first draft:** writing `providerPaymentId: null` collides on the unique *sparse* index, because sparse indexes still index explicit nulls. Orders now use `$unset`.
+- Webhook: deterministic dedupe key; the dedupe claim is released if processing fails; `payment.failed` never regresses `CAPTURED` or `REFUNDED`.
+- A FAILED attempt followed by a valid signed retry on the same order now confirms. The R2 test is split: REFUNDED stays terminal.
+- Dispatch gate `PAYMENT_NOT_SETTLED` on both auto and admin assign.
+- The customer refund route never simulates a refund. Payment status is never reported `CAPTURED` without a gateway record.
+- Mobile `lib/checkout-payment.ts` is an awaited flow: success only on a server-verified `CONFIRMED`+`PAID`, the lock is held while the window is open, and retries pay the same booking.
+
+## P1: root cause
+`scripts/dev.mjs` served `:8082` as a 302 to `http://<host>:8081<path>`. The backend `/worker` route and the download portal also linked `:8081`.
+
+Fix:
+- `scripts/worker-web-proxy.mjs`: a same-origin reverse proxy (HTTP plus the HMR WebSocket) that injects a role marker.
+- `lib/app-role.ts` and `WorkerOriginGuard` keep the worker origin on worker routes.
+- The backend uses `workerWebLoginUrl()` (`WORKER_WEB_URL`).
+- `api.ts` now reads `EXPO_PUBLIC_API_URL` in dot notation. Expo does not inline bracket access.
+
+## P2
+- `npm run seed:demo-worker` creates "Meera (Demo)" on `+919000000001`.
+- The seed refuses production, non-local `NODE_ENV` and non-loopback MongoDB, and touches only `DEMOW` records.
+- Demo data is financially inert: `isTestBooking`, `WAIVED`, no Payment, no payout, no bank account.
+- `request-otp` stores the normal challenge with the demo code only for demo phone + `isDemoAccount` + local test mode. `verify-otp` is unchanged.
+- Local docs: `docs/engineering/local-demo-accounts.md`.
+
+## P4
+- `services/platform-settings.ts`: a closed registry, all-or-nothing validation, version compare-and-set, per-key audit.
+- New permissions `settings:read`/`settings:write`, plus the admin Settings page and public `GET /v1/config/public`.
+- Consumers: instant-booking switch (server-enforced), payment hold (sweeper), notification copy overrides, home announcement, support contact.
+- Admin global search is role-filtered.
+- **Found in QA:**
+  - bottom-right toasts covered the sticky save bar and swallowed clicks, so toasts moved to the top-right;
+  - payout generation paid out the demo worker's waived visits, so it now excludes `isTestBooking` and WAIVED/REFUNDED/FAILED.
+
+## Evidence (`docs/engineering/evidence/payment-worker-ux-2026-11-21/`)
+- Red/green: `payment-gateway-integrity.test.ts` fails 22/27 on `df26574` (the 5 passing cover protections that already existed) and passes 28/28 on `6a41361`.
+- Payout regression: red in run5 (two demo payouts created), green after the fix.
+- Final full suites:
+  - backend **725/725** (60 files) on `zoassist_e2e`;
+  - mobile **47 suites / 404 tests**;
+  - typecheck clean for backend and mobile.
+- Browser (headless Chrome over CDP, real pointer input, writes only to `zoassist_e2e`):
+  - checkout with a local stub gateway: 16/16;
+  - checkout with the gateway unavailable: 4/4;
+  - worker origin and demo worker: 19/19;
+  - admin settings, search and customer consumption: 18/18.
+  - All screenshots were inspected by eye.
+
+## Not verified / open
+- **Real Razorpay sandbox checkout: NOT VERIFIED.** No `rzp_test_` keys exist on this machine. The stub gateway proves the ZoAssist client/server integration, not Razorpay itself.
+- **`:8082` change takes effect only after restarting `npm run dev`.** The running `dev.mjs` still serves the old redirector. The new proxy was verified on `:8092` against the same Metro.
+- Subscriptions and visit-pack purchases still waive payment in test mode (`routes/subscriptions.ts`). Out of this task's booking scope, but the same class of defect.
+- An intermittent failure was seen once in about 8 full runs: `partner-lifecycle-integrity.test.ts` "two workers holding offers cannot both accept", where both accepts lost. It passed 5/5 in isolation. The accept route is untouched by this task. Owner: Antigravity.
+- Bracket-notation `process.env["EXPO_PUBLIC_*"]` remains in `firebase.ts`, `partner-support.ts`, `support/index.tsx` and `booking/[bookingId].tsx`. Expo does not inline these on native builds.
+- The earnings screen says "Paid visits: completed visits with a payout record" even when there are no payouts. The copy needs an owner decision.

@@ -32,6 +32,8 @@ import { ServiceArea } from "../models/ServiceArea.js";
 import { Assignment } from "../models/Assignment.js";
 import { WorkerSlotReservation } from "../models/WorkerSlot.js";
 import { autoAssignPartner } from "../services/partner-assignment.js";
+import { PackOrder } from "../models/PackOrder.js";
+import { UserPass } from "../models/VisitPack.js";
 
 const app = createApp();
 
@@ -184,6 +186,8 @@ describe("TSK-PAYMENT-WORKER-UX-001 · P0 payment gateway integrity", () => {
     await Assignment.deleteMany({ bookingId: { $in: ids } });
     await WorkerSlotReservation.deleteMany({ customerUid: { $in: [CUSTOMER_UID, OTHER_UID] } });
     await WebhookEvent.deleteMany({ eventId: /^evt_pgi_/ });
+    await PackOrder.deleteMany({ customerUid: { $in: [CUSTOMER_UID, OTHER_UID] } });
+    await UserPass.deleteMany({ customerUid: { $in: [CUSTOMER_UID, OTHER_UID] } });
     await ServiceArea.deleteMany({ cityId: AREA_ID });
   });
 
@@ -550,6 +554,61 @@ describe("TSK-PAYMENT-WORKER-UX-001 · P0 payment gateway integrity", () => {
       const res = await request(app).get(`/v1/payments/${bookingId}`).set("Authorization", auth());
       expect(res.status).toBe(200);
       expect(res.body.data.status).toBe("PASS_COVERED");
+    });
+  });
+  describe("7. Visit pack purchases (same integrity as bookings)", () => {
+    const PACK = "cleaning-5-pack";
+
+    it("test mode no longer activates a pass without payment", async () => {
+      const res = await request(app).post("/v1/subscriptions/packs/purchase").set("Authorization", auth()).send({ packId: PACK, paymentMethod: "upi" });
+      expect(res.status).toBe(402);
+      expect(await UserPass.countDocuments({ customerUid: CUSTOMER_UID })).toBe(0);
+    });
+
+    it("a booking's payment cannot be replayed to activate a pass", async () => {
+      withSandboxKeys();
+      const bookingId = await createBookingViaApi();
+      const order = await request(app).post("/v1/payments/orders").set("Authorization", auth()).send({ bookingId });
+      const orderId = order.body.data.orderId as string;
+      const res = await request(app).post("/v1/subscriptions/packs/purchase").set("Authorization", auth()).send({
+        packId: PACK, razorpayOrderId: orderId, razorpayPaymentId: "pay_pgi_replay_pack", razorpaySignature: sign(orderId, "pay_pgi_replay_pack"),
+      });
+      expect(res.status).toBe(400);
+      expect(res.body.code).toBe("PAYMENT_ORDER_MISMATCH");
+      expect(await UserPass.countDocuments({ customerUid: CUSTOMER_UID })).toBe(0);
+    });
+
+    it("a bound order at the server price activates exactly one pass", async () => {
+      withSandboxKeys();
+      const o = await request(app).post("/v1/subscriptions/packs/orders").set("Authorization", auth()).send({ packId: PACK, amountPaise: 100 });
+      expect(o.status).toBe(200);
+      const again = await request(app).post("/v1/subscriptions/packs/orders").set("Authorization", auth()).send({ packId: PACK });
+      expect(again.body.data.orderId).toBe(o.body.data.orderId); // double tap reuses the order
+      const orderId = o.body.data.orderId as string;
+      expect(fetchCalls.find((c) => c.url.endsWith("/v1/orders"))!.body.amount).toBe(o.body.data.amountPaise);
+      expect(o.body.data.amountPaise).toBeGreaterThan(100);
+
+      const pay = (pid: string, uid = CUSTOMER_UID) =>
+        request(app).post("/v1/subscriptions/packs/purchase").set("Authorization", auth(uid)).send({ packId: PACK, razorpayOrderId: orderId, razorpayPaymentId: pid, razorpaySignature: sign(orderId, pid) });
+
+      const other = await pay("pay_pgi_pack_1", OTHER_UID);
+      expect(other.status).toBe(400); // another customer's order
+      const ok = await pay("pay_pgi_pack_1");
+      expect(ok.status).toBe(201);
+      expect(ok.body.data).toMatchObject({ packId: PACK, pricePaidPaise: o.body.data.amountPaise, isTestPass: true, status: "ACTIVE" });
+      const repeat = await pay("pay_pgi_pack_1");
+      expect(repeat.status).toBe(200);
+      expect(repeat.body.data.userPassId).toBe(ok.body.data.userPassId);
+      const reuse = await pay("pay_pgi_pack_2");
+      expect(reuse.status).toBe(409);
+      expect(reuse.body.code).toBe("PAYMENT_ALREADY_USED");
+      expect(await UserPass.countDocuments({ customerUid: CUSTOMER_UID })).toBe(1);
+    });
+
+    it("pack orders fail closed without gateway credentials", async () => {
+      const res = await request(app).post("/v1/subscriptions/packs/orders").set("Authorization", auth()).send({ packId: PACK });
+      expect(res.status).toBe(503);
+      expect(res.body.code).toBe("PAYMENT_GATEWAY_NOT_CONFIGURED");
     });
   });
 });
