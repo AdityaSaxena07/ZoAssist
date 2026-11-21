@@ -33,6 +33,7 @@ import {
   type QueuedAction,
 } from "../lib/offline-manager";
 import { OfflineBanner } from "../ui/OfflineBanner";
+import { api, ApiError } from "../lib/api";
 
 describe("TSK-MOB-OFFLINE-001: Customer App Offline Action Queue & Network Resilience", () => {
   let manager: OfflineManager;
@@ -108,8 +109,9 @@ describe("TSK-MOB-OFFLINE-001: Customer App Offline Action Queue & Network Resil
       expect(manager.classifyOperation("/payments/orders", "POST")).toBe("CRITICAL_NON_RETRYABLE");
       expect(manager.classifyOperation("/payments/verify", "POST")).toBe("CRITICAL_NON_RETRYABLE");
       expect(manager.classifyOperation("/payments/BK-123/refund", "POST")).toBe("CRITICAL_NON_RETRYABLE");
-      expect(manager.classifyOperation("/partner/job/start-otp", "POST")).toBe("CRITICAL_NON_RETRYABLE");
-      expect(manager.classifyOperation("/partner/job/end-otp", "POST")).toBe("CRITICAL_NON_RETRYABLE");
+      expect(manager.classifyOperation("/partner/jobs/BK-123/verify-otp", "POST")).toBe("CRITICAL_NON_RETRYABLE");
+      expect(manager.classifyOperation("/auth/otp/verify", "POST")).toBe("CRITICAL_NON_RETRYABLE");
+      expect(manager.classifyOperation("/subscriptions/packs/purchase", "POST")).toBe("CRITICAL_NON_RETRYABLE");
       expect(manager.classifyOperation("/checkout/confirm", "POST")).toBe("CRITICAL_NON_RETRYABLE");
     });
 
@@ -117,6 +119,9 @@ describe("TSK-MOB-OFFLINE-001: Customer App Offline Action Queue & Network Resil
       expect(manager.classifyOperation("/quotes", "POST")).toBe("REQUIRES_REVALIDATION");
       expect(manager.classifyOperation("/availability/slots/reserve", "POST")).toBe("REQUIRES_REVALIDATION");
       expect(manager.classifyOperation("/coupons/apply", "POST")).toBe("REQUIRES_REVALIDATION");
+      expect(manager.classifyOperation("/promotions/coupons/validate", "POST")).toBe("REQUIRES_REVALIDATION");
+      expect(manager.classifyOperation("/bookings", "POST")).toBe("REQUIRES_REVALIDATION");
+      expect(manager.classifyOperation("/v1/bookings", "POST")).toBe("REQUIRES_REVALIDATION");
     });
 
     it("classifies profile, address, and draft cart updates as RETRYABLE_MUTATION", () => {
@@ -182,6 +187,7 @@ describe("TSK-MOB-OFFLINE-001: Customer App Offline Action Queue & Network Resil
       expect(manager.isTransientError({ status: 500 })).toBe(true);
       expect(manager.isTransientError({ status: 502 })).toBe(true);
       expect(manager.isTransientError({ status: 503 })).toBe(true);
+      expect(manager.isTransientError({ status: 429 })).toBe(true);
       expect(manager.isTransientError(new TypeError("Network request failed"))).toBe(true);
     });
 
@@ -329,6 +335,64 @@ describe("TSK-MOB-OFFLINE-001: Customer App Offline Action Queue & Network Resil
 
       expect(authExpiredSpy).toHaveBeenCalledTimes(1);
     });
+
+    it("does NOT purge queue when drainQueue is called without an executor or default executor", async () => {
+      const freshManager = new OfflineManager();
+      const q = await freshManager.enqueueAction({
+        path: "/customer/profile",
+        method: "PUT",
+        body: { name: "Safe User" },
+      });
+      console.log("ENQUEUED RESULT:", q, "GET_QUEUE:", freshManager.getQueue());
+      expect(freshManager.getQueue()).toHaveLength(1);
+
+      // Call drain without executor and without default executor
+      const res = await freshManager.drainQueue();
+      expect(res.processed).toBe(0);
+      expect(freshManager.getQueue()).toHaveLength(1); // queue NOT purged
+    });
+
+    it("drains queue using registered default executor when no executor argument is passed", async () => {
+      const freshManager = new OfflineManager();
+      const defaultMock = jest.fn(async () => ({ success: true }));
+      freshManager.registerDefaultExecutor(defaultMock);
+
+      await freshManager.enqueueAction({
+        path: "/customer/profile",
+        method: "PUT",
+        body: { name: "Default Executed" },
+      });
+
+      const res = await freshManager.drainQueue();
+      expect(res.processed).toBe(1);
+      expect(res.succeeded).toBe(1);
+      expect(defaultMock).toHaveBeenCalledTimes(1);
+      expect(freshManager.getQueue()).toHaveLength(0);
+    });
+
+    it("retains action in queue and retries when error is 429 rate limit (not dead-lettered)", async () => {
+      await manager.enqueueAction({
+        path: "/users/preferences",
+        method: "PUT",
+        body: { darkMode: true },
+        maxAttempts: 3,
+      });
+
+      const rateLimitExecutor = jest.fn(async () => {
+        const err: any = new Error("Rate limit exceeded");
+        err.status = 429;
+        throw err;
+      });
+
+      const res = await manager.drainQueue(rateLimitExecutor);
+      expect(res.failed).toBe(1);
+      // Because 429 is transient, it should NOT be dead-lettered
+      const deadLetters = await manager.getDeadLetters();
+      expect(deadLetters.filter((d) => d.path === "/users/preferences")).toHaveLength(0);
+      // Remains in queue with incremented attempts
+      expect(manager.getQueue()).toHaveLength(1);
+      expect(manager.getQueue()[0]?.attempts).toBe(1);
+    });
   });
 
   describe("6. Accessible UI Banner Feedback", () => {
@@ -400,6 +464,70 @@ describe("TSK-MOB-OFFLINE-001: Customer App Offline Action Queue & Network Resil
       act(() => {
         testRenderer.unmount();
       });
+    });
+  });
+
+  describe("7. API Client End-to-End Offline Interception & Safety Gates", () => {
+    beforeEach(async () => {
+      offlineManager.setNetworkStatus("OFFLINE");
+      await offlineManager.clearQueue();
+    });
+
+    afterEach(async () => {
+      offlineManager.setNetworkStatus("ONLINE");
+      await offlineManager.clearQueue();
+    });
+
+    it("FAIL-CLOSED: throws OFFLINE_PAYMENT_BLOCKED for payment orders", async () => {
+      await expect(api.post("/payments/orders", { amount: 500 })).rejects.toThrow(
+        expect.objectContaining({
+          code: "OFFLINE_PAYMENT_BLOCKED",
+        })
+      );
+    });
+
+    it("FAIL-CLOSED: throws OFFLINE_PAYMENT_BLOCKED for partner OTP check-in verification", async () => {
+      await expect(
+        api.post("/partner/jobs/BK-123/verify-otp", { otp: "4821" })
+      ).rejects.toThrow(
+        expect.objectContaining({
+          code: "OFFLINE_PAYMENT_BLOCKED",
+        })
+      );
+    });
+
+    it("FAIL-CLOSED: throws OFFLINE_REVALIDATION_REQUIRED for bookings and quotes", async () => {
+      await expect(api.post("/bookings", { serviceId: "srv-plumb" })).rejects.toThrow(
+        expect.objectContaining({
+          code: "OFFLINE_REVALIDATION_REQUIRED",
+        })
+      );
+      await expect(api.post("/quotes", { slotId: "slot-99" })).rejects.toThrow(
+        expect.objectContaining({
+          code: "OFFLINE_REVALIDATION_REQUIRED",
+        })
+      );
+    });
+
+    it("auto-enqueues RETRYABLE_MUTATION actions when offline and returns queued descriptor", async () => {
+      const response: any = await api.put("/customer/profile", {
+        displayName: "Offline Queued User",
+      });
+
+      expect(response).toEqual(
+        expect.objectContaining({
+          queued: true,
+          actionId: expect.stringMatching(/^ACT-/),
+          idempotencyKey: expect.stringMatching(/^IDEMP-/),
+        })
+      );
+
+      // Verify the queued action is present in offlineManager's persistent queue
+      const queue = offlineManager.getQueue();
+      expect(queue).toHaveLength(1);
+      expect(queue[0]?.path).toBe("/customer/profile");
+      expect(queue[0]?.category).toBe("RETRYABLE_MUTATION");
+      expect(queue[0]?.body).toEqual({ displayName: "Offline Queued User" });
     });
   });
 });

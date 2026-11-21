@@ -215,6 +215,29 @@ async function request<T>(
         "OFFLINE_REVALIDATION_REQUIRED",
       );
     }
+    if (category === "RETRYABLE_MUTATION") {
+      let parsedBody: any = undefined;
+      if (fetchOptions.body && typeof fetchOptions.body === "string") {
+        try {
+          parsedBody = JSON.parse(fetchOptions.body);
+        } catch {
+          parsedBody = fetchOptions.body;
+        }
+      }
+      const queued = await offlineManager.enqueueAction({
+        path,
+        method: fetchOptions.method || "POST",
+        ...(parsedBody !== undefined ? { body: parsedBody } : {}),
+        ...(fetchOptions.headers ? { headers: fetchOptions.headers as Record<string, string> } : {}),
+        category,
+      });
+      return {
+        queued: true,
+        actionId: queued.id,
+        idempotencyKey: queued.idempotencyKey,
+        message: "Action queued offline. Will sync when reconnected.",
+      } as unknown as T;
+    }
   }
 
   let effectiveToken = explicitToken && explicitToken.trim().length > 0 ? explicitToken.trim() : null;
@@ -356,6 +379,17 @@ async function request<T>(
   });
 }
 
+// Register default offline executor so reconnected queues automatically drain through request()
+offlineManager.registerDefaultExecutor(async (action) => {
+  return request(action.path, {
+    method: action.method,
+    body: action.body ? JSON.stringify(action.body) : undefined,
+    headers: action.headers,
+    idempotencyKey: action.idempotencyKey,
+    skipRetry: true,
+  });
+});
+
 // ─── Typed API methods ────────────────────────────────────────────────────────
 
 export const api = {
@@ -367,6 +401,9 @@ export const api = {
 
   put: <T>(path: string, body: unknown, token?: string) =>
     request<T>(path, { method: "PUT", body: JSON.stringify(body), ...(token ? { token } : {}) }),
+
+  patch: <T>(path: string, body: unknown, token?: string) =>
+    request<T>(path, { method: "PATCH", body: JSON.stringify(body), ...(token ? { token } : {}) }),
 
   delete: <T>(path: string, token?: string) =>
     request<T>(path, { method: "DELETE", ...(token ? { token } : {}) }),
@@ -836,6 +873,46 @@ export const userApi = {
     api.delete<{ data: { success: boolean } }>(`/user/addresses/${addressId}`, token),
   setDefaultAddress: (addressId: string, token: string) =>
     api.put<{ data: import("@zoassist/shared").SavedAddress[] }>(`/user/addresses/${addressId}/default`, {}, token),
+  updateNotificationPreferences: (
+    prefs: {
+      bookingUpdates?: boolean;
+      promotions?: boolean;
+      reminders?: boolean;
+      push?: boolean;
+      sms?: boolean;
+      whatsapp?: boolean;
+      email?: boolean;
+    },
+    token: string,
+  ) =>
+    api.put<{ data: Record<string, boolean> }>("/user/notifications/preferences", prefs, token),
+  registerDeviceToken: (payload: { token: string; platform?: "ios" | "android" | "web" }, token: string) =>
+    api.post<{ data: { success: boolean; token: string } }>("/user/device-token", payload, token),
+  removeDeviceToken: (payload: { token: string }, token: string) =>
+    api.delete<{ data: { success: boolean } }>("/user/device-token", token),
+  getNotifications: (options?: { limit?: number; skip?: number }, token?: string) => {
+    const params = new URLSearchParams();
+    if (options?.limit) params.set("limit", String(options.limit));
+    if (options?.skip) params.set("skip", String(options.skip));
+    const qs = params.toString();
+    return api.get<{
+      data: Array<{
+        id: string;
+        recipientUid: string;
+        type: string;
+        title: string;
+        body: string;
+        data?: Record<string, any>;
+        read: boolean;
+        createdAt: string;
+      }>;
+      meta: { unreadCount: number; total: number; limit: number; skip: number };
+    }>(`/user/notifications${qs ? `?${qs}` : ""}`, token);
+  },
+  markNotificationRead: (notificationId: string, token: string) =>
+    api.patch<{ data: { id: string; read: boolean } }>(`/user/notifications/${notificationId}/read`, {}, token),
+  markAllNotificationsRead: (token: string) =>
+    api.post<{ data: { updatedCount: number } }>("/user/notifications/read-all", {}, token),
 };
 
 // ─── Waitlist endpoints ───────────────────────────────────────────────────────

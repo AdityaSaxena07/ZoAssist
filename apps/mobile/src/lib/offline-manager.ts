@@ -62,11 +62,13 @@ export class OfflineManager {
   private inFlightRequests: Map<string, Promise<any>> = new Map();
   private isDraining: boolean = false;
   private authExpirationCallback: (() => void) | null = null;
+  private defaultExecutor: ((action: QueuedAction) => Promise<any>) | null = null;
   private consecutiveFailures: number = 0;
+  private initPromise: Promise<any> | null = null;
 
   constructor() {
     this.initPlatformListeners();
-    void this.rehydrateQueue();
+    this.initPromise = this.rehydrateQueue();
   }
 
   // ─── Platform Network State Listeners ─────────────────────────────────────────
@@ -167,6 +169,10 @@ export class OfflineManager {
     this.authExpirationCallback = cb;
   }
 
+  public registerDefaultExecutor(executor: (action: QueuedAction) => Promise<any>): void {
+    this.defaultExecutor = executor;
+  }
+
   // ─── Operation Safety Classifier ──────────────────────────────────────────────
 
   /**
@@ -183,27 +189,30 @@ export class OfflineManager {
 
     const normalizedPath = path.toLowerCase();
 
-    // 1. Critical Non-Retryable (Financial transactions, OTP check-in, refunds)
+    // 1. Critical Non-Retryable (Financial transactions, OTP check-in, refunds, pack purchases)
     // MUST NEVER BE QUEUED OFFLINE.
     if (
-      normalizedPath.includes("/payments/orders") ||
-      normalizedPath.includes("/payments/verify") ||
+      normalizedPath.includes("/payments") ||
       normalizedPath.includes("/refund") ||
-      normalizedPath.includes("/start-otp") ||
-      normalizedPath.includes("/end-otp") ||
+      normalizedPath.includes("/verify-otp") ||
+      normalizedPath.includes("/otp/verify") ||
       normalizedPath.includes("/checkout/confirm") ||
-      normalizedPath.includes("/bookings/confirm")
+      normalizedPath.includes("/bookings/confirm") ||
+      normalizedPath.includes("/subscriptions/packs/purchase") ||
+      normalizedPath.includes("/subscriptions/purchase")
     ) {
       return "CRITICAL_NON_RETRYABLE";
     }
 
-    // 2. Mutations requiring fresh server validation (Quotes, availability slots, coupon redemption)
+    // 2. Mutations requiring fresh server validation (New bookings, quotes, slots, coupon redemption)
     // Stale quotes or slots cannot be replayed without fresh pricing/inventory checks.
     if (
       normalizedPath.includes("/quotes") ||
       normalizedPath.includes("/availability") ||
       normalizedPath.includes("/slots") ||
-      normalizedPath.includes("/coupons/apply")
+      normalizedPath.includes("/coupons/apply") ||
+      normalizedPath.includes("/promotions/coupons/validate") ||
+      (upperMethod === "POST" && (normalizedPath === "/bookings" || normalizedPath === "/v1/bookings" || normalizedPath.endsWith("/bookings")))
     ) {
       return "REQUIRES_REVALIDATION";
     }
@@ -262,6 +271,11 @@ export class OfflineManager {
       return true;
     }
 
+    // Rate-limit throttling (429) is transient and eligible for backoff retry
+    if (error.status === 429) {
+      return true;
+    }
+
     // Server 5xx errors (500, 502, 503, 504)
     if (typeof error.status === "number" && error.status >= 500 && error.status <= 599) {
       return true;
@@ -305,8 +319,7 @@ export class OfflineManager {
     } catch {
       // Rehydration failure fallback
     }
-    this.queue = [];
-    return [];
+    return this.queue;
   }
 
   public async persistQueue(): Promise<void> {
@@ -326,6 +339,9 @@ export class OfflineManager {
     category?: OperationSafetyCategory;
     maxAttempts?: number;
   }): Promise<QueuedAction> {
+    if (this.initPromise) {
+      await this.initPromise;
+    }
     const category = action.category ?? this.classifyOperation(action.path, action.method);
 
     // CRITICAL SECURITY INVARIANT: Non-retryable financial operations CANNOT be queued offline.
@@ -380,7 +396,11 @@ export class OfflineManager {
   public async drainQueue(
     executor?: (action: QueuedAction) => Promise<any>,
   ): Promise<{ processed: number; succeeded: number; failed: number }> {
-    if (this.isDraining || this.queue.length === 0 || !this.isOnline()) {
+    if (this.initPromise) {
+      await this.initPromise;
+    }
+    const activeExecutor = executor ?? this.defaultExecutor;
+    if (this.isDraining || this.queue.length === 0 || !this.isOnline() || !activeExecutor) {
       return { processed: 0, succeeded: 0, failed: 0 };
     }
 
@@ -399,9 +419,7 @@ export class OfflineManager {
         processed += 1;
 
         try {
-          if (executor) {
-            await executor(action);
-          }
+          await activeExecutor(action);
           // Remove succeeded action from queue
           this.queue = this.queue.filter((a) => a.id !== action.id);
           await this.persistQueue();
@@ -410,9 +428,10 @@ export class OfflineManager {
           failed += 1;
           action.lastError = err?.message || "Execution error";
 
-          // If terminal 4xx client error (or max attempts exhausted), isolate to dead letter
+          // If terminal 4xx client error (excluding 429 rate limits), or max attempts exhausted:
+          const is429 = err?.status === 429;
           const isTerminal =
-            (err?.status && err.status >= 400 && err.status < 500) ||
+            (!is429 && err?.status && err.status >= 400 && err.status < 500) ||
             action.attempts >= action.maxAttempts;
 
           if (isTerminal) {
