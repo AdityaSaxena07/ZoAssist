@@ -18,6 +18,7 @@ import { signOut } from "firebase/auth";
 import { auth } from "@/lib/firebase";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { userApi, authApi } from "@/lib/api";
+import { deregisterDeviceTokenOnLogout } from "@/lib/push-notifications";
 import { useAuthStore, useCartStore, useLocationStore } from "@/store";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { BRAND, INK, MUTED, LINE, SURFACE, triggerHaptic } from "@/ui";
@@ -174,6 +175,7 @@ export default function AccountScreen() {
     } catch {}
 
     try {
+      await deregisterDeviceTokenOnLogout(firebaseToken ?? undefined).catch(() => {});
       await authApi.logout().catch(() => {});
     } catch {}
 

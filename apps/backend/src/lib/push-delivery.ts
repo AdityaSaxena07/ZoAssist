@@ -1,7 +1,7 @@
 import { getAdminMessaging, isFirebaseAdminConfigured } from "./firebase-admin.js";
 import { UserProfile } from "../models/UserProfile.js";
 import { connectMongo } from "./mongodb.js";
-import { isProduction } from "./env-validator.js";
+import { isProduction, isTestModeEnabled } from "./env-validator.js";
 
 export interface PushDeliveryPayload {
   title: string;
@@ -16,7 +16,7 @@ export interface PushDeliveryResult {
   status: "DELIVERED" | "MOCK_SENT" | "SUPPRESSED_PREFERENCE" | "NO_TOKENS" | "FAILED";
   deliveredCount: number;
   invalidTokensRemoved: number;
-  reason?: string;
+  reason?: string | undefined;
 }
 
 function maskToken(token: string): string {
@@ -145,10 +145,11 @@ export async function sendPushNotification(
     }
 
     const hasMock = !isProduction() && typeof (globalThis as any).__mockFirebaseMessaging === "function";
+    const isTestMode = !isProduction() && (process.env["NODE_ENV"] === "test" || isTestModeEnabled());
     const hasConfig = isFirebaseAdminConfigured();
 
-    if (!hasConfig && !hasMock) {
-      // Mock / Dev fallback when Firebase Admin credentials are not provisioned
+    if (!hasMock && (isTestMode || !hasConfig)) {
+      // Mock / Dev fallback when Firebase Admin credentials are not provisioned or during test suite runs
       return {
         success: true,
         status: "MOCK_SENT",
@@ -205,7 +206,7 @@ export async function sendPushNotification(
         pendingTokens = tokensToRetry;
         // Exponential backoff: 50ms, 150ms
         await new Promise((resolve) => setTimeout(resolve, attempt * 50));
-      } catch (sendErr: any) {
+      } catch {
         if (attempt >= 3) {
           break;
         }
@@ -223,14 +224,12 @@ export async function sendPushNotification(
       invalidTokensRemoved = updateResult.modifiedCount;
     }
 
-    const overallSuccess = deliveredCount > 0 || (tokens.length > 0 && badTokens.length === tokens.length);
-
     return {
       success: deliveredCount > 0,
       status: deliveredCount > 0 ? "DELIVERED" : "FAILED",
       deliveredCount,
       invalidTokensRemoved,
-      ...(deliveredCount === 0 && badTokens.length > 0 ? { reason: "ALL_TOKENS_INVALID" } : {}),
+      reason: deliveredCount === 0 && badTokens.length > 0 ? "ALL_TOKENS_INVALID" : undefined,
     };
   } catch (err: any) {
     // Fail-safe catch to ensure push failures NEVER break caller transaction

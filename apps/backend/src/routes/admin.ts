@@ -33,6 +33,7 @@ import { verifyBearerToken } from "../lib/firebase-admin.js";
 import { invalidateSessionCache } from "../middleware/auth.js";
 import { z } from "zod";
 import { enforceAdminRoutePolicy } from "./admin-route-policy.js";
+import { dispatchLifecycleNotification } from "../lib/notification-service.js";
 import {
   ADMIN_ASSIGNABLE_STATUSES,
   ADMIN_RELEASABLE_STATUSES,
@@ -2224,6 +2225,13 @@ router.post("/bookings/:bookingId/assign", requireAdminPermission("dispatch:writ
     return;
   }
 
+  dispatchLifecycleNotification({
+    type: "PARTNER_ASSIGNED",
+    recipientUid: updatedBooking.customerUid,
+    bookingId: updatedBooking.bookingId,
+    partnerName: assignedPartner.name,
+  });
+
   const assignmentId = `ASG-${bookingId}-${Date.now().toString(36).toUpperCase()}`;
   const assignment = await Assignment.findOneAndUpdate(
     { bookingId },
@@ -3846,6 +3854,14 @@ router.post(
         { bookingId },
         { $set: completed ? { status: "REFUNDED", paymentStatus: "REFUNDED" } : { status: "REFUND_PENDING" } },
       );
+      if (completed) {
+        dispatchLifecycleNotification({
+          type: "REFUND_PROCESSED",
+          recipientUid: booking.customerUid,
+          bookingId,
+          amount: claimed.amountPaise,
+        });
+      }
 
       // The refunded booking no longer has live work: close assignments and free the partner.
       const activeAsgs = await Assignment.find({ bookingId, status: { $in: ACTIVE_ASSIGNMENT_STATUSES } }).lean();

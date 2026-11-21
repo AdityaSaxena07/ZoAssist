@@ -15,6 +15,7 @@ import { Booking } from "../models/Booking.js";
 import { AuditLog } from "../models/AuditLog.js";
 import { connectMongo } from "../lib/mongodb.js";
 import { getParam } from "../lib/params.js";
+import { dispatchLifecycleNotification } from "../lib/notification-service.js";
 
 export const safetyRouter = Router();
 
@@ -155,6 +156,17 @@ safetyRouter.post("/incident", async (req: Request, res: Response): Promise<void
     }).catch(() => {
       // Non-blocking
     });
+
+    if (reporterUid) {
+      dispatchLifecycleNotification({
+        type: "SAFETY_ALERT",
+        recipientUid: reporterUid,
+        bookingId: payload.bookingId ?? undefined,
+        customTitle: "Emergency SOS Alert Recorded",
+        customBody: `Emergency incident ${incidentId} has been logged. Our safety operations team has been notified.`,
+        data: { incidentId },
+      });
+    }
 
     res.status(201).json({
       success: true,

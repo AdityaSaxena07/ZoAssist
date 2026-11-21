@@ -20,6 +20,7 @@ import {
 import { requireAuth, requireRole, type AuthRequest } from "../middleware/auth.js";
 import { autoAssignPartner } from "../services/partner-assignment.js";
 import { isProduction, isTestModeEnabled } from "../lib/env-validator.js";
+import { dispatchLifecycleNotification } from "../lib/notification-service.js";
 
 const router = Router();
 
@@ -152,6 +153,14 @@ router.post("/verify", requireAuth, async (req: AuthRequest, res: Response): Pro
         },
         { returnDocument: "after" },
       );
+      if (updated) {
+        dispatchLifecycleNotification({
+          type: "BOOKING_CONFIRMED",
+          recipientUid: updated.customerUid,
+          bookingId: updated.bookingId,
+          serviceName: updated.items?.[0]?.serviceName,
+        });
+      }
       const freshBooking = updated || (await Booking.findOne({ bookingId: booking.bookingId }));
       if (
         freshBooking &&
@@ -212,6 +221,12 @@ router.post("/verify", requireAuth, async (req: AuthRequest, res: Response): Pro
   }
 
   await autoAssignPartner(booking.bookingId).catch(() => {});
+  dispatchLifecycleNotification({
+    type: "BOOKING_CONFIRMED",
+    recipientUid: updatedBooking.customerUid,
+    bookingId: updatedBooking.bookingId,
+    serviceName: updatedBooking.items?.[0]?.serviceName,
+  });
   res.json({ data: { bookingId: updatedBooking.bookingId, status: updatedBooking.status } });
 });
 
@@ -262,6 +277,12 @@ router.post("/orders", requireAuth, async (req: AuthRequest, res: Response): Pro
     booking.waivedAmountPaise = booking.totalPaise;
     await booking.save();
     await autoAssignPartner(booking.bookingId).catch(() => {});
+    dispatchLifecycleNotification({
+      type: "BOOKING_CONFIRMED",
+      recipientUid: booking.customerUid,
+      bookingId: booking.bookingId,
+      serviceName: booking.items?.[0]?.serviceName,
+    });
     res.json({
       data: {
         orderId: "test_order",
@@ -464,6 +485,12 @@ router.post("/webhook", async (req: Request, res: Response): Promise<void> => {
           },
         );
         await autoAssignPartner(payment.bookingId).catch(() => {});
+        dispatchLifecycleNotification({
+          type: "BOOKING_CONFIRMED",
+          recipientUid: targetBooking.customerUid,
+          bookingId: targetBooking.bookingId,
+          serviceName: targetBooking.items?.[0]?.serviceName,
+        });
       }
     }
 
@@ -547,7 +574,7 @@ router.post("/webhook", async (req: Request, res: Response): Promise<void> => {
       await payment.save();
 
       // Update booking status and paymentStatus to REFUNDED
-      await Booking.findOneAndUpdate(
+      const refundedBooking = await Booking.findOneAndUpdate(
         { bookingId: payment.bookingId },
         {
           $set: {
@@ -555,7 +582,16 @@ router.post("/webhook", async (req: Request, res: Response): Promise<void> => {
             paymentStatus: "REFUNDED",
           },
         },
+        { returnDocument: "after" },
       );
+      if (refundedBooking) {
+        dispatchLifecycleNotification({
+          type: "REFUND_PROCESSED",
+          recipientUid: refundedBooking.customerUid,
+          bookingId: refundedBooking.bookingId,
+          amount: payment.refundAmountPaise || payment.amountPaise,
+        });
+      }
     }
     res.json({ received: true, status: "REFUNDED" });
     return;
@@ -637,6 +673,12 @@ router.post("/reconcile/:bookingId", requireAuth, async (req: AuthRequest, res: 
           await payment.save();
         }
         await autoAssignPartner(booking.bookingId).catch(() => {});
+        dispatchLifecycleNotification({
+          type: "BOOKING_CONFIRMED",
+          recipientUid: updatedBooking.customerUid,
+          bookingId: updatedBooking.bookingId,
+          serviceName: updatedBooking.items?.[0]?.serviceName,
+        });
         res.json({
           reconciled: true,
           status: "CONFIRMED",
@@ -716,6 +758,12 @@ router.post("/reconcile/:bookingId", requireAuth, async (req: AuthRequest, res: 
       }
 
       await autoAssignPartner(booking.bookingId).catch(() => {});
+      dispatchLifecycleNotification({
+        type: "BOOKING_CONFIRMED",
+        recipientUid: updatedBooking.customerUid,
+        bookingId: updatedBooking.bookingId,
+        serviceName: updatedBooking.items?.[0]?.serviceName,
+      });
 
       res.json({
         reconciled: true,

@@ -25,6 +25,7 @@ import { getParam } from "../lib/params.js";
 import { addMinutesToTimeString, calculateExtensionPricing, checkPartnerAvailability } from "./bookings.js";
 import { reassignBooking, sweepExpiredOffers } from "../services/partner-assignment.js";
 import { partnerReviewStats } from "../services/partner-metrics.js";
+import { dispatchLifecycleNotification } from "../lib/notification-service.js";
 
 const router = Router();
 
@@ -1253,6 +1254,13 @@ router.post("/jobs/:bookingId/accept", requirePartnerAuth, async (req: AuthReque
       return;
     }
 
+    dispatchLifecycleNotification({
+      type: "PARTNER_ASSIGNED",
+      recipientUid: confirmed.customerUid,
+      bookingId: confirmed.bookingId,
+      partnerName: partner.fullName,
+    });
+
     res.json({
       data: {
         bookingId,
@@ -1463,10 +1471,20 @@ async function handleVerifyOtp(req: AuthRequest, res: Response): Promise<void> {
     }
 
     if (type === "START") {
+      dispatchLifecycleNotification({
+        type: "JOB_STARTED",
+        recipientUid: transitioned.customerUid,
+        bookingId: transitioned.bookingId,
+      });
       res.json({ success: true, newStatus: "IN_PROGRESS", startedAt: stamp.toISOString(), serverNow: new Date().toISOString() });
       return;
     }
 
+    dispatchLifecycleNotification({
+      type: "JOB_COMPLETED",
+      recipientUid: transitioned.customerUid,
+      bookingId: transitioned.bookingId,
+    });
     await LocationSession.updateMany({ bookingId, partnerUid }, { $set: { status: "STOPPED" } }).catch(() => {});
     res.json({ success: true, newStatus: "COMPLETED", completedAt: stamp.toISOString() });
     return;
@@ -1549,6 +1567,23 @@ router.post("/jobs/:bookingId/status", requirePartnerAuth, async (req: AuthReque
     if (!moved) {
       res.status(409).json({ error: `This job can no longer be marked ${status} (booking is ${booking.status}).`, code: "BOOKING_NOT_ACTIVE" });
       return;
+    }
+
+    if (status === "EN_ROUTE") {
+      dispatchLifecycleNotification({
+        type: "PARTNER_EN_ROUTE",
+        recipientUid: moved.customerUid,
+        bookingId: moved.bookingId,
+        partnerName: moved.assignedPartner?.name || undefined,
+      });
+    } else if (status === "ARRIVED") {
+      dispatchLifecycleNotification({
+        type: "PARTNER_ARRIVED",
+        recipientUid: moved.customerUid,
+        bookingId: moved.bookingId,
+        startOtp: moved.startOtp || undefined,
+        partnerName: moved.assignedPartner?.name || undefined,
+      });
     }
 
     await Assignment.updateOne(

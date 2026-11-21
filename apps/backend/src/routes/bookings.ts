@@ -18,6 +18,7 @@ import { PoolCommitment } from "../models/DemandPool.js";
 import { Assignment } from "../models/Assignment.js";
 import { recordCouponRedemption, revertCouponRedemption } from "../services/coupon-engine.js";
 import { syncPartnerReviewMetrics } from "../services/partner-metrics.js";
+import { dispatchLifecycleNotification } from "../lib/notification-service.js";
 
 const router = Router();
 
@@ -754,6 +755,12 @@ router.post("/", requireAuth, async (req: AuthRequest, res: Response): Promise<v
     // Auto-assign verified specialist using concentric distance expansion only if payment is confirmed
     if (booking.status === "CONFIRMED") {
       await autoAssignPartner(booking.bookingId).catch(() => {});
+      dispatchLifecycleNotification({
+        type: "BOOKING_CONFIRMED",
+        recipientUid: booking.customerUid,
+        bookingId: booking.bookingId,
+        serviceName: booking.items?.[0]?.serviceName,
+      });
     }
   } catch (err) {
     await AvailabilitySlot.findByIdAndUpdate(body.availabilitySlotId, { $inc: { bookedCount: -1 } });
@@ -807,6 +814,11 @@ router.post("/:bookingId/cancel", requireAuth, async (req: AuthRequest, res: Res
     (booking as any).isPassRestored = true;
   }
   await booking.save();
+  dispatchLifecycleNotification({
+    type: "BOOKING_CANCELLED",
+    recipientUid: booking.customerUid,
+    bookingId: booking.bookingId,
+  });
 
   // Cancel any active assignment so the specialist is freed
   const cancelledAssignments = await Assignment.find({

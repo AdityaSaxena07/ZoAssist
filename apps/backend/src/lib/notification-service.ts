@@ -6,15 +6,15 @@ import type { InAppNotificationType } from "@zoassist/shared";
 export interface LifecycleNotificationParams {
   type: InAppNotificationType;
   recipientUid: string;
-  bookingId?: string;
-  serviceName?: string;
-  partnerName?: string;
-  startOtp?: string;
-  amount?: number;
-  customTitle?: string;
-  customBody?: string;
-  data?: Record<string, unknown>;
-  idSuffix?: string;
+  bookingId?: string | undefined;
+  serviceName?: string | undefined;
+  partnerName?: string | undefined;
+  startOtp?: string | undefined;
+  amount?: number | undefined;
+  customTitle?: string | undefined;
+  customBody?: string | undefined;
+  data?: Record<string, unknown> | undefined;
+  idSuffix?: string | undefined;
 }
 
 export function buildNotificationContent(params: LifecycleNotificationParams): {
