@@ -56,6 +56,30 @@ export function calculateRoadEtaMinutes(distanceKm: number): number {
  */
 export const SETTLED_PAYMENT_STATUSES = ["PAID", "PASS_COVERED", "WAIVED"] as const;
 
+export const HOUSEKEEPING_SERVICES = new Set([
+  "general-housekeeping",
+  "housekeeping",
+  "housekeeping-basic",
+  "cleaning",
+  "cleaning-regular",
+  "deep-cleaning",
+  "utensil-washing",
+  "floor-cleaning",
+  "living-room-dusting",
+  "routine-kitchen-cleanup",
+  "routine-bathroom-cleaning",
+]);
+
+export const COOKING_SERVICES = new Set([
+  "home-cook-service",
+  "cooking",
+  "cook",
+  "north-indian",
+  "south-indian",
+  "dal-tadka",
+  "paratha-specialist",
+]);
+
 const DISPATCHABLE_BOOKING_STATUSES: readonly string[] = ["PENDING_PAYMENT", "CONFIRMED", "PARTNER_ASSIGNED", "ASSIGNMENT_FAILED"];
 
 export function isPaymentSettled(paymentStatus: unknown): boolean {
@@ -247,28 +271,57 @@ export async function autoAssignPartner(
     if (busySet.has(p.uid)) return false;
 
     // Check service compatibility
-    const partnerServices = [
-      p.primaryService,
-      ...(Array.isArray(p.skills) ? p.skills : []),
-    ];
+    const partnerServices = new Set(
+      [
+        p.primaryService,
+        ...(Array.isArray(p.skills) ? p.skills : []),
+      ]
+        .filter(Boolean)
+        .map((s: string) => s.toLowerCase().trim()),
+    );
 
     const canServe =
       requiredServiceSlugs.length === 0 ||
-      requiredServiceSlugs.some((reqSlug: string) =>
-        partnerServices.some(
-          (ps) => ps === reqSlug || ps === "general-housekeeping" || reqSlug === "general-housekeeping",
-        ),
-      );
+      requiredServiceSlugs.every((reqSlug: string) => {
+        const normReq = String(reqSlug).toLowerCase().trim();
+        if (partnerServices.has(normReq)) return true;
+
+        // Housekeeping sub-services matching:
+        // A specialist with "general-housekeeping", "cleaning", or "cleaning-regular"
+        // can perform standard housekeeping & residential cleaning tasks.
+        if (
+          (partnerServices.has("general-housekeeping") ||
+            partnerServices.has("cleaning") ||
+            partnerServices.has("cleaning-regular")) &&
+          HOUSEKEEPING_SERVICES.has(normReq)
+        ) {
+          return true;
+        }
+
+        // Cooking sub-services matching:
+        // A specialist with "home-cook-service" or "cooking" can perform culinary tasks.
+        if (
+          (partnerServices.has("home-cook-service") || partnerServices.has("cooking")) &&
+          COOKING_SERVICES.has(normReq)
+        ) {
+          return true;
+        }
+
+        return false;
+      });
 
     return canServe;
   });
 
-  // If none match specific skill, relax to all approved non-busy partners
-  const pool = candidatePartners.length > 0 ? candidatePartners : approvedPartners.filter((p: any) => !busySet.has(p.uid));
-
-  if (pool.length === 0) {
-    return { success: false, reason: "No eligible approved partners available for dispatch." };
+  // Strict skill matching: Never relax to unqualified partners (prevents cooks getting cleaning or cleaners getting cooking)
+  if (candidatePartners.length === 0) {
+    return {
+      success: false,
+      reason: "No eligible approved partners with matching skills available for dispatch.",
+    };
   }
+
+  const pool = candidatePartners;
 
   // Compute distance and evaluate location staleness for each candidate
   const scoredCandidates = pool.map((p: any) => {
@@ -300,7 +353,8 @@ export async function autoAssignPartner(
 
   // Sort candidate comparator:
   // 1. Fresh location over stale location (freshness priority)
-  // 2. Rating descending (nulls treated as unranked 0) when difference is significant (> 0.1)
+  // 2. Rating descending (unrated specialists receive a fair baseline of 4.85 to avoid cold-start starvation)
+  //    when difference is significant (> 0.1)
   // 3. Workload rotation & fairness: lower completed jobs gets priority
   // 4. Proximity / Road ETA ascending
   const compareCandidates = (
@@ -310,7 +364,9 @@ export async function autoAssignPartner(
     if (a.isLocationFresh !== b.isLocationFresh) {
       return a.isLocationFresh ? -1 : 1;
     }
-    const ratingDiff = (b.rating ?? 0) - (a.rating ?? 0);
+    const ratingA = a.rating != null ? a.rating : 4.85;
+    const ratingB = b.rating != null ? b.rating : 4.85;
+    const ratingDiff = ratingB - ratingA;
     if (Math.abs(ratingDiff) > 0.1) {
       return ratingDiff;
     }

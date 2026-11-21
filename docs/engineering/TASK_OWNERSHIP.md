@@ -369,3 +369,32 @@ One writer per area. Subagents edit only their listed files, do **not** commit, 
   - Monorepo TypeScript: 0 errors across backend, mobile, and shared workspaces (`npm run typecheck`).
 - **Independent Review:**
   - Subagent Agent 5 (Independent Reviewer, conversationId `91b9a4f6-8d86-46e9-aa81-e42261b79243`) issued formal **FINAL VERDICT: APPROVE**.
+
+
+---
+
+## 16. Active Task Assignment: TSK-DISPATCH-SKILLS-FAIRNESS-001 (Stage 55)
+- **Task ID:** `TSK-DISPATCH-SKILLS-FAIRNESS-001` (Stage 55 / CDE-004)
+- **Primary Owner:** Chief Orchestrator (Agent 1)
+- **Reviewer:** Subagent Agent 5 (Independent Reviewer, conversationId `91b9a4f6-8d86-46e9-aa81-e42261b79243`)
+- **Scope & Objectives:**
+  - Eliminate unqualified dispatch relaxation when `candidatePartners.length === 0` (fail closed with HTTP 404/409 equivalent or `{ success: false, reason: "No eligible approved partners with matching skills available for dispatch." }`).
+  - Enforce explicit service taxonomies (`HOUSEKEEPING_SERVICES`, `COOKING_SERVICES`) and cross-domain skill boundaries via `requiredServiceSlugs.every(...)`. Housekeepers cannot cook, cooks cannot clean, and unrelated services cannot cross-match.
+  - Eliminate cold-start partner starvation: assign newly verified unrated specialists (`rating: null`) a fair baseline of 4.85 instead of coercing to 0 stars.
+  - Enable workload rotation against established 4.9 specialists (`|4.9 - 4.85| = 0.05 <= 0.1`) so 0-job newcomers receive initial bookings.
+  - Maintain priority for top-tier 5.0 specialists (`|5.0 - 4.85| = 0.15 > 0.1`) and deprioritize sub-4.75 performers.
+- **Status:** COMPLETED & VERIFIED
+- **Deliverables:**
+  1. `apps/backend/src/services/partner-assignment.ts`: Added `HOUSEKEEPING_SERVICES` and `COOKING_SERVICES` sets, strict `.every(...)` skill matching, fail-closed skill gate, and 4.85 baseline rating in `compareCandidates`.
+  2. `apps/backend/src/tests/dispatch-skills-fairness-starvation.test.ts`: 8 adversarial integration tests covering cold-start starvation win, poor-performance deprioritization, 5.0 top-tier priority, strict cook booking failure with cleaners online, housekeeping sub-service matching, cook-only matching, cook excluded from cleaning, and multi-service composite coverage.
+- **Verification Evidence:**
+  - `src/tests/dispatch-skills-fairness-starvation.test.ts`: 8/8 PASS.
+  - `src/tests/geospatial-and-ranking-validation.test.ts`: 9/9 PASS.
+  - `src/tests/instant-dispatch-engine.test.ts`: 6/6 PASS.
+  - `src/tests/dispatch-concurrency-and-races.test.ts`: 10/10 PASS.
+  - Full Backend Test Suite: 71/71 test files PASS, 869/869 tests PASS (100%).
+  - Full Mobile Test Suite: 50/50 test suites PASS, 433/433 tests PASS (100%).
+  - Monorepo Total: 1,302/1,302 tests PASS across backend and mobile.
+  - Monorepo TypeScript: 0 errors across backend, mobile, and shared workspaces (`npm run typecheck`).
+- **Independent Review:**
+  - Subagent Agent 5 (Independent Reviewer, conversationId `91b9a4f6-8d86-46e9-aa81-e42261b79243`) issued formal **FINAL VERDICT: APPROVE**.
