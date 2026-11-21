@@ -195,6 +195,33 @@ describe("CDE-001 · earnings & payout integrity", () => {
       expect(await PartnerPayout.countDocuments({ partnerUid: P })).toBe(1);
     });
 
+    const item = (b: any, payoutId: string) => ({ bookingId: b.bookingId, payoutId, partnerUid: P, baseFarePaise: 16000, extensionsFarePaise: 0, incentivesPaise: 0, deductionsPaise: 160, netEarningsPaise: net20000, completedAt: b.completedAt });
+
+    it("a payout written with a partial membership (two claimers of one id) absorbs its late items", async () => {
+      const [b1, b2] = [bookingDoc(), bookingDoc()];
+      await Booking.insertMany([b1, b2]);
+      await PayoutLineItem.insertMany([item(b1, "PO-PEI-SAME"), item(b2, "PO-PEI-SAME")]);
+      await PartnerPayout.create({ payoutId: "PO-PEI-SAME", partnerUid: P, periodStart: new Date(), periodEnd: new Date(), grossEarningsPaise: 16000, netPayoutPaise: net20000, completedJobsCount: 1, bookingIds: [b1.bookingId], status: "PENDING" });
+      await generatePartnerPayouts({ partnerUids: [P, P2] });
+      const p = await PartnerPayout.findOne({ payoutId: "PO-PEI-SAME" }).lean();
+      expect(p?.bookingIds).toEqual([b1.bookingId, b2.bookingId].sort());
+      expect(p?.netPayoutPaise).toBe(2 * net20000);
+      expect(await PartnerPayout.countDocuments({ partnerUid: P })).toBe(1);
+    });
+
+    it("a straggler claimed after its payout was paid is re-homed, never altering the paid payout", async () => {
+      const [b1, b2] = [bookingDoc(), bookingDoc()];
+      await Booking.insertMany([b1, b2]);
+      await PayoutLineItem.insertMany([item(b1, "PO-PEI-PAID"), item(b2, "PO-PEI-PAID")]);
+      await PartnerPayout.create({ payoutId: "PO-PEI-PAID", partnerUid: P, periodStart: new Date(), periodEnd: new Date(), grossEarningsPaise: 16000, netPayoutPaise: net20000, completedJobsCount: 1, bookingIds: [b1.bookingId], status: "PAID", utr: "UTRPEI1", paidAt: new Date() });
+      const r = await generatePartnerPayouts({ partnerUids: [P, P2] });
+      const paid = await PartnerPayout.findOne({ payoutId: "PO-PEI-PAID" }).lean();
+      expect(paid).toMatchObject({ status: "PAID", bookingIds: [b1.bookingId], netPayoutPaise: net20000 });
+      const fresh = r.generated.find((x) => x.partnerUid === P);
+      expect(fresh?.bookingIds).toEqual([b2.bookingId]);
+      expect((await PayoutLineItem.findOne({ bookingId: b2.bookingId }).lean())?.payoutId).toBe(fresh?.payoutId);
+    });
+
     it("respects older payouts without line items and reports legacy double payments", async () => {
       const [b1, b2] = [bookingDoc(), bookingDoc()];
       await Booking.insertMany([b1, b2]);

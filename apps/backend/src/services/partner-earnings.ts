@@ -319,37 +319,74 @@ async function claimLineItems(docs: any[]): Promise<number> {
   }
 }
 
-/** Creates the payout document from its claimed line items (idempotent; safe to re-run after a crash). */
-export async function finalizePayout(payoutId: string): Promise<{ payout: any; created: boolean } | null> {
+function totalsFromItems(items: any[]) {
+  const sum = (k: string) => items.reduce((n, i: any) => n + Number(i[k] || 0), 0);
+  const dates = items.map((i: any) => (i.completedAt ? new Date(i.completedAt) : new Date(i.createdAt))).sort((a, b) => a.getTime() - b.getTime());
+  return {
+    periodStart: dates[0]!,
+    periodEnd: dates[dates.length - 1]!,
+    grossEarningsPaise: sum("baseFarePaise") + sum("extensionsFarePaise"),
+    incentivesPaise: sum("incentivesPaise"),
+    deductionsPaise: sum("deductionsPaise"),
+    netPayoutPaise: sum("netEarningsPaise"),
+    completedJobsCount: items.length,
+    bookingIds: items.map((i: any) => i.bookingId).sort(),
+  };
+}
+
+/**
+ * Creates (or reconciles) the payout document for its claimed line items. Idempotent; safe after a
+ * crash and under concurrent runs. Two runs that derive the SAME payoutId can each claim part of
+ * its bookings; whichever finalizes first may see only its own part. So an existing payout is
+ * reconciled: a still-PENDING payout absorbs late items (compare-and-set on its current
+ * membership); items claimed after the payout moved past PENDING are re-homed into a new payout.
+ * Invariant: every line item ends up in exactly one payout whose totals equal its items.
+ */
+export async function finalizePayout(payoutId: string, depth = 0): Promise<{ payout: any; created: boolean } | null> {
   const items = await PayoutLineItem.find({ payoutId }).lean();
   if (!items.length) return null;
-  const existing = await PartnerPayout.findOne({ payoutId }).lean();
-  if (existing) return { payout: existing, created: false };
+  const existing: any = await PartnerPayout.findOne({ payoutId }).lean();
   const partnerUid = items[0]!.partnerUid;
-  const sum = (k: keyof (typeof items)[number]) => items.reduce((n, i: any) => n + Number(i[k] || 0), 0);
-  const dates = items.map((i: any) => (i.completedAt ? new Date(i.completedAt) : new Date(i.createdAt))).sort((a, b) => a.getTime() - b.getTime());
-  const kyc = await PartnerKyc.findOne({ partnerUid }).lean();
-  try {
-    const payout = await PartnerPayout.create({
-      payoutId,
-      partnerUid,
-      periodStart: dates[0]!,
-      periodEnd: dates[dates.length - 1]!,
-      grossEarningsPaise: sum("baseFarePaise") + sum("extensionsFarePaise"),
-      incentivesPaise: sum("incentivesPaise"),
-      deductionsPaise: sum("deductionsPaise"),
-      netPayoutPaise: sum("netEarningsPaise"),
-      completedJobsCount: items.length,
-      bookingIds: items.map((i) => i.bookingId).sort(),
-      status: "PENDING",
-      bankAccountMasked: (kyc as any)?.bankAccount?.maskedAccountNumber || null,
-      ifscCode: (kyc as any)?.bankAccount?.ifscCode || null,
-    });
-    return { payout: payout.toObject(), created: true };
-  } catch (err: any) {
-    if (err?.code === 11000) return { payout: await PartnerPayout.findOne({ payoutId }).lean(), created: false };
-    throw err;
+
+  if (!existing) {
+    const kyc = await PartnerKyc.findOne({ partnerUid }).lean();
+    try {
+      const payout = await PartnerPayout.create({
+        payoutId,
+        partnerUid,
+        ...totalsFromItems(items),
+        status: "PENDING",
+        bankAccountMasked: (kyc as any)?.bankAccount?.maskedAccountNumber || null,
+        ifscCode: (kyc as any)?.bankAccount?.ifscCode || null,
+      });
+      return { payout: payout.toObject(), created: true };
+    } catch (err: any) {
+      if (err?.code !== 11000 || depth > 3) throw err;
+      return finalizePayout(payoutId, depth + 1); // lost the create race: reconcile instead
+    }
   }
+
+  const inPayout = new Set<string>(existing.bookingIds || []);
+  const late = items.filter((i) => !inPayout.has(i.bookingId));
+  if (!late.length) return { payout: existing, created: false };
+
+  if (existing.status === "PENDING") {
+    const updated = await PartnerPayout.findOneAndUpdate(
+      { payoutId, status: "PENDING", bookingIds: existing.bookingIds },
+      { $set: totalsFromItems(items) },
+      { returnDocument: "after" },
+    ).lean();
+    if (updated) return { payout: updated, created: false };
+    if (depth > 3) throw new Error(`Payout ${payoutId} membership is contended; retry generation.`);
+    return finalizePayout(payoutId, depth + 1); // membership or status changed underneath: re-read
+  }
+
+  // Already processing/paid: never alter it. Move the stragglers into their own new payout.
+  const lateIds = late.map((i) => i.bookingId).sort();
+  const newId = `PO-${createHash("sha256").update(`${partnerUid}|late|${payoutId}|${lateIds.join(",")}`).digest("hex").slice(0, 12).toUpperCase()}`;
+  await PayoutLineItem.updateMany({ payoutId, bookingId: { $in: lateIds } }, { $set: { payoutId: newId } });
+  const moved = await finalizePayout(newId, depth + 1);
+  return moved ? { payout: moved.payout, created: moved.created } : { payout: existing, created: false };
 }
 
 export interface PayoutGenerationResult {
@@ -393,14 +430,14 @@ export async function generatePartnerPayouts(opts: { partnerUids?: string[] } = 
 
   // 2. Crash recovery: line items claimed by a run that died before writing its payout.
   const claimedPayoutIds = await PayoutLineItem.distinct("payoutId", scope);
-  const existingPayoutIds = new Set((await PartnerPayout.find({ payoutId: { $in: claimedPayoutIds } }, { payoutId: 1 }).lean()).map((p) => p.payoutId));
   const recoveredPayoutIds: string[] = [];
   const generated: any[] = [];
   for (const pid of claimedPayoutIds) {
-    if (existingPayoutIds.has(pid)) continue;
+    // Every claimed payoutId is reconciled, not only missing ones: a payout written with a
+    // partial membership (concurrent claimers of the same id) is completed here.
     const r = await finalizePayout(pid);
     if (r?.created) {
-      recoveredPayoutIds.push(pid);
+      recoveredPayoutIds.push(r.payout.payoutId);
       generated.push(r.payout);
     }
   }
