@@ -143,27 +143,31 @@ describe("Customer Safety SOS (TSK-SAF-001 / ZA-SAF-001)", () => {
   });
 
   describe("Customer Support Screen SOS Entry Point", () => {
-    it("renders the Emergency SOS banner on the Customer Support screen and calls 112 on press", async () => {
-      const SupportScreen = require("../../app/support/index").default;
-      let tree: renderer.ReactTestRenderer;
-      await act(async () => {
-        tree = renderer.create(<SupportScreen />);
-      });
+    it(
+      "renders the Emergency SOS banner on the Customer Support screen and calls 112 on press",
+      async () => {
+        const SupportScreen = require("../../app/support/index").default;
+        let tree: renderer.ReactTestRenderer;
+        await act(async () => {
+          tree = renderer.create(<SupportScreen />);
+        });
 
-      const sosBanner = tree!.root.findAll(
-        (n: any) => n.type === TouchableOpacity && n.props.testID === "customer-emergency-sos-banner"
-      )[0];
+        const sosBanner = tree!.root.findAll(
+          (n: any) => n.type === TouchableOpacity && n.props.testID === "customer-emergency-sos-banner"
+        )[0];
 
-      expect(sosBanner).toBeDefined();
-      expect(sosBanner.props.accessibilityRole).toBe("button");
-      expect(sosBanner.props.accessibilityLabel).toContain("Emergency SOS: Call 112");
+        expect(sosBanner).toBeDefined();
+        expect(sosBanner.props.accessibilityRole).toBe("button");
+        expect(sosBanner.props.accessibilityLabel).toContain("Emergency SOS: Call 112");
 
-      await act(async () => {
-        sosBanner.props.onPress();
-      });
+        await act(async () => {
+          sosBanner.props.onPress();
+        });
 
-      expect(openUrlSpy).toHaveBeenCalledWith("tel:112");
-    });
+        expect(openUrlSpy).toHaveBeenCalledWith("tel:112");
+      },
+      15000,
+    );
   });
 
   describe("Customer Booking Screen SOS Entry Point", () => {

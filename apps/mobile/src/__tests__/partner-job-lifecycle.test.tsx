@@ -262,6 +262,16 @@ describe("Worker job lifecycle (trip → OTP → extension → completion)", () 
     expect(hasButton(tree, "Open Turn-by-Turn GPS Maps")).toBe(false);
   });
 
+  it("a job the server no longer assigns is never shown as successfully completed", async () => {
+    // Found in the browser check: the ended banner rendered alongside the success card.
+    mockStore.activeJob = job("COMPLETED");
+    mockGetJobDetails.mockRejectedValue(apiError("Forbidden: You are not assigned to this job.", 403));
+    const tree = await render();
+    expect(byTestId(tree, "job-ended-banner").length).toBeGreaterThan(0);
+    expect(texts(tree)).not.toContain("Job Completed Successfully!");
+    expect(texts(tree)).not.toContain("Doorstep details visible");
+  });
+
   it("cancelled mid-trip: a 404 on arrival withdraws every action", async () => {
     mockStore.activeJob = job("EN_ROUTE");
     mockGetJobDetails.mockResolvedValue(details("PARTNER_EN_ROUTE", "EN_ROUTE"));

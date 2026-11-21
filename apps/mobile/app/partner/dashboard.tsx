@@ -497,6 +497,48 @@ export default function PartnerDashboardScreen() {
           </View>
 
           {/* Alerts from operations */}
+          {!isApproved && alerts.length === 0 && (
+            <TouchableOpacity
+              style={[
+                styles.alertNoticeCard,
+                verificationStatus === "SUBMITTED" || verificationStatus === "UNDER_REVIEW"
+                  ? styles.alertInfo
+                  : styles.alertWarning,
+              ]}
+              onPress={() => router.push("/partner/documents" as any)}
+              activeOpacity={0.8}
+              accessibilityRole="button"
+              testID="partner-kyc-banner"
+            >
+              <Ionicons
+                name={
+                  verificationStatus === "SUBMITTED" || verificationStatus === "UNDER_REVIEW"
+                    ? "time-outline"
+                    : "alert-circle-outline"
+                }
+                size={18}
+                color={
+                  verificationStatus === "SUBMITTED" || verificationStatus === "UNDER_REVIEW"
+                    ? BRAND
+                    : "#D97706"
+                }
+              />
+              <View style={{ flex: 1 }}>
+                <Text style={styles.alertNoticeTitle}>
+                  {verificationStatus === "SUBMITTED" || verificationStatus === "UNDER_REVIEW"
+                    ? "KYC Review In Progress"
+                    : "Identity Verification Required"}
+                </Text>
+                <Text style={styles.alertNoticeMessage}>
+                  {verificationStatus === "SUBMITTED" || verificationStatus === "UNDER_REVIEW"
+                    ? "ZoAssist operations is reviewing your documents. Dispatch will activate upon approval."
+                    : "Submit government ID proofs to unlock customer dispatch shifts."}
+                </Text>
+              </View>
+              <Ionicons name="chevron-forward" size={16} color={MUTED} />
+            </TouchableOpacity>
+          )}
+
           {alerts.map((alert: any) => (
             <TouchableOpacity
               key={alert.code}

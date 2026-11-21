@@ -139,7 +139,7 @@ describe("Partner KYC Documents — Validation & Helpers", () => {
       "test-partner-jwt-token",
     );
     expect(res).toHaveLength(1);
-    expect(res[0].verificationStatus).toBe("PENDING_VERIFICATION");
+    expect(res[0]?.verificationStatus).toBe("PENDING_VERIFICATION");
   });
 
   it("finalizes KYC application via /partner/kyc/submit", async () => {

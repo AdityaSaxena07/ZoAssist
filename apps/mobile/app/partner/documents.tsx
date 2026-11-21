@@ -140,10 +140,11 @@ export default function PartnerDocumentsScreen() {
     setDocError(null);
     setDocSuccess(null);
 
+    const trimmedUrl = docUrl.trim();
     const form: KycDocumentForm = {
       documentType: selectedType,
       documentNumber: docNumber,
-      documentUrl: docUrl.trim() || undefined,
+      ...(trimmedUrl ? { documentUrl: trimmedUrl } : {}),
     };
 
     const validationErrors = validateDocumentForm(form);
@@ -200,8 +201,11 @@ export default function PartnerDocumentsScreen() {
           return;
         }
         setFinalizeError(err.message || "Cannot submit KYC application.");
-        if (err.data?.missing && Array.isArray(err.data.missing)) {
-          setMissingReqs(err.data.missing);
+        const missing = Array.isArray(err.data?.missing)
+          ? (err.data.missing as string[])
+          : [];
+        if (missing.length > 0) {
+          setMissingReqs(missing);
         }
       } else {
         setFinalizeError("Failed to submit application. Check your connection.");
@@ -712,6 +716,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 4,
     borderRadius: 8,
+  },
+  badgeText: {
+    fontSize: 10,
+    fontFamily: "Inter_700Bold",
   },
   badgeVerified: {
     backgroundColor: "#ECFDF5",

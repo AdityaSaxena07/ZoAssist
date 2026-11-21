@@ -77,7 +77,7 @@ export type KycDocumentType = "AADHAAR" | "PAN" | "DRIVING_LICENSE" | "POLICE_VE
 export interface KycDocumentForm {
   documentType: KycDocumentType;
   documentNumber: string;
-  documentUrl?: string;
+  documentUrl?: string | undefined;
 }
 
 export type KycDocumentErrors = Partial<Record<keyof KycDocumentForm, string>>;
@@ -85,11 +85,11 @@ export type KycDocumentErrors = Partial<Record<keyof KycDocumentForm, string>>;
 export interface SubmittedKycDocument {
   documentType: KycDocumentType;
   documentNumber: string;
-  documentUrl?: string;
+  documentUrl?: string | undefined;
   verificationStatus: "PENDING_VERIFICATION" | "VERIFIED" | "REJECTED";
-  rejectionReason?: string | null;
-  submittedAt?: string;
-  verifiedAt?: string | null;
+  rejectionReason?: string | null | undefined;
+  submittedAt?: string | undefined;
+  verifiedAt?: string | null | undefined;
 }
 
 export interface FinalizeKycResult {

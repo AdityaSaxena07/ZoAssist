@@ -37,6 +37,7 @@ import {
   type JobErrorOutcome,
   type JobStep,
 } from "@/lib/partner-lifecycle";
+import { partnerTrackingService } from "@/lib/partner-tracking";
 import {
   BRAND,
   BRAND_DARK,
@@ -205,6 +206,19 @@ export default function ActiveJobScreen() {
   }, [activeJob?.status]);
   const elapsedSeconds = elapsedServiceSeconds(startedAtMs, nowMs + clockOffsetMs);
 
+  // Live GPS tracking: starts when EN_ROUTE, stops on arrival, cancellation, or unmount
+  useEffect(() => {
+    if (activeJob?.status === "EN_ROUTE" && bookingId) {
+      void partnerTrackingService.startTracking(bookingId, partnerToken);
+    } else {
+      partnerTrackingService.stopTracking("STATUS_NOT_EN_ROUTE");
+    }
+
+    return () => {
+      partnerTrackingService.stopTracking("UNMOUNT");
+    };
+  }, [activeJob?.status, bookingId, partnerToken]);
+
   if (!activeJob) return null;
 
   const currentStatus = activeJob.status;
@@ -340,7 +354,7 @@ export default function ActiveJobScreen() {
 
 
   const serviceName =
-    bookingDetails?.items?.[0]?.serviceName || "Household Specialized Service";
+    bookingDetails?.items?.[0]?.serviceName || "Service details not loaded";
   // Show what the booking actually says; never a placeholder city.
   const addressLine =
     formatLocality(
@@ -379,7 +393,7 @@ export default function ActiveJobScreen() {
   const exactAddress = isAddressUnmasked
     ? [flatOrHouse, societyOrBuilding, landmark ? `Near ${landmark}` : null]
         .filter(Boolean)
-        .join(", ") || "Doorstep details visible"
+        .join(", ") || "Doorstep details not provided for this booking"
     : "Exact flat & door number unmasked upon arrival";
 
   return (
@@ -923,7 +937,8 @@ export default function ActiveJobScreen() {
         )}
 
         {/* Stage 5: Completed Summary */}
-        {currentStatus === "COMPLETED" && (
+        {/* Only while the server still treats the job as this partner's. */}
+        {canAct && currentStatus === "COMPLETED" && (
           <View style={styles.completedCard}>
             <View style={styles.completedIconCircle}>
               <Ionicons name="checkmark" size={32} color="#FFFFFF" />
@@ -935,7 +950,7 @@ export default function ActiveJobScreen() {
             </Text>
 
             <TouchableOpacity
-              style={styles.primaryActionBtn}
+              style={[styles.primaryActionBtn, styles.completedPrimaryBtn]}
               onPress={() => {
                 setActiveJob(null);
                 router.replace("/partner/dashboard" as any);
@@ -1334,10 +1349,15 @@ const styles = StyleSheet.create({
     color: BRAND,
   },
   extensionSubmitBtn: {
-    flex: 0,
+    minWidth: 140,
+    height: 44,
     marginTop: 0,
     marginLeft: 8,
     paddingHorizontal: 18,
+  },
+  completedPrimaryBtn: {
+    alignSelf: "stretch",
+    paddingHorizontal: 20,
   },
   extensionList: {
     gap: 6,
