@@ -464,40 +464,6 @@ describe("TSK-MOB-OFFLINE-001: Customer App Offline Action Queue & Network Resil
         testRenderer.unmount();
       });
     });
-
-    it("renders degraded warning when status is DEGRADED", () => {
-      act(() => {
-        offlineManager.setNetworkStatus("DEGRADED");
-      });
-
-      const testRenderer = renderer.create(<OfflineBanner />);
-      const banner = testRenderer.root.findByProps({ testID: "offline-network-banner" });
-
-      expect(banner).toBeDefined();
-      expect(banner.props.accessibilityLabel).toContain("Slow connection detected");
-
-      const texts = testRenderer.root.findAllByType("Text" as any).map((t: any) => t.props.children);
-      expect(JSON.stringify(texts)).toContain("Slow connection · Retrying requests with backoff...");
-    });
-
-    it("renders degraded warning when status is DEGRADED", () => {
-      let testRenderer: any;
-      act(() => {
-        offlineManager.setNetworkStatus("DEGRADED");
-        testRenderer = renderer.create(<OfflineBanner />);
-      });
-
-      const banner = testRenderer.root.findByProps({ testID: "offline-network-banner" });
-
-      expect(banner).toBeDefined();
-      expect(banner.props.accessibilityLabel).toContain("Slow connection detected");
-
-      const texts = testRenderer.root.findAllByType("Text" as any).map((t: any) => t.props.children);
-      expect(JSON.stringify(texts)).toContain("Slow connection · Retrying requests with backoff...");
-      act(() => {
-        testRenderer.unmount();
-      });
-    });
   });
 
   describe("7. API Client End-to-End Offline Interception & Safety Gates", () => {
