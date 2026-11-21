@@ -36,12 +36,30 @@ export default function ComingSoonScreen() {
         {!isPaused && (
           <TouchableOpacity
             style={styles.primaryBtn}
-            onPress={() => router.push("/waitlist" as any)}
+            onPress={() =>
+              router.push({
+                pathname: "/waitlist" as any,
+                params: {
+                  locality: selectedAddress?.locality || selectedAddress?.societyOrBuilding || "",
+                  city: selectedAddress?.city || "",
+                  pinCode: selectedAddress?.pinCode || "",
+                },
+              })
+            }
             activeOpacity={0.85}
           >
             <Text style={styles.primaryText}>Notify me when available</Text>
           </TouchableOpacity>
         )}
+
+        <TouchableOpacity
+          style={styles.coverageLinkBtn}
+          onPress={() => router.push("/service-areas" as any)}
+          activeOpacity={0.85}
+        >
+          <Ionicons name="map-outline" size={16} color={BRAND} style={{ marginRight: 6 }} />
+          <Text style={styles.coverageLinkText}>View where ZoAssist is currently live</Text>
+        </TouchableOpacity>
 
         <TouchableOpacity style={styles.secondaryBtn} onPress={() => router.push("/location")}>
           <Text style={styles.secondaryText}>Try a different location</Text>
@@ -62,4 +80,12 @@ const styles = StyleSheet.create({
   primaryText: { fontSize: 15, fontFamily: "Inter_700Bold", color: "#fff" },
   secondaryBtn: { paddingVertical: 12 },
   secondaryText: { fontSize: 14, fontFamily: "Inter_600SemiBold", color: BRAND },
+  coverageLinkBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    paddingVertical: 10,
+    marginTop: 4,
+  },
+  coverageLinkText: { fontSize: 14, fontFamily: "Inter_600SemiBold", color: BRAND },
 });

@@ -58,6 +58,7 @@ export default function CheckoutScheduleScreen() {
   const router = useRouter();
   const rawServiceAreaId = useCartStore((s) => s.serviceAreaId);
   const activeServiceArea = useLocationStore((s) => s.activeServiceArea);
+  const serviceability = useLocationStore((s) => s.serviceability);
   const { slot, setSlot, address, setAddress } = useCheckoutStore();
   const selectedAddress = useLocationStore((s) => s.selectedAddress);
   const cartItems = useCartStore((s) => s.items);
@@ -97,15 +98,21 @@ export default function CheckoutScheduleScreen() {
     serviceAreaApi
       .check(Number(effectiveAddress.latitude), Number(effectiveAddress.longitude))
       .then((res) => {
-        if (!mounted || !res.data?.serviceArea) return;
+        if (!mounted || !res.data) return;
         useLocationStore.getState().setServiceability(res.data);
-        useCartStore.getState().setServiceAreaId(res.data.serviceArea.cityId);
+        if (res.data.isServiceable && res.data.serviceArea) {
+          useCartStore.getState().setServiceAreaId(res.data.serviceArea.cityId);
+        }
       })
       .catch(() => {});
     return () => {
       mounted = false;
     };
   }, [effectiveAddress?.latitude, effectiveAddress?.longitude, isAddressCoveredByActiveArea, activeServiceArea, rawServiceAreaId]);
+
+  const isAddressUnserviceable = Boolean(
+    serviceability && (!serviceability.isServiceable || serviceability.comingSoon),
+  );
 
   const serviceAreaId = isAddressCoveredByActiveArea
     ? (activeServiceArea!.cityId || activeServiceArea!.id)
@@ -209,6 +216,10 @@ export default function CheckoutScheduleScreen() {
   }
 
   const handleProceedToReview = () => {
+    if (isAddressUnserviceable) {
+      router.push("/coming-soon");
+      return;
+    }
     if (!address && selectedAddress) {
       setAddress(selectedAddress);
     }
@@ -232,9 +243,15 @@ export default function CheckoutScheduleScreen() {
             </Text>
           ) : null}
           <PrimaryButton
-            label={isMonthly ? "Review Monthly Plan" : "Review order"}
-            onPress={handleProceedToReview}
-            disabled={!slot}
+            label={
+              isAddressUnserviceable
+                ? "Unsupported Location — Change Address"
+                : isMonthly
+                ? "Review Monthly Plan"
+                : "Review order"
+            }
+            onPress={isAddressUnserviceable ? () => router.push("/location") : handleProceedToReview}
+            disabled={!isAddressUnserviceable && !slot}
           />
         </View>
       }
@@ -251,6 +268,47 @@ export default function CheckoutScheduleScreen() {
           <TouchableOpacity onPress={() => router.push("/location")} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
             <Text style={styles.changeLink}>Change</Text>
           </TouchableOpacity>
+        </View>
+      )}
+
+      {/* Unserviceable Warning Banner */}
+      {isAddressUnserviceable && (
+        <View style={styles.unserviceableScheduleBanner}>
+          <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
+            <Ionicons name="alert-circle" size={18} color="#D97706" />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.unserviceableScheduleTitle}>
+                {serviceability?.isPaused
+                  ? "Bookings Temporarily Paused"
+                  : serviceability?.comingSoon
+                  ? "Coming Soon in This Area"
+                  : "Address Not Serviceable"}
+              </Text>
+              <Text style={styles.unserviceableScheduleDesc}>
+                {serviceability?.message || "ZoAssist does not currently serve this address."}
+              </Text>
+              <View style={{ flexDirection: "row", gap: 12, marginTop: 6 }}>
+                <TouchableOpacity onPress={() => router.push("/location")}>
+                  <Text style={styles.unserviceableScheduleLink}>Change Address</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={() =>
+                    router.push({
+                      pathname: "/waitlist",
+                      params: {
+                        locality: effectiveAddress?.locality || "",
+                        city: effectiveAddress?.city || "",
+                      },
+                    })
+                  }
+                >
+                  <Text style={[styles.unserviceableScheduleLink, { color: "#D97706" }]}>
+                    Notify Me When Live
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          </View>
         </View>
       )}
 
@@ -937,5 +995,33 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontFamily: "Inter_500Medium",
     color: INK,
+  },
+  unserviceableScheduleBanner: {
+    backgroundColor: "#FFFBEB",
+    borderWidth: 1,
+    borderColor: "#FDE68A",
+    borderRadius: 12,
+    marginHorizontal: 16,
+    marginTop: 8,
+    marginBottom: 8,
+    padding: 12,
+  },
+  unserviceableScheduleTitle: {
+    fontSize: 13,
+    fontFamily: "Inter_700Bold",
+    color: "#92400E",
+    marginBottom: 2,
+  },
+  unserviceableScheduleDesc: {
+    fontSize: 12,
+    fontFamily: "Inter_400Regular",
+    color: "#78350F",
+    lineHeight: 16,
+  },
+  unserviceableScheduleLink: {
+    fontSize: 12,
+    fontFamily: "Inter_700Bold",
+    color: BRAND,
+    textDecorationLine: "underline",
   },
 });

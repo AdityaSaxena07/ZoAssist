@@ -1,4 +1,4 @@
-import { Router, type Response } from "express";
+import { Router, type Request, type Response } from "express";
 import { z } from "zod";
 import { connectMongo } from "../lib/mongodb.js";
 import { getParam } from "../lib/params.js";
@@ -6,7 +6,7 @@ import { UserProfile } from "../models/UserProfile.js";
 import { Notification, type INotification } from "../models/Notification.js";
 import { WaitlistRegistration } from "../models/Other.js";
 import { SupportTicket } from "../models/SupportTicket.js";
-import { requireAuth, type AuthRequest } from "../middleware/auth.js";
+import { requireAuth, optionalAuth, type AuthRequest } from "../middleware/auth.js";
 import { randomUUID } from "node:crypto";
 
 export const userRouter = Router();
@@ -359,23 +359,25 @@ userRouter.post("/notifications/read-all", requireAuth, async (req: AuthRequest,
 // ─── Waitlist ─────────────────────────────────────────────────────────────────
 
 const waitlistSchema = z.object({
+  customerUid: z.string().optional(),
   name: z.string().max(80).optional(),
   phone: z.string().max(20).optional(),
   email: z.string().email().optional(),
   city: z.string().min(1).max(60),
   locality: z.string().min(1).max(100),
   pinCode: z.string().regex(/^\d{6}$/).optional(),
+  services: z.array(z.string()).optional(),
   consentGiven: z.literal(true),
 });
 
-waitlistRouter.post("/", async (req: AuthRequest, res: Response): Promise<void> => {
+waitlistRouter.post("/", optionalAuth, async (req: AuthRequest, res: Response): Promise<void> => {
   const parsed = waitlistSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: "Invalid waitlist request.", details: parsed.error.flatten() });
     return;
   }
 
-  const { name, phone, email, city, locality, pinCode } = parsed.data;
+  const { name, phone, email, city, locality, pinCode, services, customerUid } = parsed.data;
 
   if (!phone && !email) {
     res.status(400).json({ error: "Provide at least a phone number or email address." });
@@ -391,22 +393,59 @@ waitlistRouter.post("/", async (req: AuthRequest, res: Response): Promise<void> 
 
   const exists = await WaitlistRegistration.findOne({ $or: dupeFilter }).lean();
   if (exists) {
-    res.json({ data: { message: "You're already registered for this area. We'll notify you when we launch." } });
+    res.json({
+      data: {
+        message: "You're already registered for this area. We'll notify you when we launch.",
+        alreadyRegistered: true,
+      },
+    });
     return;
   }
 
+  const resolvedUid = customerUid || req.user?.uid || null;
+
   await WaitlistRegistration.create({
+    customerUid: resolvedUid,
     name: name ?? null,
     phone: phone ?? null,
     email: email ?? null,
     city,
     locality,
     pinCode: pinCode ?? null,
+    services: services ?? [],
     consentGiven: true,
   });
 
   res.status(201).json({
-    data: { message: "You're on the list! We'll notify you when ZoAssist launches in your area." },
+    data: {
+      message: "You're on the list! We'll notify you when ZoAssist launches in your area.",
+      alreadyRegistered: false,
+    },
+  });
+});
+
+waitlistRouter.get("/check", async (req: Request, res: Response): Promise<void> => {
+  const phone = typeof req.query.phone === "string" ? req.query.phone.trim() : undefined;
+  const email = typeof req.query.email === "string" ? req.query.email.trim() : undefined;
+  const city = typeof req.query.city === "string" ? req.query.city.trim() : undefined;
+
+  if (!city || (!phone && !email)) {
+    res.status(400).json({ error: "Provide city and at least phone or email." });
+    return;
+  }
+
+  await connectMongo();
+  const dupeFilter: Record<string, unknown>[] = [];
+  if (phone) dupeFilter.push({ phone, city });
+  if (email) dupeFilter.push({ email, city });
+
+  const exists = await WaitlistRegistration.findOne({ $or: dupeFilter }).lean();
+  res.json({
+    data: {
+      isRegistered: Boolean(exists),
+      locality: exists ? (exists as any).locality : null,
+      registeredAt: exists ? (exists as any).createdAt : null,
+    },
   });
 });
 

@@ -429,6 +429,24 @@ export default function LocationScreen() {
           </Text>
         </TouchableOpacity>
 
+        {/* Coverage Showcase Link */}
+        <TouchableOpacity
+          style={styles.coverageCard}
+          onPress={() => router.push("/service-areas" as any)}
+          activeOpacity={0.85}
+          accessibilityRole="button"
+          accessibilityLabel="Check where ZoAssist serves"
+        >
+          <View style={styles.coverageIconBox}>
+            <Ionicons name="map-outline" size={18} color={BRAND} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.coverageCardTitle}>Where We Serve</Text>
+            <Text style={styles.coverageCardSub}>Check live coverage zones and expansion plans on map</Text>
+          </View>
+          <Ionicons name="chevron-forward" size={16} color={BRAND} />
+        </TouchableOpacity>
+
         {busy ? <ActivityIndicator color={BRAND} style={{ marginVertical: 14 }} /> : null}
         {error ? <Text style={styles.error}>{error}</Text> : null}
 
@@ -1365,5 +1383,35 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontFamily: "Inter_700Bold",
     color: "#FFFFFF",
+  },
+  coverageCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "#E6F4F1",
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: "#BDE2D9",
+    padding: 12,
+    marginBottom: 16,
+    gap: 12,
+  },
+  coverageIconBox: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: "#fff",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  coverageCardTitle: {
+    fontSize: 13,
+    fontFamily: "Inter_700Bold",
+    color: "#0A4638",
+  },
+  coverageCardSub: {
+    fontSize: 11,
+    fontFamily: "Inter_400Regular",
+    color: "#0A4638",
+    marginTop: 1,
   },
 });

@@ -13,7 +13,7 @@ import { useRouter } from "expo-router";
 import { useQuery } from "@tanstack/react-query";
 import { Ionicons } from "@expo/vector-icons";
 import { formatINR, SERVICE_FEE_PAISE } from "@zoassist/shared";
-import { catalogueApi } from "@/lib/api";
+import { catalogueApi, serviceAreaApi } from "@/lib/api";
 import { useAuthStore, useCartStore, useCheckoutStore, useLocationStore } from "@/store";
 
 const BRAND = "#0D5C58";
@@ -50,6 +50,32 @@ export default function CartScreen() {
       }
     });
   }, [services, items, updateItem]);
+
+  // Dynamically verify serviceability for the selected address
+  // MUST be called unconditionally at top of component before any early returns
+  React.useEffect(() => {
+    if (
+      !selectedAddress ||
+      typeof selectedAddress.latitude !== "number" ||
+      typeof selectedAddress.longitude !== "number"
+    ) {
+      return;
+    }
+    let mounted = true;
+    serviceAreaApi
+      .check(
+        Number(selectedAddress.latitude),
+        Number(selectedAddress.longitude),
+      )
+      .then((res) => {
+        if (!mounted || !res.data) return;
+        useLocationStore.getState().setServiceability(res.data);
+      })
+      .catch(() => {});
+    return () => {
+      mounted = false;
+    };
+  }, [selectedAddress?.id, selectedAddress?.latitude, selectedAddress?.longitude]);
 
   if (items.length > 0 && isServicesLoading && services.length === 0) {
     return (
@@ -132,6 +158,12 @@ export default function CartScreen() {
   const platformFeePaise = SERVICE_FEE_PAISE;
   const estimatedTotalPaise = subtotalPaise + platformFeePaise;
 
+  const isAddressUnserviceable = Boolean(
+    selectedAddress &&
+      serviceability &&
+      (!serviceability.isServiceable || serviceability.comingSoon),
+  );
+
   const activeLocality = selectedAddress
     ? `${selectedAddress.locality}, ${selectedAddress.city}`
     : "Select service address";
@@ -141,7 +173,7 @@ export default function CartScreen() {
       router.push("/location");
       return;
     }
-    if (serviceability && !serviceability.isServiceable) {
+    if (isAddressUnserviceable) {
       router.push("/coming-soon");
       return;
     }
@@ -311,6 +343,61 @@ export default function CartScreen() {
               </View>
             )}
 
+            {/* Unserviceable Address Warning Banner */}
+            {isAddressUnserviceable && (
+              <View style={styles.unserviceableAlertCard}>
+                <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 10 }}>
+                  <Ionicons name="alert-circle" size={22} color="#D97706" />
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.unserviceableAlertTitle}>
+                      {serviceability?.isPaused
+                        ? "Service Temporarily Paused in this Area"
+                        : serviceability?.comingSoon
+                        ? `Coming Soon to ${selectedAddress?.locality || selectedAddress?.city || "Your Area"}`
+                        : "Area Outside Current Service Coverage"}
+                    </Text>
+                    <Text style={styles.unserviceableAlertDesc}>
+                      {serviceability?.message ||
+                        "ZoAssist does not currently serve this location. Change to a supported address to schedule your service, or get notified when we launch here."}
+                    </Text>
+
+                    <View style={styles.unserviceableActionRow}>
+                      <TouchableOpacity
+                        style={styles.alertChangeBtn}
+                        onPress={() => router.push("/location")}
+                        activeOpacity={0.85}
+                        accessibilityRole="button"
+                        accessibilityLabel="Change address"
+                      >
+                        <Ionicons name="location-outline" size={14} color="#0D5C58" />
+                        <Text style={styles.alertChangeBtnText}>Change Address</Text>
+                      </TouchableOpacity>
+
+                      <TouchableOpacity
+                        style={styles.alertNotifyBtn}
+                        onPress={() =>
+                          router.push({
+                            pathname: "/waitlist",
+                            params: {
+                              locality: selectedAddress?.locality || selectedAddress?.societyOrBuilding || "",
+                              city: selectedAddress?.city || "",
+                              pinCode: selectedAddress?.pinCode || "",
+                            },
+                          })
+                        }
+                        activeOpacity={0.85}
+                        accessibilityRole="button"
+                        accessibilityLabel="Notify me when available"
+                      >
+                        <Ionicons name="notifications-outline" size={14} color="#fff" />
+                        <Text style={styles.alertNotifyBtnText}>Notify Me When Live</Text>
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                </View>
+              </View>
+            )}
+
             {/* Service Address Card */}
             <View style={styles.addressSummaryCard}>
               <View style={styles.addressHeaderRow}>
@@ -416,11 +503,31 @@ export default function CartScreen() {
             <Text style={styles.bottomSub}>Estimated Total</Text>
           </View>
 
-          <TouchableOpacity style={styles.checkoutBtn} onPress={proceed} activeOpacity={0.85}>
-            <Text style={styles.checkoutBtnText}>
-              {selectedAddress ? "Select Time Slot" : "Select Service Address"}
+          <TouchableOpacity
+            style={[
+              styles.checkoutBtn,
+              isAddressUnserviceable && styles.checkoutBtnUnserviceable,
+            ]}
+            onPress={isAddressUnserviceable ? () => router.push("/location") : proceed}
+            activeOpacity={0.85}
+          >
+            <Text
+              style={[
+                styles.checkoutBtnText,
+                isAddressUnserviceable && styles.checkoutBtnTextUnserviceable,
+              ]}
+            >
+              {!selectedAddress
+                ? "Select Service Address"
+                : isAddressUnserviceable
+                ? "Unsupported Location — Change Address"
+                : "Select Time Slot"}
             </Text>
-            <Ionicons name="chevron-forward" size={16} color="#fff" />
+            <Ionicons
+              name={isAddressUnserviceable ? "location-outline" : "chevron-forward"}
+              size={16}
+              color={isAddressUnserviceable ? "#92400E" : "#fff"}
+            />
           </TouchableOpacity>
         </View>
       </SafeAreaView>
@@ -644,4 +751,69 @@ const styles = StyleSheet.create({
     borderRadius: 24,
   },
   checkoutBtnText: { color: "#fff", fontFamily: "Inter_700Bold", fontSize: 14 },
+  checkoutBtnUnserviceable: {
+    backgroundColor: "#FEF3C7",
+    borderWidth: 1,
+    borderColor: "#F59E0B",
+  },
+  checkoutBtnTextUnserviceable: {
+    color: "#92400E",
+  },
+
+  /* Unserviceable Warning Card */
+  unserviceableAlertCard: {
+    backgroundColor: "#FFFBEB",
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: "#FDE68A",
+    padding: 14,
+    marginBottom: 16,
+  },
+  unserviceableAlertTitle: {
+    fontSize: 14,
+    fontFamily: "Inter_700Bold",
+    color: "#92400E",
+    marginBottom: 4,
+  },
+  unserviceableAlertDesc: {
+    fontSize: 12,
+    fontFamily: "Inter_400Regular",
+    color: "#78350F",
+    lineHeight: 18,
+  },
+  unserviceableActionRow: {
+    flexDirection: "row",
+    gap: 10,
+    marginTop: 12,
+  },
+  alertChangeBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "#fff",
+    borderWidth: 1,
+    borderColor: "#CBD5E1",
+    paddingVertical: 7,
+    paddingHorizontal: 12,
+    borderRadius: 8,
+    gap: 4,
+  },
+  alertChangeBtnText: {
+    fontSize: 12,
+    fontFamily: "Inter_600SemiBold",
+    color: "#0F172A",
+  },
+  alertNotifyBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "#D97706",
+    paddingVertical: 7,
+    paddingHorizontal: 12,
+    borderRadius: 8,
+    gap: 4,
+  },
+  alertNotifyBtnText: {
+    fontSize: 12,
+    fontFamily: "Inter_700Bold",
+    color: "#fff",
+  },
 });

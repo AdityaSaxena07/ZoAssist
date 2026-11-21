@@ -1011,9 +1011,32 @@ export const userApi = {
 
 // ─── Waitlist endpoints ───────────────────────────────────────────────────────
 
+export interface WaitlistJoinPayload {
+  customerUid?: string | undefined;
+  name?: string | undefined;
+  phone?: string | undefined;
+  email?: string | undefined;
+  city: string;
+  locality: string;
+  pinCode?: string | undefined;
+  services?: string[] | undefined;
+  consentGiven: true;
+}
+
 export const waitlistApi = {
-  register: (body: unknown) =>
-    api.post<{ data: { message: string } }>("/waitlist", body),
+  register: (body: WaitlistJoinPayload) =>
+    api.post<{ data: { message: string; alreadyRegistered?: boolean } }>("/waitlist", body),
+  join: (body: WaitlistJoinPayload) =>
+    api.post<{ data: { message: string; alreadyRegistered?: boolean } }>("/waitlist", body),
+  check: (params: { city: string; phone?: string; email?: string }) => {
+    const q = new URLSearchParams();
+    q.set("city", params.city);
+    if (params.phone) q.set("phone", params.phone);
+    if (params.email) q.set("email", params.email);
+    return api.get<{ data: { isRegistered: boolean; locality: string | null; registeredAt: string | null } }>(
+      `/waitlist/check?${q.toString()}`,
+    );
+  },
 };
 
 // ─── Support endpoints ────────────────────────────────────────────────────────

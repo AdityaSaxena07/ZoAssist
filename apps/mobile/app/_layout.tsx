@@ -321,6 +321,8 @@ export default function RootLayout() {
             <Stack.Screen name="(tabs)" />
             <Stack.Screen name="(auth)" />
             <Stack.Screen name="coming-soon" />
+            <Stack.Screen name="waitlist" />
+            <Stack.Screen name="service-areas" />
             <Stack.Screen name="location/index" />
             <Stack.Screen name="location/map" />
             <Stack.Screen name="plans/index" />

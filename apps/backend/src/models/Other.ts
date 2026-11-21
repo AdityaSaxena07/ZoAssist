@@ -103,12 +103,14 @@ export const LocationSession = model("LocationSession", locationSessionSchema);
 // Waitlist registration
 const waitlistSchema = new Schema(
   {
+    customerUid: { type: String, trim: true, default: null, index: true },
     name: { type: String, trim: true, default: null },
     phone: { type: String, trim: true, default: null },
     email: { type: String, trim: true, lowercase: true, default: null },
     city: { type: String, required: true, trim: true },
     locality: { type: String, required: true, trim: true },
     pinCode: { type: String, trim: true, default: null },
+    services: { type: [String], default: [] },
     consentGiven: { type: Boolean, required: true },
     status: {
       type: String,
