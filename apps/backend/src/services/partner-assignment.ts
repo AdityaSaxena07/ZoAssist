@@ -7,6 +7,7 @@ import { revertCouponRedemption } from "./coupon-engine.js";
 import { releaseSlotReservation, sweepExpiredHeldSlots, timeStringToMinutes } from "./worker-slots.js";
 import { randomBytes } from "node:crypto";
 import { isProduction, isTestModeEnabled } from "../lib/env-validator.js";
+import { getSetting } from "./platform-settings.js";
 
 /**
  * Haversine formula to compute great-circle distance between two coordinates in kilometers.
@@ -558,8 +559,10 @@ export async function sweepExpiredOffers(): Promise<number> {
  * Transitions them to CANCELLED / FAILED and decrements AvailabilitySlot bookedCount,
  * restoring slot inventory back to the platform.
  */
-export async function sweepExpiredPendingBookings(maxAgeMs = 10 * 60 * 1000): Promise<number> {
-  const cutoff = new Date(Date.now() - maxAgeMs);
+export async function sweepExpiredPendingBookings(maxAgeMs?: number): Promise<number> {
+  // Default hold comes from admin Settings → Bookings → Payment hold (5–30 min, default 10).
+  const holdMs = maxAgeMs ?? (await getSetting<number>("checkout.paymentHoldMinutes")) * 60 * 1000;
+  const cutoff = new Date(Date.now() - holdMs);
   const expiredBookings = await Booking.find({
     status: "PENDING_PAYMENT",
     createdAt: { $lt: cutoff },

@@ -823,6 +823,12 @@ export const societyApi = {
     ),
 };
 
+// ─── Public operator config (admin Settings, no auth) ─────────────────────────
+
+export const configApi = {
+  getPublic: () => api.get<{ data: Record<string, unknown> }>("/config/public"),
+};
+
 // ─── Payment endpoints ────────────────────────────────────────────────────────
 
 export interface PaymentGatewayConfig {

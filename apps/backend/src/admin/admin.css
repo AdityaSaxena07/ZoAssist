@@ -447,7 +447,9 @@ table.table { width: 100%; border-collapse: separate; border-spacing: 0; font-si
 .pagination-nav { display: flex; align-items: center; gap: 4px; }
 
 /* ─── Toasts ────────────────────────────────────────────────────────────── */
-.toasts { position: fixed; right: 20px; bottom: 20px; z-index: 90; display: grid; gap: 8px; width: min(380px, calc(100vw - 40px)); }
+/* Top-right, under the topbar: never covers sticky save bars or primary actions at the bottom. */
+.toasts { position: fixed; right: 20px; top: calc(var(--topbar-h) + 12px); z-index: 90; display: grid; gap: 8px; width: min(380px, calc(100vw - 40px)); pointer-events: none; }
+.toasts .toast { pointer-events: auto; }
 .toast {
   display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: var(--radius);
   background: var(--surface); border: 1px solid var(--border); box-shadow: var(--shadow-lg); font-size: 13px; animation: pop 0.16s ease-out;
@@ -498,3 +500,32 @@ table.table { width: 100%; border-collapse: separate; border-spacing: 0; font-si
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* Settings (TSK-PAYMENT-WORKER-UX-001 P4) */
+.settings-form { display: grid; gap: 16px; margin-bottom: 16px; }
+.settings-group { overflow: hidden; }
+.settings-list { display: grid; }
+.setting-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(220px, 340px); gap: 16px; align-items: center; padding: 14px 18px; border-top: 1px solid var(--border); }
+.setting-row:first-child { border-top: 0; }
+.setting-text p { margin: 2px 0 0; }
+.setting-control .input, .setting-control .select { width: 100%; }
+.tiny { font-size: 11px; }
+.settings-savebar { position: sticky; bottom: 0; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); }
+.diff-list { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 8px; }
+.diff-list li { display: grid; gap: 2px; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); }
+@media (max-width: 720px) {
+  .setting-row { grid-template-columns: 1fr; gap: 8px; }
+  .settings-savebar { flex-direction: column; align-items: stretch; }
+}
+
+/* Global search (TSK-PAYMENT-WORKER-UX-001 P3) */
+.gsearch { position: relative; flex: 1 1 320px; max-width: 460px; margin: 0 12px; }
+.gsearch .search { width: 100%; }
+.gsearch .input { width: 100%; }
+.gsearch-results { position: absolute; top: calc(100% + 6px); left: 0; right: 0; z-index: 40; max-height: 70vh; overflow: auto; padding: 6px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow-lg); }
+.gs-group + .gs-group { border-top: 1px solid var(--border); margin-top: 4px; padding-top: 4px; }
+.gs-title { padding: 6px 8px 2px; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--text-3); }
+.gs-item { display: grid; gap: 2px; width: 100%; padding: 8px; text-align: left; background: none; border: 0; border-radius: var(--radius-sm); color: var(--text); cursor: pointer; font: inherit; }
+.gs-item:hover, .gs-item:focus-visible { background: var(--surface-2); outline: none; }
+.gs-empty, .gs-note { padding: 10px 8px; font-size: 13px; color: var(--text-3); }
+@media (max-width: 960px) { .gsearch { display: none; } }

@@ -32,6 +32,14 @@ export const ADMIN_ROUTE_RULES: readonly AdminRouteRule[] = Object.freeze([
   { method: "GET", path: "/analytics/summary", permission: "overview:read" },
   { method: "GET", path: "/dispatch/metrics", permission: "overview:read" },
 
+  // Global search: each result group is further filtered by the caller's read permissions.
+  { method: "GET", path: "/search", permission: "overview:read" },
+
+  // Platform settings (TSK-PAYMENT-WORKER-UX-001 P4)
+  { method: "GET", path: "/settings", permission: "settings:read" },
+  { method: "PUT", path: "/settings", permission: "settings:write" },
+  { method: "GET", path: "/settings/history", permission: "settings:read" },
+
   // Catalogue & pricing
   { method: "GET", path: "/services", permission: "catalogue:read" },
   { method: "POST", path: "/services", permission: "catalogue:write" },

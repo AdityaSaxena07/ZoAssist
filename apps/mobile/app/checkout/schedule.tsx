@@ -5,6 +5,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { useQuery } from "@tanstack/react-query";
 import { isInsideBoundingBox } from "@zoassist/shared";
 import { availabilityApi, serviceAreaApi } from "@/lib/api";
+import { usePublicConfig } from "@/lib/public-config";
 import { useCartStore, useCheckoutStore, useLocationStore } from "@/store";
 import { BRAND, ErrorNotice, INK, LINE, MUTED, PrimaryButton, Screen, triggerHaptic } from "@/ui";
 import { formatBookingSchedule, formatTime12h } from "@/lib/booking-status";
@@ -195,6 +196,14 @@ export default function CheckoutScheduleScreen() {
     staleTime: 60_000,
     retry: 1,
   });
+  // Operator switch (admin Settings → Bookings). The server refuses paused instant bookings too.
+  const { instantBookingEnabled } = usePublicConfig();
+  useEffect(() => {
+    if (!instantBookingEnabled && bookingMode === "INSTANT") {
+      setBookingMode("SCHEDULED");
+      setSlot(null);
+    }
+  }, [instantBookingEnabled, bookingMode]);
   const slots = data?.data ?? [];
 
   if (cartItems.length === 0) {
@@ -490,7 +499,8 @@ export default function CheckoutScheduleScreen() {
 
             <TouchableOpacity
               testID="mode-instant-btn"
-              style={[styles.modeToggleBtn, bookingMode === "INSTANT" && styles.modeToggleBtnActive]}
+              style={[styles.modeToggleBtn, bookingMode === "INSTANT" && styles.modeToggleBtnActive, !instantBookingEnabled && { opacity: 0.5 }]}
+              disabled={!instantBookingEnabled}
               onPress={() => {
                 const instant = getInstantArrivalWindow();
                 setBookingMode("INSTANT");
@@ -505,7 +515,7 @@ export default function CheckoutScheduleScreen() {
                 });
               }}
               accessibilityRole="button"
-              accessibilityState={{ selected: bookingMode === "INSTANT" }}
+              accessibilityState={{ selected: bookingMode === "INSTANT", disabled: !instantBookingEnabled }}
             >
               <Ionicons
                 name="flash"
@@ -518,7 +528,7 @@ export default function CheckoutScheduleScreen() {
                   bookingMode === "INSTANT" && styles.modeToggleTextActive,
                 ]}
               >
-                ⚡ Book Now
+                {instantBookingEnabled ? "⚡ Book Now" : "Instant paused"}
               </Text>
             </TouchableOpacity>
           </View>

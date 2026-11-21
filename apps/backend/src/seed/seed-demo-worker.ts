@@ -33,6 +33,7 @@ import { Booking } from "../models/Booking.js";
 import { Assignment } from "../models/Assignment.js";
 import { WorkerSchedule, WorkerSlotReservation } from "../models/WorkerSlot.js";
 import { DeviceSession } from "../models/DeviceSession.js";
+import { PartnerPayout } from "../models/Payout.js";
 import { getWorkerSchedule } from "../services/worker-slots.js";
 
 export const DEMO_WORKER_UID = "partner-demo-worker";
@@ -130,6 +131,8 @@ export async function resetDemoWorker(): Promise<void> {
     WorkerSchedule.deleteMany({ partnerUid: DEMO_WORKER_UID }),
     PartnerKyc.deleteMany({ partnerUid: DEMO_WORKER_UID }),
     DeviceSession.deleteMany({ userId: DEMO_WORKER_UID }),
+    // Defence in depth: payout generation excludes test bookings, but never leave one behind.
+    PartnerPayout.deleteMany({ partnerUid: DEMO_WORKER_UID }),
   ]);
 }
 

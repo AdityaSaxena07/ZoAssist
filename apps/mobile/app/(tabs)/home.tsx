@@ -18,6 +18,8 @@ import { useQuery } from "@tanstack/react-query";
 import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { catalogueApi, serviceAreaApi, promotionsApi, demandPoolsApi } from "@/lib/api";
+import { usePublicConfig } from "@/lib/public-config";
+import { StatusCard } from "@/ui/StatusCard";
 import { detectUserCoordinates, reverseGeocodeCoordinates } from "@/lib/location";
 import { useAuthStore, useCartStore, useLocationStore } from "@/store";
 import type { SavedAddress, ServiceDefinition, DemandPool } from "@zoassist/shared";
@@ -114,6 +116,7 @@ export default function HomeScreen() {
   const [searchQuery, setSearchQuery] = useState("");
   const [activeBannerIndex, setActiveBannerIndex] = useState(0);
   const [copiedCoupon, setCopiedCoupon] = useState<string | null>(null);
+  const publicConfig = usePublicConfig();
   const bannerScrollRef = useRef<ScrollView>(null);
 
   // Without login, home screen will not open!
@@ -393,6 +396,14 @@ export default function HomeScreen() {
           )
         }
       >
+        {publicConfig.announcement.enabled ? (
+          <StatusCard
+            tone={publicConfig.announcement.tone}
+            title={publicConfig.announcement.tone === "warning" ? "Service update" : "Good to know"}
+            message={publicConfig.announcement.message}
+            testID="home-announcement"
+          />
+        ) : null}
         {/* ── Search Bar ── */}
         <View style={styles.searchBar}>
           <Ionicons name="search" size={16} color="#94A3B8" style={styles.searchIcon} />

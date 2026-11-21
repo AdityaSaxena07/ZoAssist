@@ -1,6 +1,7 @@
 import { Notification, type INotification } from "../models/Notification.js";
 import { connectMongo } from "./mongodb.js";
 import { sendPushNotification } from "./push-delivery.js";
+import { getNotificationOverride } from "../services/platform-settings.js";
 import type { InAppNotificationType } from "@zoassist/shared";
 
 export interface LifecycleNotificationParams {
@@ -113,7 +114,17 @@ export async function dispatchLifecycleNotification(
 ): Promise<INotification | null> {
   try {
     await connectMongo();
-    const { id, title, body } = buildNotificationContent(params);
+    // Operator copy overrides (admin Settings → Notifications); an explicit custom text wins.
+    const override = await getNotificationOverride(params.type, {
+      bookingId: params.bookingId,
+      serviceName: params.serviceName,
+      partnerName: params.partnerName,
+    });
+    const { id, title, body } = buildNotificationContent({
+      ...params,
+      customTitle: params.customTitle ?? override.title ?? undefined,
+      customBody: params.customBody ?? override.body ?? undefined,
+    });
 
     const doc = {
       id,

@@ -38,6 +38,7 @@ describe("TSK-PAYMENT-WORKER-UX-001 · P2 DEMO worker account", () => {
   afterAll(async () => {
     process.env = { ...originalEnv };
     await resetDemoWorker();
+    await PartnerPayout.deleteMany({ partnerUid: DEMO_WORKER_UID });
     await PartnerProfile.deleteMany({ uid: { $in: [DEMO_WORKER_UID, NON_DEMO_UID] } });
     await OtpSession.deleteMany({ phone: { $in: [DESIGNATED_DEMO_PARTNER_PHONE, NON_DEMO_PHONE] } });
   });
@@ -79,6 +80,7 @@ describe("TSK-PAYMENT-WORKER-UX-001 · P2 DEMO worker account", () => {
 
   describe("2. Seeded data", () => {
     it("creates a labelled, financially inert demo worker and is idempotent", async () => {
+      await PartnerPayout.deleteMany({ partnerUid: DEMO_WORKER_UID });
       const othersBefore = await PartnerProfile.countDocuments({ uid: { $ne: DEMO_WORKER_UID }, verificationStatus: "APPROVED" });
       const first = await seedDemoWorker({ quiet: true });
       const second = await seedDemoWorker({ quiet: true });
@@ -102,6 +104,10 @@ describe("TSK-PAYMENT-WORKER-UX-001 · P2 DEMO worker account", () => {
 
       // Nothing financial exists for the demo account.
       expect(await Payment.countDocuments({ bookingId: /^BK-DEMOW-/ })).toBe(0);
+      expect(await PartnerPayout.countDocuments({ partnerUid: DEMO_WORKER_UID })).toBe(0);
+      // Payout generation must never pick up demo visits (regression: it used to).
+      const gen = await request(app).post("/v1/admin/payouts/generate").set({ "x-admin-key": process.env["ADMIN_API_KEY"]!, "x-admin-role": "SUPER_ADMIN" }).send({});
+      expect(gen.status).toBeLessThan(500);
       expect(await PartnerPayout.countDocuments({ partnerUid: DEMO_WORKER_UID })).toBe(0);
       const kyc = await PartnerKyc.findOne({ partnerUid: DEMO_WORKER_UID }).lean();
       expect(kyc?.bankAccount?.accountNumber ?? null).toBeNull();

@@ -27,6 +27,13 @@ import { PartnerPayout } from "../models/Payout.js";
 import { UserProfile } from "../models/UserProfile.js";
 import { SafetyIncident } from "../models/SafetyIncident.js";
 import { autoAssignPartner, getDispatchMetrics, isPaymentSettled } from "../services/partner-assignment.js";
+import {
+  SETTINGS_REGISTRY,
+  SettingsConflictError,
+  SettingsValidationError,
+  getAllSettings,
+  updateSettings,
+} from "../services/platform-settings.js";
 import { partnerReviewStats } from "../services/partner-metrics.js";
 import {
   computeProductMetrics,
@@ -124,7 +131,9 @@ export type AdminPermission =
   | "dispatch:write"
   | "partners:read"
   | "partners:write"
-  | "audit:read";
+  | "audit:read"
+  | "settings:read"
+  | "settings:write";
 
 export const ADMIN_ROLE_PERMISSIONS: Record<AdminRole, AdminPermission[]> = {
   SUPER_ADMIN: ["admin:all"],
@@ -140,6 +149,8 @@ export const ADMIN_ROLE_PERMISSIONS: Record<AdminRole, AdminPermission[]> = {
     "support:write",
     "audit:read",
     "finance:payout",
+    "settings:read",
+    "settings:write",
   ],
   DISPATCH_OPERATOR: [
     "overview:read",
@@ -180,6 +191,7 @@ export const ADMIN_ROLE_PERMISSIONS: Record<AdminRole, AdminPermission[]> = {
     "promotions:write",
     "subscriptions:read",
     "subscriptions:write",
+    "settings:read",
   ],
   READONLY_ANALYST: [
     "overview:read",
@@ -193,6 +205,7 @@ export const ADMIN_ROLE_PERMISSIONS: Record<AdminRole, AdminPermission[]> = {
     "dispatch:read",
     "partners:read",
     "audit:read",
+    "settings:read",
   ],
 };
 
@@ -4059,9 +4072,13 @@ router.post(
       const alreadyPaidOut = new Set<string>();
       for (const ep of existingPayouts) for (const bid of ep.bookingIds || []) alreadyPaidOut.add(bid);
 
+      // Never pay out on visits that brought in no money: test/demo bookings (isTestBooking,
+      // e.g. seed/seed-demo-worker.ts) and waived, refunded or failed payments.
       const completedBookings = await Booking.find({
         status: "COMPLETED",
         "assignedPartner.partnerUid": { $exists: true, $ne: null },
+        isTestBooking: { $ne: true },
+        paymentStatus: { $nin: ["WAIVED", "REFUNDED", "FAILED"] },
       }).lean();
       const eligible = completedBookings.filter((b) => !alreadyPaidOut.has(b.bookingId));
 
@@ -4615,6 +4632,156 @@ router.post("/safety/incidents/:incidentId/resolve", requireAdminAuth, async (re
   res.json({
     success: true,
     data: incident,
+  });
+});
+
+// ─── Global search (TSK-PAYMENT-WORKER-UX-001, P3 admin) ─────────────────────
+// One box for bookings, customers and specialists. Each group is returned only when the role can
+// read it; queries are escaped, bounded and projection-limited.
+router.get("/search", requireAdminPermission("overview:read"), async (req: AdminRequest, res: Response): Promise<void> => {
+  const q = String(req.query["q"] || "").trim().slice(0, 60);
+  if (q.length < 2) {
+    res.json({ data: { query: q, bookings: [], customers: [], partners: [] } });
+    return;
+  }
+  await connectMongo();
+  const role = req.adminUser?.role;
+  const rx = { $regex: q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), $options: "i" };
+  const digits = q.replace(/\D/g, "");
+  const phoneRx = digits.length >= 4 ? { $regex: digits.slice(-10), $options: "i" } : null;
+  const LIMIT = 6;
+  const [bookings, customers, partners] = await Promise.all([
+    hasAdminPermission(role, "dispatch:read")
+      ? Booking.find({ $or: [{ bookingId: rx }, { customerUid: rx }, { "assignedPartner.name": rx }] }, { bookingId: 1, status: 1, paymentStatus: 1, scheduledDate: 1, "items.serviceName": 1, "address.locality": 1 })
+          .sort({ createdAt: -1 })
+          .limit(LIMIT)
+          .lean()
+      : Promise.resolve(null),
+    hasAdminPermission(role, "support:read")
+      ? UserProfile.find({ $or: [{ uid: rx }, { displayName: rx }, ...(phoneRx ? [{ phone: phoneRx }] : [])] }, { uid: 1, displayName: 1, phone: 1 }).limit(LIMIT).lean()
+      : Promise.resolve(null),
+    hasAdminPermission(role, "partners:read")
+      ? PartnerProfile.find({ $or: [{ uid: rx }, { fullName: rx }, ...(phoneRx ? [{ phone: phoneRx }] : [])] }, { uid: 1, fullName: 1, phone: 1, verificationStatus: 1, isDemoAccount: 1 }).limit(LIMIT).lean()
+      : Promise.resolve(null),
+  ]);
+  res.json({
+    data: {
+      query: q,
+      bookings: (bookings || []).map((b: any) => ({
+        bookingId: b.bookingId,
+        status: b.status,
+        paymentStatus: b.paymentStatus,
+        scheduledDate: b.scheduledDate,
+        serviceName: b.items?.[0]?.serviceName ?? null,
+        locality: b.address?.locality ?? null,
+      })),
+      customers: (customers || []).map((c: any) => ({ uid: c.uid, displayName: c.displayName ?? null, phone: c.phone ?? null })),
+      partners: (partners || []).map((p: any) => ({ uid: p.uid, fullName: p.fullName, phone: p.phone ?? null, verificationStatus: p.verificationStatus, isDemoAccount: p.isDemoAccount === true })),
+      hidden: [
+        ...(bookings === null ? ["bookings"] : []),
+        ...(customers === null ? ["customers"] : []),
+        ...(partners === null ? ["partners"] : []),
+      ],
+    },
+  });
+});
+
+// ─── Platform settings (TSK-PAYMENT-WORKER-UX-001, P4) ───────────────────────
+// A closed, validated, audited registry (services/platform-settings.ts). No secrets, no payment
+// verification switches, no commercial policy. Writes are all-or-nothing and version-checked.
+
+router.get("/settings", requireAdminPermission("settings:read"), async (_req: AdminRequest, res: Response): Promise<void> => {
+  await connectMongo();
+  const values = await getAllSettings();
+  res.json({
+    data: SETTINGS_REGISTRY.map((d) => {
+      const v = values.get(d.key)!;
+      return {
+        key: d.key,
+        group: d.group,
+        label: d.label,
+        description: d.description,
+        type: d.type,
+        value: v.value,
+        defaultValue: d.default,
+        isDefault: v.isDefault,
+        version: v.version,
+        updatedAt: v.updatedAt,
+        updatedBy: v.updatedBy,
+        ...(d.min !== undefined ? { min: d.min } : {}),
+        ...(d.max !== undefined ? { max: d.max } : {}),
+        ...(d.maxLength !== undefined ? { maxLength: d.maxLength } : {}),
+        ...(d.options ? { options: d.options } : {}),
+        ...(d.placeholders ? { placeholders: d.placeholders } : {}),
+        public: d.public,
+        consumer: d.consumer,
+      };
+    }),
+  });
+});
+
+const settingsUpdateSchema = z.object({
+  changes: z.record(z.string().min(1).max(80), z.union([z.boolean(), z.number(), z.string().max(400)])),
+  expectedVersions: z.record(z.string(), z.number().int().min(0)).optional(),
+  reason: z.string().trim().max(300).optional(),
+});
+
+router.put("/settings", requireAdminPermission("settings:write"), async (req: AdminRequest, res: Response): Promise<void> => {
+  const parsed = settingsUpdateSchema.safeParse(req.body);
+  if (!parsed.success || Object.keys(parsed.data.changes).length === 0) {
+    res.status(400).json({ error: "Send at least one setting to change.", code: "INVALID_SETTINGS_PAYLOAD" });
+    return;
+  }
+  if (Object.keys(parsed.data.changes).length > 40) {
+    res.status(400).json({ error: "Too many settings in one change.", code: "INVALID_SETTINGS_PAYLOAD" });
+    return;
+  }
+  await connectMongo();
+  const actor = req.adminUser?.uid ?? "unknown";
+  try {
+    const applied = await updateSettings(parsed.data.changes, parsed.data.expectedVersions ?? {}, actor);
+    for (const c of applied) {
+      await AuditLog.create({
+        adminUid: actor,
+        adminEmail: req.adminUser?.email ?? null,
+        action: "SETTINGS_UPDATED",
+        entityType: "PLATFORM_SETTING",
+        entityId: c.key,
+        before: { value: c.before },
+        after: { value: c.after },
+        details: { reason: parsed.data.reason || null },
+        ip: req.ip ? String(req.ip) : null,
+      });
+    }
+    res.json({ data: { applied } });
+  } catch (err) {
+    if (err instanceof SettingsValidationError) {
+      res.status(422).json({ error: "Some settings are invalid.", code: "SETTINGS_INVALID", fields: err.errors });
+      return;
+    }
+    if (err instanceof SettingsConflictError) {
+      res.status(409).json({ error: err.message, code: "SETTINGS_VERSION_CONFLICT", keys: err.keys });
+      return;
+    }
+    throw err;
+  }
+});
+
+router.get("/settings/history", requireAdminPermission("settings:read"), async (req: AdminRequest, res: Response): Promise<void> => {
+  await connectMongo();
+  const limit = Math.min(100, Math.max(1, Number(req.query["limit"]) || 20));
+  const rows = await AuditLog.find({ action: "SETTINGS_UPDATED" }).sort({ createdAt: -1 }).limit(limit).lean();
+  res.json({
+    data: rows.map((r: any) => ({
+      id: String(r._id),
+      key: r.entityId,
+      before: r.before?.value ?? null,
+      after: r.after?.value ?? null,
+      reason: r.details?.reason ?? null,
+      adminUid: r.adminUid,
+      adminEmail: r.adminEmail ?? null,
+      at: r.createdAt,
+    })),
   });
 });
 

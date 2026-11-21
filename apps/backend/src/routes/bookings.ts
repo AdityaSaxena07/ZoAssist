@@ -12,6 +12,7 @@ import { UserPass } from "../models/VisitPack.js";
 import { requireAuth, type AuthRequest } from "../middleware/auth.js";
 import { verifyQuoteToken, computeCanonicalItemsHash } from "../lib/quote-token.js";
 import { isProduction, isTestModeEnabled } from "../lib/env-validator.js";
+import { getSetting } from "../services/platform-settings.js";
 import { isInsideBoundingBox, resolveServiceArea } from "@zoassist/shared";
 import { autoAssignPartner } from "../services/partner-assignment.js";
 import { PoolCommitment } from "../models/DemandPool.js";
@@ -605,6 +606,14 @@ router.post("/", requireAuth, async (req: AuthRequest, res: Response): Promise<v
       body.availabilitySlotId.startsWith("instant-") ||
       body.bookingType === "INSTANT",
   );
+  // Operator switch (admin Settings → Bookings): pause instant bookings without a deploy.
+  if (isInstant && !(await getSetting<boolean>("bookings.instantBookingEnabled"))) {
+    res.status(409).json({
+      error: "Instant bookings are paused right now. Please pick a scheduled time.",
+      code: "INSTANT_BOOKING_DISABLED",
+    });
+    return;
+  }
 
   let slot: any;
   if (isInstant) {

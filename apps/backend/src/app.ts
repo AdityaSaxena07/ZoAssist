@@ -27,6 +27,8 @@ import { supportAgentRouter } from "./routes/support-agent.js";
 import demandPoolsRouter from "./routes/demand-pools.js";
 import { safetyRouter } from "./routes/safety.js";
 import downloadRouter, { workerWebLoginUrl } from "./routes/download.js";
+import { getPublicSettings } from "./services/platform-settings.js";
+import { connectMongo } from "./lib/mongodb.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -264,6 +266,16 @@ export function createApp() {
   app.use("/v1/bookings", writeLimiter, bookingsRouter);
   app.use("/v1/partner", partnerRouter);
   app.use("/v1/payments", paymentsRouter); // webhook has no auth, orders has requireAuth
+  // Public, secret-free operator settings (announcement, instant-booking switch, support contact).
+  app.get("/v1/config/public", async (_req: Request, res: Response) => {
+    try {
+      await connectMongo();
+      res.set("cache-control", "public, max-age=30");
+      res.json({ data: await getPublicSettings() });
+    } catch {
+      res.status(503).json({ error: "Configuration is temporarily unavailable." });
+    }
+  });
   app.use("/v1/user", userRouter);
   app.use("/v1/my", userRouter);
   app.use("/v1/me", userRouter);

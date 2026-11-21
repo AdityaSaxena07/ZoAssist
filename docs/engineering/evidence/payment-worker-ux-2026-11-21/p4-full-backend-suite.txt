@@ -1,0 +1,3 @@
+ Test Files  60 passed (60)
+      Tests  725 passed (725)
+mobile: 47 suites / 404 tests PASS

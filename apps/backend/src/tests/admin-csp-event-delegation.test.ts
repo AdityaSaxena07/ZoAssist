@@ -160,6 +160,14 @@ function fixtures(url: string): unknown {
     "/v1/admin/banners": { data: [{ title: HOSTILE, imageUrl: "javascript:alert(1)", isActive: true }] },
     "/v1/admin/sessions": { data: { sessions: [{ sessionId: "s1", phone: HOSTILE, deviceModel: HOSTILE, userAgent: HOSTILE, isActive: true }], totalActive: 1 } },
     "/v1/admin/audit-logs": { data: [{ _id: "a1", action: "BOOKING_STATUS_CHANGED", entityType: "BOOKING", entityId: HOSTILE, details: { reason: HOSTILE } }], pagination: { page: 1, limit: 50, total: 1 } },
+    "/v1/admin/settings": { data: [
+      { key: "ops.announcement.message", group: "Operations", label: HOSTILE, description: HOSTILE, type: "string", value: HOSTILE, defaultValue: "", isDefault: false, version: 2, maxLength: 140, public: true, consumer: HOSTILE },
+      { key: "bookings.instantBookingEnabled", group: "Bookings", label: "Allow instant bookings", description: "d", type: "boolean", value: true, defaultValue: true, isDefault: true, version: 0, public: true, consumer: "c" },
+      { key: "checkout.paymentHoldMinutes", group: "Bookings", label: "Payment hold", description: "d", type: "integer", value: 10, defaultValue: 10, isDefault: true, version: 0, min: 5, max: 30, public: false, consumer: "c" },
+      { key: "ops.announcement.tone", group: "Operations", label: "Tone", description: "d", type: "enum", value: "info", defaultValue: "info", isDefault: true, version: 0, options: ["info", "warning"], public: true, consumer: "c" },
+      { key: "notifications.BOOKING_CONFIRMED.body", group: "Notifications", label: "Body", description: "d", type: "template", value: "", defaultValue: "", isDefault: true, version: 0, maxLength: 200, placeholders: ["bookingId", HOSTILE], public: false, consumer: "c" },
+    ] },
+    "/v1/admin/settings/history": { data: [{ id: "h1", key: "ops.announcement.message", before: HOSTILE, after: HOSTILE, reason: HOSTILE, adminUid: HOSTILE, adminEmail: null, at: "2026-11-21T10:00:00.000Z" }] },
     "/v1/admin/system/status": { data: { environment: "development", testMode: true, database: { name: "zoassist_test", hostClass: "local", connected: true, pingMs: 2 }, payments: { mode: "not_configured" }, admin: { uid: "admin-system", role: "SUPER_ADMIN" } } },
     "/v1/ready": { status: "ready", checks: { database: { connected: true, pingMs: 2 } } },
   };
@@ -189,7 +197,7 @@ function boot(route: Route = () => undefined, opts: { key?: string | null; hash?
   return ctx;
 }
 const flush = async (n = 10) => { for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 4)); };
-const ROUTE_IDS = ["overview", "bookings", "live", "customers", "partners", "support", "catalogue", "pricing", "plans", "areas", "finance", "refunds", "promotions", "banners", "security", "audit", "system"];
+const ROUTE_IDS = ["overview", "bookings", "live", "customers", "partners", "support", "catalogue", "pricing", "plans", "areas", "finance", "refunds", "promotions", "banners", "security", "audit", "system", "settings"];
 
 describe("Admin console — every view renders server data safely", () => {
   let ctx: ReturnType<typeof boot>;

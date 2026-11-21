@@ -602,6 +602,7 @@ const ROUTES = [
   { id: "security", group: "Trust & system", title: "Device Sessions & Security", icon: "shield", perm: "support:read" },
   { id: "audit", group: "Trust & system", title: "Audit Logs", icon: "file", perm: "audit:read" },
   { id: "system", group: "Trust & system", title: "System Health", icon: "server", perm: "overview:read" },
+  { id: "settings", group: "Trust & system", title: "Settings", icon: "sliders", perm: "settings:read" },
 ];
 const router = { current: null, view: null, seq: 0 };
 const navCounts = {};
@@ -2650,6 +2651,123 @@ function bannerEdit(title) {
   });
 }
 
+/* Settings (TSK-PAYMENT-WORKER-UX-001 P4) ------------------------------------------
+ * Operator configuration from a closed, server-validated registry. Every change is
+ * reviewed in a diff, version-checked against concurrent edits, and audited. */
+const SETTINGS_GROUP_COPY = {
+  Operations: "What customers see across the app.",
+  Bookings: "How bookings and checkout behave.",
+  Support: "How customers can reach you.",
+  Notifications: "Customer push and in-app messages. Leave a field empty to keep the built-in text.",
+};
+function settingValueLabel(s, v) {
+  if (s.type === "boolean") return v ? "On" : "Off";
+  if (v === "" || v === null || v === undefined) return s.type === "template" ? "Built-in text" : "Empty";
+  return String(v);
+}
+function settingControl(s, writable) {
+  const ro = writable ? "" : raw(" disabled");
+  if (s.type === "boolean") {
+    return h`<label class="check"><input type="checkbox" name="${s.key}"${s.value ? raw(" checked") : ""}${ro}><span class="strong">${s.value ? "On" : "Off"} now</span></label>`;
+  }
+  if (s.type === "enum") {
+    return h`<select class="select" name="${s.key}"${ro}>${(s.options || []).map((o) => h`<option value="${o}"${o === s.value ? raw(" selected") : ""}>${label(o)}</option>`)}</select>`;
+  }
+  if (s.type === "integer") {
+    return h`<input class="input" type="number" name="${s.key}" value="${s.value}" min="${s.min ?? ""}" max="${s.max ?? ""}" step="1" inputmode="numeric"${ro}>`;
+  }
+  const ph = s.type === "template" ? "Built-in text" : "";
+  return h`<input class="input" type="text" name="${s.key}" value="${s.value ?? ""}" maxlength="${s.maxLength ?? 200}" placeholder="${ph}" autocomplete="off"${ro}>`;
+}
+VIEWS.settings = {
+  rows: [],
+  history: [],
+  mount(el) {
+    const writable = can("settings:write");
+    setHtml(el, h`<div class="view"><div class="page-head"><div><p>Change how the marketplace behaves without a code change. Changes are checked, shown to you for review, and recorded in the audit log.</p></div><div class="page-actions"><span class="sync-note" data-sync-note>Loading…</span></div></div>
+      ${writable ? "" : notice("info", "Read only.", "Your role can view settings but not change them.")}
+      <form class="settings-form" id="st-form" data-submit-action="settingsSave" novalidate>
+        <div id="st-groups">${stateLoading(6)}</div>
+        ${writable ? h`<div class="settings-savebar"><span class="small muted">Nothing is saved until you review and apply.</span><button class="btn btn-primary" type="submit">${icon("check", "icon icon-sm")}<span>Review changes</span></button></div>` : ""}
+      </form>
+      <div class="card">${cardHead("Recent changes", "Who changed what, and when.")}<div id="st-history">${stateLoading(3)}</div></div></div>`);
+  },
+  showError: viewErrorHandler(["st-groups", "st-history"]),
+  async load({ seq }) {
+    const [s, hist] = await Promise.all([GET("/v1/admin/settings"), GET("/v1/admin/settings/history?limit=15")]);
+    if (!current(seq)) return;
+    this.rows = s.data || [];
+    this.history = hist.data || [];
+    this.render();
+  },
+  render() {
+    const writable = can("settings:write");
+    const groups = ["Operations", "Bookings", "Support", "Notifications"];
+    setHtml(document.getElementById("st-groups"), h`${groups.map((g) => {
+      const items = this.rows.filter((r) => r.group === g);
+      if (!items.length) return "";
+      return h`<section class="card settings-group">${cardHead(g, SETTINGS_GROUP_COPY[g] || "")}<div class="settings-list">${items.map((it) => h`<div class="setting-row">
+          <div class="setting-text"><div class="strong">${it.label}</div><p class="small muted">${it.description}</p>
+            <p class="tiny muted">Used by: ${it.consumer}${it.placeholders ? h` · Placeholders: <span class="mono">${it.placeholders.map((p) => `{${p}}`).join(" ")}</span>` : ""}${it.isDefault ? "" : h` · <span class="badge" data-tone="info">Changed</span>`}</p></div>
+          <div class="setting-control">${settingControl(it, writable)}</div></div>`)}</div></section>`;
+    })}`);
+    const lbl = (key) => (this.rows.find((r) => r.key === key) || { label: key }).label;
+    const def = (key) => this.rows.find((r) => r.key === key) || { type: "string" };
+    setHtml(document.getElementById("st-history"), table([
+      { label: "Setting", render: (r) => cell(lbl(r.key), r.reason ? `Reason: ${r.reason}` : "") },
+      { label: "Change", render: (r) => h`<span class="small"><span class="muted">${settingValueLabel(def(r.key), r.before)}</span> → <span class="strong">${settingValueLabel(def(r.key), r.after)}</span></span>` },
+      { label: "By", render: (r) => cell(r.adminEmail || r.adminUid) },
+      { label: "When", render: (r) => cell(fmtDateTime(r.at), relTime(r.at)) },
+    ], this.history, { empty: stateEmpty("No changes yet", "Changes you apply appear here.") }));
+  },
+};
+function settingsSave(form) {
+  if (!can("settings:write")) { toast("Your role cannot change settings.", "bad"); return; }
+  const view = VIEWS.settings;
+  const fd = new FormData(form);
+  const changes = {};
+  const expectedVersions = {};
+  for (const s of view.rows) {
+    let v;
+    if (s.type === "boolean") v = fd.has(s.key);
+    else if (s.type === "integer") {
+      const rawValue = String(fd.get(s.key) ?? "").trim();
+      if (!/^\d+$/.test(rawValue) || Number(rawValue) < (s.min ?? 0) || Number(rawValue) > (s.max ?? 1e9)) {
+        toast(`${s.label} must be a whole number between ${s.min} and ${s.max}.`, "bad");
+        return;
+      }
+      v = Number(rawValue);
+    } else v = String(fd.get(s.key) ?? "").replace(/\s+/g, " ").trim();
+    if (v !== s.value) {
+      changes[s.key] = v;
+      expectedVersions[s.key] = s.version;
+    }
+  }
+  const keys = Object.keys(changes);
+  if (!keys.length) { toast("Nothing to save: no setting was changed.", "info"); return; }
+  openDialog({
+    title: `Apply ${keys.length} change${keys.length > 1 ? "s" : ""}?`,
+    submitLabel: "Apply changes",
+    body: h`<p>These take effect for everyone within a few seconds.</p>
+      <ul class="diff-list">${keys.map((k) => {
+        const s = view.rows.find((r) => r.key === k);
+        return h`<li><span class="strong">${s.label}</span><span class="small"><span class="muted">${settingValueLabel(s, s.value)}</span> → <span class="strong">${settingValueLabel(s, changes[k])}</span></span></li>`;
+      })}</ul>
+      <div class="field"><label for="dlg-reason">Reason (optional, saved in the audit log)</label><textarea class="textarea" id="dlg-reason" name="reason" maxlength="300" placeholder="e.g. Heavy rain in Greater Noida"></textarea></div>`,
+    onSubmit: async (v) => {
+      try {
+        await PUT("/v1/admin/settings", { changes, expectedVersions, ...(v.reason ? { reason: v.reason } : {}) });
+      } catch (err) {
+        if (err && err.status === 422 && err.body && err.body.fields) throw invalid(Object.values(err.body.fields)[0]);
+        if (err && err.status === 409) throw invalid("Someone else changed these settings since you opened the page. Close this, refresh, and try again.");
+        throw err;
+      }
+      toast(`Applied ${keys.length} setting change${keys.length > 1 ? "s" : ""}.`);
+      load(VIEWS.settings, { silent: true });
+    },
+  });
+}
+
 /* Device sessions & security -------------------------------------------------- */
 VIEWS.security = {
   state: { status: "ALL" },
@@ -2850,6 +2968,59 @@ function setState(view, patch, debounced) {
   load(view, { silent: false });
 }
 
+/* Global search (TSK-PAYMENT-WORKER-UX-001 P3) -----------------------------------
+ * One box for bookings, customers and specialists. Server filters each group by role. */
+const gsearch = { seq: 0, timer: null };
+function gsearchBox() { return document.getElementById("gsearch-results"); }
+function closeGlobalSearch() {
+  const box = gsearchBox();
+  if (!box) return;
+  box.hidden = true;
+  const input = document.getElementById("gsearch-input");
+  if (input) input.setAttribute("aria-expanded", "false");
+}
+function globalSearchInput(el) {
+  const q = el.value.trim().slice(0, 60);
+  clearTimeout(gsearch.timer);
+  const mySeq = ++gsearch.seq;
+  if (q.length < 2) { closeGlobalSearch(); return; }
+  gsearch.timer = setTimeout(async () => {
+    try {
+      const r = await GET(`/v1/admin/search?q=${enc(q)}`);
+      if (mySeq !== gsearch.seq) return; // a newer query is in flight
+      renderGlobalSearch(r.data || {});
+    } catch (err) {
+      if (mySeq !== gsearch.seq) return;
+      setHtml(gsearchBox(), h`<div class="gs-empty">${err && err.message ? err.message : "Search failed."}</div>`);
+      gsearchBox().hidden = false;
+    }
+  }, 250);
+}
+function renderGlobalSearch(d) {
+  const group = (title, items, render) => items && items.length ? h`<div class="gs-group"><div class="gs-title">${title}</div>${items.map(render)}</div>` : "";
+  const parts = [
+    group("Bookings", d.bookings, (b) => h`<button type="button" class="gs-item" ${act("gsOpen", "booking", b.bookingId)}><span class="mono strong">${b.bookingId}</span><span class="small muted">${[b.serviceName, label(b.status), b.locality].filter(Boolean).join(" · ")}</span></button>`),
+    group("Customers", d.customers, (c) => h`<button type="button" class="gs-item" ${act("gsOpen", "customer", c.uid)}><span class="strong">${c.displayName || c.uid}</span><span class="small muted">${c.phone || c.uid}</span></button>`),
+    group("Specialists", d.partners, (p) => h`<button type="button" class="gs-item" ${act("gsOpen", "partner", p.uid)}><span class="strong">${p.fullName}${p.isDemoAccount ? h` <span class="badge" data-tone="warn">DEMO</span>` : ""}</span><span class="small muted">${[p.phone, label(p.verificationStatus)].filter(Boolean).join(" · ")}</span></button>`),
+  ].filter(Boolean);
+  const empty = !parts.length ? h`<div class="gs-empty">No matches for “${d.query || ""}”.</div>` : "";
+  const hidden = d.hidden && d.hidden.length ? h`<div class="gs-note">Not shown for your role: ${d.hidden.join(", ")}</div>` : "";
+  setHtml(gsearchBox(), h`${parts}${empty}${hidden}`);
+  gsearchBox().hidden = false;
+  const input = document.getElementById("gsearch-input");
+  if (input) input.setAttribute("aria-expanded", "true");
+}
+function gsOpen(kind, id) {
+  closeGlobalSearch();
+  if (kind === "booking") return openBooking(id);
+  if (kind === "partner") return openPartner(id);
+  return openCustomer(id);
+}
+document.addEventListener("click", (event) => {
+  const root = document.getElementById("gsearch");
+  if (root && !root.contains(event.target)) closeGlobalSearch();
+});
+
 const ACTIONS = Object.freeze({
   // Shell
   navigate: (_el, id) => navigate(id),
@@ -2926,12 +3097,15 @@ const ACTIONS = Object.freeze({
   couponRedemptions: (_el, id, code) => couponRedemptions(id, code),
   deviceReassign: (_el, scope, scopeId, campaignId) => deviceReassign(scope, scopeId, campaignId),
   bannerEdit: (_el, title) => bannerEdit(title),
+  // Global search
+  gsOpen: (_el, kind, id) => gsOpen(kind, id),
   // Audit
   openAudit: (_el, id) => openAudit(id),
   auditPage: (_el, page) => setState(VIEWS.audit, { page }),
 });
 
 const INPUT_ACTIONS = Object.freeze({
+  globalSearch: (el) => globalSearchInput(el),
   bookingSearch: (el) => setState(VIEWS.bookings, { search: el.value.trim().slice(0, 80), page: 1 }, true),
   catalogueSearch: (el) => setState(VIEWS.catalogue, { search: el.value.trim().slice(0, 80), page: 1 }, true),
   customerSearch: (el) => setState(VIEWS.customers, { search: el.value.trim().slice(0, 80), page: 1 }, true),
@@ -2958,6 +3132,7 @@ const SUBMIT_ACTIONS = Object.freeze({
   signIn: (form) => signIn(form),
   dialogSubmit: (form) => dialogSubmit(form),
   pricingSave: (form) => pricingSave(form),
+  settingsSave: (form) => settingsSave(form),
 });
 
 function readActionArgs(el) {
@@ -2999,6 +3174,16 @@ document.addEventListener("click", (event) => {
   runAction(ACTIONS, el.dataset.action, el, readActionArgs(el));
 });
 document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && gsearchBox() && !gsearchBox().hidden) {
+    closeGlobalSearch();
+    return;
+  }
+  // "/" jumps to global search (unless the user is typing in a field).
+  if (event.key === "/" && !(event.target && event.target.closest && event.target.closest("input, textarea, select, [contenteditable]"))) {
+    const input = document.getElementById("gsearch-input");
+    if (input) { event.preventDefault(); input.focus(); }
+    return;
+  }
   if (event.key === "Escape") {
     if (document.getElementById("dialog-layer")) closeDialog();
     else if (overlay.kind) closeOverlay();

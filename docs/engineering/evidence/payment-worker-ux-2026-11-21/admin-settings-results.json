@@ -1,0 +1,123 @@
+{
+  "at": "2026-11-21T16:28:26.251Z",
+  "results": [
+    {
+      "name": "settings page renders the registry",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "each setting says where it is used",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "announcement toggle hit-test",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "review dialog lists the diff",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "diff shows before → after",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "apply → success toast",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "change history shows the reason",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "server stored the change (version 1, audited)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Review button is not covered (e.g. by a toast) right after a save",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "out-of-range hold is refused with a clear message",
+      "ok": true,
+      "detail": "typed value=99; toasts=\"Applied 2 setting changes.\\nPayment hold (minutes) must be a whole number between 5 and 30.\""
+    },
+    {
+      "name": "nothing invalid was stored",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "'/' focuses global search",
+      "ok": true,
+      "detail": "gsearch-input"
+    },
+    {
+      "name": "search finds the demo specialist, labelled DEMO",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "selecting a result opens the specialist drawer",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "settings has no horizontal overflow at 390px",
+      "ok": true,
+      "detail": "0px"
+    },
+    {
+      "name": "customer home shows the operator announcement",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no uncaught page exceptions",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no CSP violations",
+      "ok": true,
+      "detail": ""
+    }
+  ],
+  "events": {
+    "console": [
+      {
+        "type": "warning",
+        "text": "\"shadow*\" style props are deprecated. Use \"boxShadow\"."
+      },
+      {
+        "type": "warning",
+        "text": "\"textShadow*\" style props are deprecated. Use \"textShadow\"."
+      },
+      {
+        "type": "warning",
+        "text": "\"shadow*\" style props are deprecated. Use \"boxShadow\"."
+      },
+      {
+        "type": "warning",
+        "text": "\"textShadow*\" style props are deprecated. Use \"textShadow\"."
+      },
+      {
+        "type": "warning",
+        "text": "props.pointerEvents is deprecated. Use style.pointerEvents"
+      }
+    ],
+    "exceptions": [],
+    "csp": [],
+    "network": [],
+    "securityLog": []
+  }
+}
