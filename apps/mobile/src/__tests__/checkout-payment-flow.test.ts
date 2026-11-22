@@ -191,23 +191,38 @@ describe("payForBooking — native", () => {
     expect(d.verify).not.toHaveBeenCalled();
   });
 
-  it("a gateway error is a failure with its description", async () => {
+  it("an ambiguous SDK rejection is pending, preserving its description", async () => {
     const d = deps({
       platform: "android",
       loadNativeCheckout: () => ({ default: { open: jest.fn(async () => Promise.reject({ code: 1, description: "Card declined" })) } }),
     });
     const out = await payForBooking(order, d);
-    expect(out.kind).toBe("failed");
+    expect(out.kind).toBe("verification_pending");
     expect((out as any).message).toMatch(/^Card declined\./);
+    expect((out as any).message).toMatch(/Don.t pay again/);
   });
 
-  it("a response without a signature is a failure and is never sent to verify", async () => {
+  it("a success callback without a signature is uncertain and is never sent to verify", async () => {
     const d = deps({
       platform: "android",
       loadNativeCheckout: () => ({ default: { open: jest.fn(async () => ({ razorpay_payment_id: "pay_1" })) } }),
     });
-    expect((await payForBooking(order, d)).kind).toBe("failed");
+    const out = await payForBooking(order, d);
+    expect(out.kind).toBe("verification_pending");
+    expect((out as any).message).toMatch(/Don.t pay again/);
     expect(d.verify).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { bookingId: order.bookingId, status: "CONFIRMED" },
+    { bookingId: "ZA-OTHER", status: "CONFIRMED", paymentStatus: "PAID" },
+  ])("does not report success for an unproven or mismatched verify result: %j", async (data) => {
+    const d = deps({
+      platform: "android",
+      loadNativeCheckout: () => ({ open: async () => ({ razorpay_payment_id: "pay_1", razorpay_signature: "sig" }) }),
+      verify: async () => ({ data }),
+    });
+    expect((await payForBooking(order, d)).kind).toBe("verification_pending");
   });
 
   it("succeeds only through server verification", async () => {
@@ -223,7 +238,7 @@ describe("payForBooking — native", () => {
       loadNativeCheckout: () => ({ default: { open: jest.fn(async () => Promise.reject({ code: 2, description: "Network error" })) } }),
     });
     const out = await payForBooking(order, d);
-    expect(out.kind).toBe("failed");
+    expect(out.kind).toBe("verification_pending");
     expect((out as any).message).not.toMatch(/haven't been charged/);
   });
 });

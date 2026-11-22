@@ -78,7 +78,7 @@ const LIVE_PAID_STATUSES = new Set([
 
 export function isConfirmedAndPaid(result: VerifyResult["data"] | undefined | null): boolean {
   if (!result) return false;
-  return LIVE_PAID_STATUSES.has(result.status) && (result.paymentStatus === undefined || result.paymentStatus === "PAID");
+  return LIVE_PAID_STATUSES.has(result.status) && result.paymentStatus === "PAID";
 }
 
 /**
@@ -100,7 +100,7 @@ export function isGatewayUnavailableError(err: unknown): boolean {
 type GatewayResult =
   | { type: "success"; response: GatewaySuccessResponse }
   | { type: "dismissed"; lastFailure: string | null }
-  | { type: "error"; message: string }
+  | { type: "uncertain"; message: string }
   | { type: "unavailable"; message: string };
 
 function checkoutOptions(order: GatewayOrder, deps: CheckoutDeps) {
@@ -179,8 +179,8 @@ async function openNative(order: GatewayOrder, deps: CheckoutDeps): Promise<Gate
     // only an explicit cancellation counts as one; anything else never claims "not charged".
     if (/cancel/i.test(description)) return { type: "dismissed", lastFailure: null };
     return {
-      type: "error",
-      message: `${sentence(description) || "The payment could not be completed."} If money left your account, it will show in My Bookings or be refunded.`,
+      type: "uncertain",
+      message: `${sentence(description) || "We couldn't check the payment status."} Don't pay again until you've checked whether the payment went through.`,
     };
   }
 }
@@ -193,11 +193,14 @@ export async function payForBooking(order: GatewayOrder, deps: CheckoutDeps): Pr
 
   if (result.type === "unavailable") return { kind: "unavailable", message: result.message };
   if (result.type === "dismissed") return { kind: "cancelled", lastFailure: result.lastFailure };
-  if (result.type === "error") return { kind: "failed", message: result.message };
+  if (result.type === "uncertain") return { kind: "verification_pending", message: result.message };
 
   const r = result.response;
   if (!r.razorpay_payment_id || !r.razorpay_signature) {
-    return { kind: "failed", message: "The payment did not complete. You have not been charged for this booking." };
+    return {
+      kind: "verification_pending",
+      message: "We couldn't verify the result from the payment window. Don't pay again until you've checked whether the payment went through.",
+    };
   }
 
   try {
@@ -209,13 +212,14 @@ export async function payForBooking(order: GatewayOrder, deps: CheckoutDeps): Pr
     });
     const paid = deps.isPaid
       ? deps.isPaid(verified)
-      : isConfirmedAndPaid(verified?.data) || isPaidNeedsRecovery(verified?.data);
+      : verified?.data?.bookingId === order.bookingId &&
+        (isConfirmedAndPaid(verified.data) || isPaidNeedsRecovery(verified.data));
     if (paid) {
       return { kind: "paid", bookingId: order.bookingId, bookingStatus: String(verified?.data?.status ?? "CONFIRMED") };
     }
     return {
       kind: "verification_pending",
-      message: "We're confirming your payment with the bank. Your booking will update in My Bookings shortly.",
+      message: "We couldn't confirm the payment yet. Don't pay again. Check the status in My Bookings.",
     };
   } catch (err: any) {
     // The gateway said the payment succeeded, so money may have moved even when the server
@@ -239,7 +243,7 @@ export async function payForBooking(order: GatewayOrder, deps: CheckoutDeps): Pr
     }
     return {
       kind: "verification_pending",
-      message: "Your payment went through, but we couldn't confirm it yet. Don't pay again. Your booking will update in My Bookings shortly.",
+      message: "We couldn't confirm whether your payment went through. Don't pay again. Check the status in My Bookings.",
     };
   }
 }
