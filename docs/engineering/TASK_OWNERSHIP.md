@@ -471,3 +471,34 @@ One writer per area. Subagents edit only their listed files, do **not** commit, 
   - Monorepo TypeScript: 0 errors across backend, mobile, and shared workspaces (`npm run typecheck`).
 - **Independent Review:**
   - Subagent Agent 5 (Independent Reviewer, conversationId `91b9a4f6-8d86-46e9-aa81-e42261b79243`) conducted an exhaustive code, lifecycle, and pricing review and issued formal **FINAL VERDICT: APPROVE**.
+
+---
+
+## 19. Task Ownership: TSK-QUOTE-PASS-MIXED-CART-001 (Finding 17 / CDE-005)
+
+- **Task ID:** `TSK-QUOTE-PASS-MIXED-CART-001` (Stage 58)
+- **Title:** Quote Engine Pass Coverage for Mixed Carts & Anti-Exploit Enforcement
+- **Primary Owner:** Chief Orchestrator (Agent 1)
+- **Reviewer:** Subagent Agent 5 (Independent Reviewer, conversationId `91b9a4f6-8d86-46e9-aa81-e42261b79243`)
+- **Scope & Objectives:**
+  - **Single-Service Pass Cart Isolation (Finding 17 / CDE-005):** In `apps/backend/src/routes/quotes.ts`, replace the whole-cart discount exploit where `items.some((i) => i.serviceId === pass.serviceId)` zeroes out an entire mixed cart. Restrict pass coverage strictly to items matching `pass.serviceId` (or all items if `pass.serviceId === "all"`). Capping `passDiscountPaise = Math.min(eligibleSubtotalPaise, Math.max(0, subtotalPaise - discountPaise))`.
+  - **Platform Service Fee Waive Invariant:** Waive the ₹19 platform fee (`SERVICE_FEE_PAISE`) ONLY when the pass completely covers 100% of the cart subtotal (`subtotalPaise - discountPaise <= 0`). In mixed carts with remaining payable services, standard platform fee applies.
+  - **Booking Validation & Persistence:** In `apps/backend/src/routes/bookings.ts`, accept `passDiscountPaise` in `createBookingSchema`, set `passAmountRedeemedPaise = body.passDiscountPaise ?? body.discountPaise ?? 0` for non-zero mixed carts, and persist `passDiscountPaise` on `Booking.create`.
+  - **Mobile Store Alignment:** In `apps/mobile/src/store/index.ts`, update `PartnerProfileSummary.rating: number | null` aligning with genuine null metrics for unrated partners from Stage 57.
+  - **Adversarial Test Suite:** Implement `apps/backend/src/tests/quote-pass-mixed-cart-coverage.test.ts` with 8 adversarial scenarios covering pure pass carts, mixed carts, universal passes, non-matching pass rejection, multiple items, coupon+pass stacking, HMAC tampering rejection, and cancellation pass restoration.
+- **Status:** COMPLETED & VERIFIED
+- **Deliverables:**
+  1. `apps/backend/src/routes/quotes.ts`: Pass coverage isolated to matching services; platform fee preserved for mixed carts.
+  2. `apps/backend/src/routes/bookings.ts`: `passDiscountPaise` schema validation, accurate `passAmountRedeemedPaise` computation, and database persistence.
+  3. `apps/mobile/src/store/index.ts`: `PartnerProfileSummary.rating: number | null`.
+  4. `apps/mobile/app/checkout/review.tsx`: Updated pass breakdown and savings label in mobile review screen.
+  5. `apps/backend/src/tests/quote-pass-mixed-cart-coverage.test.ts`: 8 adversarial integration tests.
+  6. `apps/backend/src/tests/security-r4-quote-binding.test.ts`: Dynamic idempotency key generation to prevent cross-run collisions.
+- **Verification Evidence:**
+  - `src/tests/quote-pass-mixed-cart-coverage.test.ts`: 8/8 PASS.
+  - `src/tests/security-r4-quote-binding.test.ts`: 9/9 PASS.
+  - Full Backend Test Suite: 89/89 test files PASS, 1,011/1,011 tests PASS (100%).
+  - Full Mobile Test Suite: 53/53 test suites PASS, 455/455 tests PASS (100%).
+  - Monorepo Total: 1,466/1,466 tests PASS across backend and mobile.
+  - Monorepo TypeScript: 0 errors across backend, mobile, and shared workspaces (`npm run typecheck`).
+

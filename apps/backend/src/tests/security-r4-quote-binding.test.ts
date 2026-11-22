@@ -596,7 +596,7 @@ describe("Remediation Wave 1 (R4): Quote Cryptographic Binding & Tamper Resistan
         });
 
       const qA = quoteAlice.body.data;
-      const sharedIdemKey = "IDEM-TEST-SHARED-12345";
+      const sharedIdemKey = `IDEM-TEST-SHARED-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
       const aliceRes = await request(app)
         .post("/v1/bookings")
