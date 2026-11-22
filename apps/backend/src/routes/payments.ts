@@ -478,6 +478,20 @@ router.post("/webhook", async (req: Request, res: Response): Promise<void> => {
     const orConditions: any[] = [];
     if (rPaymentId) orConditions.push({ providerPaymentId: rPaymentId }, { gatewayPaymentId: rPaymentId });
     if (orderId) orConditions.push({ providerOrderId: orderId });
+    // A partial refund (e.g. from the gateway dashboard) must not put the payment in PROCESSING, where no
+    // route can claim it again (CDE-012): flag it for admin triage instead.
+    const target: any = orConditions.length > 0 ? await Payment.findOne({ $or: orConditions }).select("amountPaise bookingId").lean() : null;
+    if (target && typeof rAmount === "number" && rAmount < target.amountPaise) {
+      await Payment.updateOne(
+        { _id: target._id },
+        {
+          $set: { isOrphanReconciled: true, reconciledAt: new Date(), reconciliationNotes: `Partial refund ${rId ?? ""} of ${rAmount} paise created for a ${target.amountPaise} paise payment (booking ${target.bookingId}); requires admin triage.` },
+          $addToSet: { eventIds: rawEventId },
+        },
+      );
+      res.json({ received: true, status: "PARTIAL_REFUND_FLAGGED" });
+      return;
+    }
     // Conditional update (CDE-011): never regress a COMPLETED refund, even if one is recorded concurrently.
     if (orConditions.length > 0) {
       await Payment.updateOne(
@@ -700,7 +714,7 @@ router.post("/:bookingId/refund", requireAuth, async (req: AuthRequest, res: Res
     // Claim the refund atomically so a double tap cannot issue two gateway refunds.
     const claimed = await Payment.findOneAndUpdate(
       { _id: payment._id, status: "CAPTURED", refundStatus: { $in: ["NONE", "FAILED"] } },
-      { $set: { refundStatus: "REQUESTED" } },
+      { $set: { refundStatus: "REQUESTED", refundPriorBookingStatus: booking.status } },
       { returnDocument: "after" },
     );
     if (!claimed) {
@@ -733,6 +747,28 @@ router.post("/:bookingId/refund", requireAuth, async (req: AuthRequest, res: Res
       }
       console.error("[PAYMENTS-REFUND] Gateway refund rejected:", outcome.message);
       res.status(502).json({ error: "The refund could not be started. Please try again.", code: "GATEWAY_REFUND_FAILED" });
+      return;
+    }
+    if (outcome.kind === "PARTIAL_EXISTS") {
+      await Payment.updateOne(
+        { _id: payment._id, refundStatus: "REQUESTED" },
+        {
+          $set: {
+            refundStatus: "FAILED",
+            refundAmountPaise: outcome.refundedPaise,
+            isOrphanReconciled: true,
+            reconciledAt: new Date(),
+            reconciliationNotes: `Partial refund of ${outcome.refundedPaise} of ${payment.amountPaise} paise exists at the gateway for booking ${booking.bookingId}; an admin may top it up. Requires admin triage.`,
+          },
+        },
+      );
+      if (priorStatus !== "REFUND_PENDING") {
+        await Booking.updateOne({ bookingId: booking.bookingId, status: "REFUND_PENDING" }, { $set: { status: priorStatus } });
+      }
+      res.status(409).json({
+        error: "Part of this payment has already been refunded. Our support team will complete the rest; you don't need to do anything.",
+        code: "PARTIAL_REFUND_EXISTS",
+      });
       return;
     }
     if (outcome.kind === "IN_DOUBT") {

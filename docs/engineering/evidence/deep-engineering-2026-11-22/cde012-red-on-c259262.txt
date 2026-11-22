@@ -1,0 +1,20 @@
+   × #2a an in-doubt customer refund that turns out FAILED gives the booking back its previous state 261ms
+     → expected 'REFUND_PENDING' to be 'ASSIGNMENT_FAILED' // Object.is equality
+   × #2b an admin goodwill refund on a COMPLETED booking that ends FAILED leaves it COMPLETED 39ms
+     → expected 'REFUND_PENDING' to be 'COMPLETED' // Object.is equality
+   × #3a a refund.created webhook for a PARTIAL dashboard refund never freezes the payment in PROCESSING 30ms
+     → expected 'PROCESSING' not to be 'PROCESSING' // Object.is equality
+   × #3b with a partial refund at the gateway, a customer refund is refused clearly and nothing is frozen 75ms
+     → expected 202 to be 409 // Object.is equality
+   × #3c an admin may explicitly top up a partial refund to the full amount (a deliberate human decision) 33ms
+     → expected 202 to be 409 // Object.is equality
+   × #5 two overlapping live holds left behind (crash between confirm write and check) are repaired: newer wins 60ms
+     → expected [ 'RES-CDE012-OLD', 'RES-CDE012-NEW' ] to deeply equal [ 'RES-CDE012-NEW' ]
+   × #6 a refund still in doubt after 5 minutes is not declared failed (provider listing may lag) 25ms
+     → expected 'FAILED' to be 'REQUESTED' // Object.is equality
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 7 ⎯⎯⎯⎯⎯⎯⎯
+      Tests  7 failed | 1 passed (8)
+   × #4 a benign booking write while the customer picks a time does not fail the recovery reschedule 155ms
+     → expected false to be true // Object.is equality
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+      Tests  1 failed | 7 skipped (8)

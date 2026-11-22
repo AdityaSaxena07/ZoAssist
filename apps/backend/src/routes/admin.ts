@@ -4156,7 +4156,7 @@ router.post(
         // Same claim rules as the customer route (CDE-011): only NONE/FAILED can be claimed, as REQUESTED.
         // REQUESTED = another refund in flight or in doubt; it is never claimed a second time.
         { bookingId, status: "CAPTURED", refundStatus: { $in: ["NONE", "FAILED"] } },
-        { $set: { refundStatus: "REQUESTED", refundReason } },
+        { $set: { refundStatus: "REQUESTED", refundReason, refundPriorBookingStatus: booking.status } },
         { returnDocument: "after" },
       );
       if (!claimed) {
@@ -4211,6 +4211,8 @@ router.post(
           gatewayPaymentId: pId,
           amountPaise: claimed.amountPaise,
           notes: { bookingId, reason: refundReason },
+          // Explicit, per-request admin decision; never a default (CDE-012).
+          allowPartialTopUp: req.body?.allowPartialTopUp === true,
         });
         if (outcome.kind === "REJECTED") {
           console.error("[ADMIN-FINANCE] Razorpay refund rejected:", outcome.message);
@@ -4219,6 +4221,21 @@ router.post(
             await Booking.updateOne({ bookingId, status: "REFUND_PENDING" }, { $set: { status: priorBookingStatus } });
           }
           res.status(502).json({ error: "The payment gateway did not accept the refund. No refund was recorded; you can retry.", code: "GATEWAY_REFUND_FAILED" });
+          return;
+        }
+        if (outcome.kind === "PARTIAL_EXISTS") {
+          await Payment.updateOne(
+            { _id: claimed._id, refundStatus: "REQUESTED" },
+            { $set: { refundStatus: "FAILED", refundAmountPaise: outcome.refundedPaise, reconciliationNotes: `Partial refund of ${outcome.refundedPaise} of ${claimed.amountPaise} paise exists at the gateway; requires admin triage.`, isOrphanReconciled: true, reconciledAt: new Date() } },
+          );
+          if (priorBookingStatus !== "REFUND_PENDING") {
+            await Booking.updateOne({ bookingId, status: "REFUND_PENDING" }, { $set: { status: priorBookingStatus } });
+          }
+          res.status(409).json({
+            error: `A partial refund of ${outcome.refundedPaise} paise already exists at the gateway. To refund the remainder, retry with allowPartialTopUp: true.`,
+            code: "PARTIAL_REFUND_EXISTS",
+            refundedPaise: outcome.refundedPaise,
+          });
           return;
         }
         if (outcome.kind === "IN_DOUBT") {

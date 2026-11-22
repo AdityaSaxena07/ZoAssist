@@ -732,6 +732,48 @@ export async function confirmSlotReservation(
   return { success: true, reservation };
 }
 
+/**
+ * Invariant repair (CDE-012, review #5): a crash between a confirm's write and its rival check can leave two
+ * overlapping live holds of different bookings on one worker. Resolve each overlap the same way the
+ * confirm would have: the newer hold wins, the older yields (EXPIRED). The paid booking that loses its hold
+ * is then picked up by the lapse detector and offered recovery.
+ */
+export async function repairOverlappingHolds(fromDate: string, limit = 5000): Promise<number> {
+  const now = new Date();
+  const live: any[] = await WorkerSlotReservation.find({
+    date: { $gte: fromDate },
+    $or: [{ status: "CONFIRMED" }, { status: "HELD", heldUntil: { $gt: now } }],
+  })
+    .select("reservationId bookingId partnerUid date bufferStartMinutes bufferEndMinutes createdAt")
+    .sort({ partnerUid: 1, date: 1, bufferStartMinutes: 1 })
+    .limit(limit)
+    .lean();
+  let repaired = 0;
+  const yielded = new Set<string>();
+  for (let i = 0; i < live.length; i++) {
+    const a = live[i]!;
+    if (yielded.has(a.reservationId)) continue;
+    for (let j = i + 1; j < live.length; j++) {
+      const b = live[j]!;
+      if (b.partnerUid !== a.partnerUid || b.date !== a.date || b.bufferStartMinutes >= a.bufferEndMinutes) break;
+      if (yielded.has(b.reservationId) || (a.bookingId && a.bookingId === b.bookingId)) continue;
+      const loser = isNewerHold(a, b) ? b : a;
+      const winner = loser === a ? b : a;
+      const r = await WorkerSlotReservation.updateOne(
+        { reservationId: loser.reservationId, status: { $in: ["HELD", "CONFIRMED"] } },
+        { $set: { status: "EXPIRED", releasedAt: now, releaseReason: `OVERLAP_REPAIRED_FOR_${winner.reservationId}` } },
+      );
+      if (r.modifiedCount === 1) {
+        repaired += 1;
+        yielded.add(loser.reservationId);
+        console.warn(`[worker-slots] repaired overlapping holds: ${loser.reservationId} yielded to ${winner.reservationId}`);
+      }
+      if (loser === a) break;
+    }
+  }
+  return repaired;
+}
+
 /** Ordering of two holds for the same worker window: the later-created one wins a conflict. */
 function isNewerHold(a: any, b: any): boolean {
   const ta = new Date(a.createdAt ?? 0).getTime();

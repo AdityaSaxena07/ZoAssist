@@ -1,0 +1,8 @@
+  ✓ #2a an in-doubt customer refund that turns out FAILED gives the booking back its previous state
+  ✓ #2b an admin goodwill refund on a COMPLETED booking that ends FAILED leaves it COMPLETED
+  ✓ #3a a refund.created webhook for a PARTIAL dashboard refund never freezes the payment in PROCESSING
+  ✓ #3b with a partial refund at the gateway, a customer refund is refused clearly and nothing is frozen
+  ✓ #3c an admin may explicitly top up a partial refund to the full amount (a deliberate human decision)
+  ✓ #4 a benign booking write while the customer picks a time does not fail the recovery reschedule
+  ✓ #5 two overlapping live holds left behind (crash between confirm write and check) are repaired: newer wins
+  ✓ #6 a refund still in doubt after 5 minutes is not declared failed (provider listing may lag)

@@ -21,14 +21,17 @@ import {
 } from "../lib/razorpay.js";
 import { dispatchLifecycleNotification } from "../lib/notification-service.js";
 
-const IN_DOUBT_GRACE_MS = 2 * 60 * 1000;
+/** Long enough for gateway calls (20 s timeout) to finish and for a lagging refund listing to catch up. */
+const IN_DOUBT_GRACE_MS = 10 * 60 * 1000;
 const PROCESSING_POLL_MS = 10 * 60 * 1000;
 const BATCH = 50;
 
 export type GatewayRefundOutcome =
   | { kind: "SETTLED"; refund: RazorpayRefund; adopted: boolean }
   | { kind: "REJECTED"; message: string }
-  | { kind: "IN_DOUBT"; message: string };
+  | { kind: "IN_DOUBT"; message: string }
+  /** A partial refund already exists; topping it up is a deliberate admin decision, never automatic. */
+  | { kind: "PARTIAL_EXISTS"; refundedPaise: number; message: string };
 
 function liveRefunds(list: RazorpayRefund[]): RazorpayRefund[] {
   return list.filter((r) => String(r.status || "").toLowerCase() !== "failed");
@@ -48,10 +51,16 @@ function coveringRefund(list: RazorpayRefund[], amountPaise: number): RazorpayRe
  * Executes (or adopts) a FULL refund of a captured payment at the gateway. Never throws for gateway
  * outcomes. The caller must already hold its refund claim on the Payment.
  */
+function refundedTotal(list: RazorpayRefund[]): number {
+  return liveRefunds(list).reduce((sum, r) => sum + (Number(r.amount) || 0), 0);
+}
+
 export async function executeGatewayRefund(input: {
   gatewayPaymentId: string;
   amountPaise: number;
   notes?: Record<string, string>;
+  /** Admin-only, explicit: refund just the remainder when a partial refund already exists. */
+  allowPartialTopUp?: boolean;
 }): Promise<GatewayRefundOutcome> {
   let existing: RazorpayRefund[];
   try {
@@ -62,17 +71,23 @@ export async function executeGatewayRefund(input: {
   }
   const covering = coveringRefund(existing, input.amountPaise);
   if (covering) return { kind: "SETTLED", refund: covering, adopted: true };
-  if (liveRefunds(existing).length > 0) {
+  const already = refundedTotal(existing);
+  if (already > 0 && !input.allowPartialTopUp) {
     // A partial refund exists (e.g. issued from the gateway dashboard): never top it up automatically.
-    return { kind: "IN_DOUBT", message: "A partial refund already exists at the gateway; requires admin triage." };
+    return { kind: "PARTIAL_EXISTS", refundedPaise: already, message: `A partial refund of ${already} paise already exists at the gateway.` };
   }
+  const amountToRefund = input.amountPaise - already;
 
   try {
     const refund = await createRazorpayRefund({
       paymentId: input.gatewayPaymentId,
-      amountPaise: input.amountPaise,
+      amountPaise: amountToRefund,
       ...(input.notes ? { notes: input.notes } : {}),
     });
+    if (already > 0) {
+      const combined = coveringRefund([...existing, refund], input.amountPaise);
+      if (combined) return { kind: "SETTLED", refund: combined, adopted: false };
+    }
     return { kind: "SETTLED", refund, adopted: false };
   } catch (err) {
     if (err instanceof RazorpayRequestError && !err.ambiguous) {
@@ -82,7 +97,7 @@ export async function executeGatewayRefund(input: {
         const after = await fetchRazorpayRefunds(input.gatewayPaymentId);
         const found = coveringRefund(after, input.amountPaise);
         if (found) return { kind: "SETTLED", refund: found, adopted: true };
-        if (liveRefunds(after).length > 0) return { kind: "IN_DOUBT", message: "A partial refund exists at the gateway; requires admin triage." };
+        if (liveRefunds(after).length > 0) return { kind: "PARTIAL_EXISTS", refundedPaise: refundedTotal(after), message: "A partial refund exists at the gateway." };
       } catch {
         return { kind: "IN_DOUBT", message: `${err.message} (and the provider could not be re-checked)` };
       }
@@ -172,6 +187,7 @@ export async function reconcileInDoubtRefunds(now = new Date()): Promise<{ settl
       );
       if (r.modifiedCount === 1) {
         failed += 1;
+        await restoreBookingAfterFailedRefund(p);
         await dispatchLifecycleNotification({
           type: "SYSTEM",
           recipientUid: p.customerUid,
@@ -185,16 +201,33 @@ export async function reconcileInDoubtRefunds(now = new Date()): Promise<{ settl
       continue;
     }
     if (liveRefunds(list).length > 0 && !covering) {
-      await Payment.updateOne(
-        { _id: p._id },
-        { $set: { isOrphanReconciled: true, reconciledAt: now, reconciliationNotes: `Partial refund found at the gateway for booking ${p.bookingId}; requires admin triage.` } },
+      // Partial refund at the provider: never leave the claim frozen. FAILED (admin may top up explicitly).
+      const r = await Payment.updateOne(
+        { _id: p._id, refundStatus: p.refundStatus },
+        {
+          $set: {
+            refundStatus: "FAILED",
+            refundAmountPaise: refundedTotal(list),
+            isOrphanReconciled: true,
+            reconciledAt: now,
+            reconciliationNotes: `Partial refund of ${refundedTotal(list)} of ${p.amountPaise} paise found at the gateway for booking ${p.bookingId}; an admin may top it up. Requires admin triage.`,
+          },
+        },
       );
+      if (r.modifiedCount === 1) await restoreBookingAfterFailedRefund(p);
       continue;
     }
     // Still pending at the provider: touch so the poll interval applies.
     await Payment.updateOne({ _id: p._id, refundStatus: p.refundStatus }, { $set: { refundStatus: p.refundStatus } });
   }
   return { settled, failed };
+}
+
+/** A refund that did not happen gives the booking back the status it had before the refund claim. */
+export async function restoreBookingAfterFailedRefund(p: { bookingId: string; refundPriorBookingStatus?: string | null }): Promise<void> {
+  const prior = p.refundPriorBookingStatus;
+  if (!prior || prior === "REFUND_PENDING") return;
+  await Booking.updateOne({ bookingId: p.bookingId, status: "REFUND_PENDING" }, { $set: { status: prior } });
 }
 
 let timer: NodeJS.Timeout | null = null;

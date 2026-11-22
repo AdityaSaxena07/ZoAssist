@@ -23,47 +23,39 @@ The CDE-002 independent review could not run: the reviewer agent was rate-limite
 **Request:** Antigravity, please record status in `TASK_REGISTER.md` / `PROJECT_STATE.md` and not in this file, and do not commit files listed under "Files owned" below.
 
 ## Active Task
-- **ID:** CDE-011
-- **Title:** Remediate the second independent review (of `2887b19` CDE-009 and `f00f462` CDE-010)
-- **Priority:** P0 class (refund state, double booking)
+- **ID:** CDE-012
+- **Title:** Remediate the third independent review (of `c3ac66a`)
+- **Priority:** P1 (Medium findings; no money double-moves, but refunds can freeze and bookings can stick)
 - **Status:** COMPLETED
 - **Started:** 2026-11-22
 - **Files owned:**
-  - `routes/admin.ts` (refund route only; Claude is the temporary admin owner)
-  - `routes/payments.ts` (refund route and refund webhooks)
   - `services/refund-execution.ts`
-  - `lib/razorpay.ts`
+  - `routes/payments.ts` (refund route and refund webhooks)
+  - `routes/admin.ts` (refund route)
   - `services/fulfilment-recovery.ts`
   - `services/worker-slots.ts`
-  - `models/FulfilmentException.ts`
-  - new `tests/review-remediation-cde011.test.ts`
-- **Findings (review numbering):**
-  - High: #1 admin refund state rules, #2 admin path vs reschedule.
-  - Medium: #3 fence gap, #4 silent FAILED / no timeout / no re-list after 4xx, #5 partial refunds, #6 confirm regressions, #7 orphaned case.
-  - Low: #9 snapshot, #10 broad rollback, #11 `refund.created` read-modify-save.
-  - #8 is Antigravity's (finding 11).
+  - `models/Payment.ts` (one additive field, `refundPriorBookingStatus`; cross-ownership: Antigravity's model, clean at claim time)
+  - new `tests/review-remediation-cde012.test.ts`
+- **Findings:**
+  - #2: a booking stays REFUND_PENDING forever once a refund is FAILED.
+  - #3: a partial refund freezes refunds.
+  - #4: benign booking writes return BOOKING_CHANGED.
+  - #5: a crash between the confirm write and the rival check can leave two overlapping holds.
+  - #6: a provider listing that lags past 2 min produces a false "refund failed" notice.
+  - #1 (support-agent booking write is not a compare-and-set) is Antigravity's `c646bc1` code: finding 26.
 - **Fixes:**
-  - #1: the admin claim covers only NONE/FAILED, as REQUESTED; conditional writes via `recordGatewayRefund`; the reconciler clears a legacy PROCESSING claim that has no refund id.
-  - #2: every refund path compare-and-sets the booking before calling the gateway.
-  - #3: the booking write carries an `updatedAt` version fence, which the sweeper bumps before rolling back.
-  - #4: 20 s gateway timeouts; the provider is re-read after a 4xx; reconciler FAILED → customer notice + admin triage flag.
-  - #5: a partial `refund.processed` is flagged, never recorded as a full refund.
-  - #6: confirm = write → unconditional ledger bump → rival check where the newer hold wins (no mutual revert, no contention give-up); reschedule honours a failed confirm.
-  - #7: a case closes as refunded only once the gateway has accepted the refund; refund retry is offered from REFUND_PENDING.
-  - #10: rollback releases exactly the reservation recorded on the case.
-  - #11: `refund.created` is a conditional update.
-  - Lapse detector also covers PASS_COVERED and WAIVED bookings.
-- **Intentional test updates (semantics changed by the review):**
-  - CDE-007 #7: a refund must be gateway-accepted before the case closes.
-  - CDE-007 #8: fixture ordering now matches the real flow.
-  - CDE-009 R7: an admin can no longer re-claim an in-doubt refund; the reconciler adopts it.
+  - #2: every refund claim records `refundPriorBookingStatus`; a refund that ends FAILED (synchronously, or later via the reconciler) restores the booking's previous status.
+  - #3:
+    - partial refunds never freeze refunds: `refund.created` for a partial amount is flagged, never recorded as PROCESSING;
+    - an existing partial refund → `PARTIAL_EXISTS` → claim set to FAILED, booking restored, 409 `PARTIAL_REFUND_EXISTS`;
+    - an admin may top up only the remainder, with an explicit `allowPartialTopUp: true`, never by default.
+  - #4: the booking version is read just before the lock, so writes during the options computation no longer fail the reschedule.
+  - #5: `repairOverlappingHolds` (newer wins) runs at the start of every recovery sweep.
+  - #6: in-doubt grace is 10 min (20 s gateway timeouts), so a lagging listing does not produce a false "refund failed".
 - **Verification:**
-  - `review-remediation-cde011` 12/12 (12 red on `f00f462`).
-  - Related suites 120/120, 3 runs.
-  - Staged-tree worktree: 963/966. The 3 failures are environmental: the git-ignored APK is missing in the worktree (passes in the main tree), and `service-coverage-and-waitlist` #2 also fails on HEAD (`zoassist_e2e` data state).
-- **Residual (Low):**
-  - #9 `releaseStaleHolds` works from a snapshot.
-  - Crash window between the confirm write and the ledger bump (milliseconds).
+  - `review-remediation-cde012` 8/8 (8 red on `c259262`), 5 runs; related suites 132/132, 3 runs.
+  - Isolated worktree (HEAD `11cf655` + this diff only): 978/978, typecheck clean.
+- **Policy note:** topping up a partial refund is offered only as an explicit admin action; the customer route refuses and points to support. Owner may confirm.
 
 ## Deep Engineering Backlog (ranked)
 | ID | Title | Rationale | Impact | Risk | Status |
@@ -78,6 +70,7 @@ The CDE-002 independent review could not run: the reviewer agent was rate-limite
 | CDE-009 | Refund execution integrity | Ambiguous gateway outcome → FAILED + blind retry; out-of-order webhook downgrade; no in-doubt reconciliation | High (P0 class) | Med | COMPLETED (review pending) |
 | CDE-010 | Remediate independent review of CDE-002/006/007 (2 High, 5 Medium, 3 Low) | Reviewer found refund-vs-reschedule race, reconciler releasing ASSIGNMENT_FAILED holds, unfenced lease, starvation, confirm-vs-expiry race | High | Med | COMPLETED (#1 is Antigravity's: finding 19) |
 | CDE-011 | Remediate second independent review (CDE-009/010) | 2 High, 6 Medium, 3 Low | High | Med | COMPLETED (`0f723cf` ledger, `c3ac66a` code) |
+| CDE-012 | Remediate third independent review (of c3ac66a) | 4 Medium, 2 Low | Med | Low | COMPLETED |
 | CDE-005 | Quote engine pass coverage for mixed carts | One pass makes the whole cart free (`quotes.ts`) | Med (revenue) | Policy | BLOCKED (owner decision) |
 
 ## Completed Tasks
@@ -146,3 +139,11 @@ The CDE-002 independent review could not run: the reviewer agent was rate-limite
     Its rollback keys on `conflict: true`, which Claude's failed-confirm path also returns.
 24. **Shared git index incident (2026-11-22).** Between Claude staging and committing CDE-011, Antigravity's commit `c646bc1` cleared Claude's staged entries, so `0f723cf` went out with only the ledger and evidence. The code followed in `c3ac66a`, with no amend, and the same verified diff. Rule for both sessions: stage and commit in one command, and never run `git reset` or `git restore --staged` on paths you don't own.
 25. **`5d36ab9`:** de-flaked Claude's Stage 47 forced-race test. It had a 1 s polling budget, and its global `mockImplementationOnce` could be consumed by other async work. The interleaving it forces is unchanged.
+26. **`routes/support-agent.ts` (Antigravity, `c646bc1`), third review #1, Medium.**
+    - The support-agent refund claims the payment, but writes the booking with `targetBooking.save()` after the gateway call, not with a compare-and-set before it. A recovery reschedule that passed its refund pre-check can therefore land, and the `save()` then overwrites the booking to REFUNDED: the customer is refunded and the new hold and seat leak.
+    - In the SETTLED branch it also sets REFUNDED even when `recordGatewayRefund` returned PROCESSING.
+    - Fix: before the gateway, `Booking.updateOne({bookingId, status: <read status>}, {$set: {status: "REFUND_PENDING", refundPriorBookingStatus...}})` (409 if not matched); let `recordGatewayRefund` set the final booking status; revert on REJECTED. This is the same pattern as `routes/payments.ts` and `routes/admin.ts`.
+27. **Third independent review result:**
+    - The confirm protocol is linearizable regardless of clock skew (reviewer's proof). Round-two #1–#7, #10 and #11 are verified closed.
+    - Remaining: #1 support-agent is Antigravity's (finding 26); its route treats `PARTIAL_EXISTS` as its generic failure branch, which is safe.
+    - `11cf655` (Antigravity) isolated the e2e test data, resolving finding 22.

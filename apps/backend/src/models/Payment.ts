@@ -16,6 +16,8 @@ export interface IPayment extends Document {
   refundId?: string | null;
   refundAmountPaise: number;
   refundReason?: string | null;
+  /** Booking status before a refund claim moved it to REFUND_PENDING; restored if the refund fails (CDE-012). */
+  refundPriorBookingStatus?: string | null;
   refundedAt?: Date | null;
   isOrphanReconciled: boolean;
   reconciledAt?: Date | null;
@@ -51,6 +53,7 @@ const paymentSchema = new Schema<IPayment>(
     refundId: { type: String, default: null, index: true },
     refundAmountPaise: { type: Number, default: 0 },
     refundReason: { type: String, default: null },
+    refundPriorBookingStatus: { type: String, default: null },
     refundedAt: { type: Date, default: null },
     isOrphanReconciled: { type: Boolean, default: false },
     reconciledAt: { type: Date, default: null },

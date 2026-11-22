@@ -28,6 +28,7 @@ import {
   indiaClock,
   isWindowStartPast,
   releaseSlotReservation,
+  repairOverlappingHolds,
   rescheduleSlotReservation,
   timeStringToMinutes,
 } from "./worker-slots.js";
@@ -293,6 +294,11 @@ export async function rescheduleFromException(args: {
   const choice = options.find((o) => o.date === args.date && o.windowStart === args.windowStart);
   if (!choice) return { ok: false, code: "OPTION_UNAVAILABLE", options };
 
+  // Read the booking's version as late as possible (CDE-012, review #4): writes during the slow options
+  // computation (e.g. the society-pass link) must not fail the reschedule; only a sweeper takeover should.
+  const fresh: any = await Booking.findOne({ bookingId: args.bookingId, customerUid: args.customerUid }).select("status updatedAt availabilitySlotId").lean();
+  if (!fresh || fresh.status !== "ASSIGNMENT_FAILED") return { ok: false, code: "BOOKING_NOT_RECOVERABLE" };
+
   const now = new Date();
   const token = randomBytes(8).toString("hex");
   const locked = await FulfilmentException.findOneAndUpdate(
@@ -313,7 +319,7 @@ export async function rescheduleFromException(args: {
           windowEnd: choice.windowEnd,
           catalogSlotId: choice.catalogSlotId,
           catalogIncremented: false,
-          oldCatalogSlotId: booking.availabilitySlotId ?? null,
+          oldCatalogSlotId: fresh.availabilitySlotId ?? null,
           oldCatalogReleased: false,
           resumeStatus: fx.status,
           startedAt: now,
@@ -363,7 +369,7 @@ export async function rescheduleFromException(args: {
   const updated: any = await Booking.findOneAndUpdate(
     // Version fence (CDE-011, review #3): the booking must be exactly as read at the start. A sweeper that
     // takes this reschedule over bumps the booking's version first, so a stalled request can never land.
-    { bookingId: args.bookingId, customerUid: args.customerUid, status: "ASSIGNMENT_FAILED", updatedAt: booking.updatedAt },
+    { bookingId: args.bookingId, customerUid: args.customerUid, status: "ASSIGNMENT_FAILED", updatedAt: fresh.updatedAt },
     {
       $set: {
         status: "CONFIRMED",
@@ -632,6 +638,8 @@ async function notifyEscalated(fx: any): Promise<void> {
 }
 
 export async function runFulfilmentRecoverySweep(now = new Date()): Promise<{ detected: number; reconciled: number }> {
+  // Invariant first: no worker may hold two overlapping live holds (crash between confirm write and check).
+  await repairOverlappingHolds(indiaClock(now).dateKey).catch((err) => console.warn("[fulfilment-recovery] overlap repair failed:", (err as Error)?.message));
   const detected = await detectLapsedPaidHolds(now);
   // Least recently swept first: escalated cases stay active, and must never starve newer ones.
   const cases: any[] = await FulfilmentException.find({ isActive: true, status: { $in: ACTIVE_CASE_STATUSES } })
