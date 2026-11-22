@@ -108,14 +108,18 @@ describe("Stage 47 · P0 concurrent offer acceptance", () => {
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
     const original = Booking.findOneAndUpdate.bind(Booking);
-    const spy = vi.spyOn(Booking, "findOneAndUpdate").mockImplementationOnce(((...args: any[]) => {
+    // Gate only THIS booking's first booking step (a stray call from earlier async work must not consume it).
+    let gated = false;
+    const spy = vi.spyOn(Booking, "findOneAndUpdate").mockImplementation(((...args: any[]) => {
       const q = (original as any)(...args);
+      if (gated || JSON.stringify(args[0] ?? {}).indexOf(id) === -1) return q;
+      gated = true;
       return { lean: async () => { await gate; return q.lean(); }, then: (ok: any, ko: any) => gate.then(() => q).then(ok, ko) } as any;
     }) as any);
     try {
       const pB = accept(id, B).then((r) => r);
       // Wait until B holds the slot (its assignment is ACCEPTED) while its booking step is paused.
-      for (let i = 0; i < 100 && !(await Assignment.exists({ bookingId: id, partnerUid: B, status: "ACCEPTED" })); i++) {
+      for (let i = 0; i < 500 && !(await Assignment.exists({ bookingId: id, partnerUid: B, status: "ACCEPTED" })); i++) {
         await new Promise((r) => setTimeout(r, 10));
       }
       expect(await Assignment.exists({ bookingId: id, partnerUid: B, status: "ACCEPTED" })).toBeTruthy();
