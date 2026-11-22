@@ -4145,6 +4145,23 @@ router.post(
       const bookingId = getParam(req, "bookingId");
       const { reason, note } = req.body || {};
       const refundReason = String(reason || note || "Admin requested refund").slice(0, 300);
+      // Owner constraint (CDE-013): a partial-refund top-up needs an explicit reason from the admin.
+      const allowPartialTopUp = req.body?.allowPartialTopUp === true;
+      const explicitReason = String(reason || note || "").trim();
+      if (allowPartialTopUp && explicitReason.length < 5) {
+        res.status(400).json({ error: "A partial-refund top-up needs an explicit reason (at least 5 characters).", code: "TOP_UP_REASON_REQUIRED" });
+        return;
+      }
+      const auditAttempt = (outcome: string, extra: Record<string, unknown> = {}) =>
+        AuditLog.create({
+          adminUid: req.adminUser?.uid ?? "unknown",
+          adminEmail: req.adminUser?.email ?? null,
+          action: "PAYMENT_REFUND_ATTEMPT",
+          entityType: "PAYMENT",
+          entityId: bookingId,
+          details: { bookingId, outcome, reason: refundReason, allowPartialTopUp, ...extra },
+          ip: req.ip ? String(req.ip) : null,
+        }).catch((err: unknown) => console.error("[ADMIN-FINANCE] refund attempt audit failed:", (err as Error)?.message));
 
       const booking = await Booking.findOne({ bookingId }).lean();
       if (!booking) {
@@ -4189,6 +4206,7 @@ router.post(
       let refundId = `rfnd_sim_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
       let gatewayStatus: string = "simulated";
       let settledRefund: any = null;
+      let topUpDetails: Record<string, number> | null = null;
       const priorBookingStatus = booking.status;
 
       if (liveGateway) {
@@ -4211,11 +4229,12 @@ router.post(
           gatewayPaymentId: pId,
           amountPaise: claimed.amountPaise,
           notes: { bookingId, reason: refundReason },
-          // Explicit, per-request admin decision; never a default (CDE-012).
-          allowPartialTopUp: req.body?.allowPartialTopUp === true,
+          // Explicit, per-request admin decision; never a default (CDE-012, CDE-013).
+          allowPartialTopUp,
         });
         if (outcome.kind === "REJECTED") {
           console.error("[ADMIN-FINANCE] Razorpay refund rejected:", outcome.message);
+          await auditAttempt("REJECTED", { message: outcome.message });
           await Payment.updateOne({ _id: claimed._id, refundStatus: "REQUESTED" }, { $set: { refundStatus: "FAILED" } });
           if (priorBookingStatus !== "REFUND_PENDING") {
             await Booking.updateOne({ bookingId, status: "REFUND_PENDING" }, { $set: { status: priorBookingStatus } });
@@ -4224,6 +4243,7 @@ router.post(
           return;
         }
         if (outcome.kind === "PARTIAL_EXISTS") {
+          await auditAttempt("PARTIAL_EXISTS", { alreadyRefundedPaise: outcome.refundedPaise });
           await Payment.updateOne(
             { _id: claimed._id, refundStatus: "REQUESTED" },
             { $set: { refundStatus: "FAILED", refundAmountPaise: outcome.refundedPaise, reconciliationNotes: `Partial refund of ${outcome.refundedPaise} of ${claimed.amountPaise} paise exists at the gateway; requires admin triage.`, isOrphanReconciled: true, reconciledAt: new Date() } },
@@ -4240,6 +4260,7 @@ router.post(
         }
         if (outcome.kind === "IN_DOUBT") {
           console.error("[ADMIN-FINANCE] Razorpay refund outcome unknown:", outcome.message);
+          await auditAttempt("IN_DOUBT", { message: outcome.message });
           // The claim stays REQUESTED and the booking REFUND_PENDING until the reconciler reads provider truth.
           res.status(202).json({
             error: "The gateway did not confirm whether the refund was created. It is being verified automatically; do not issue it again.",
@@ -4251,6 +4272,13 @@ router.post(
         refundId = outcome.refund.id;
         gatewayStatus = String(outcome.refund.status || "pending");
         settledRefund = outcome.refund;
+        if (outcome.alreadyRefundedPaise) {
+          topUpDetails = {
+            alreadyRefundedPaise: outcome.alreadyRefundedPaise,
+            topUpPaise: outcome.topUpPaise ?? 0,
+            totalRefundedPaise: outcome.alreadyRefundedPaise + (outcome.topUpPaise ?? 0),
+          };
+        }
       }
 
       const now = new Date();
@@ -4342,6 +4370,7 @@ router.post(
           refundStatus: completed ? "COMPLETED" : "PROCESSING",
           gatewayStatus,
           simulated: !liveGateway,
+          ...(topUpDetails ? { partialTopUp: topUpDetails } : {}),
         },
         ip: req.ip ? String(req.ip) : null,
       });

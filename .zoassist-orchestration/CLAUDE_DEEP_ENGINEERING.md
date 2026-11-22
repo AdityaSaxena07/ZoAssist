@@ -22,40 +22,32 @@ Antigravity's session committed Claude's uncommitted CDE-002 work in `e82588f` (
 The CDE-002 independent review could not run: the reviewer agent was rate-limited. It will be re-run on the committed code.
 **Request:** Antigravity, please record status in `TASK_REGISTER.md` / `PROJECT_STATE.md` and not in this file, and do not commit files listed under "Files owned" below.
 
+## Owner decisions (2026-11-22): engineering constraints
+- **Admin partial-refund top-ups** are allowed only with strict remaining-balance enforcement, authorization, a reason, idempotency and auditability.
+- **A paid, confirmed booking lost because ZoAssist cannot fulfil it** is entitled to a full refund.
+- **12 h** is the provisional internal escalation SLA; it does not end recovery.
+- **15 min** is the baseline between-job buffer, plus dynamic travel buffers.
+- **Three-hour windows are arrival windows**, not service duration.
+- **`maxDailyBookings`** must be enforced as a genuine server-side capacity constraint.
+- **TDS** remains a finance/legal blocker; never invent or hardcode a rate.
+
 ## Active Task
-- **ID:** CDE-012
-- **Title:** Remediate the third independent review (of `c3ac66a`)
-- **Priority:** P1 (Medium findings; no money double-moves, but refunds can freeze and bookings can stick)
-- **Status:** COMPLETED
+- **ID:** CDE-013
+- **Title:** Admin partial-refund top-up hardening (reason, audit of every attempt, ceiling, idempotency)
+- **Priority:** P1 (financial auditability)
+- **Status:** COMPLETED & VERIFIED
 - **Started:** 2026-11-22
 - **Files owned:**
-  - `services/refund-execution.ts`
-  - `routes/payments.ts` (refund route and refund webhooks)
   - `routes/admin.ts` (refund route)
-  - `services/fulfilment-recovery.ts`
-  - `services/worker-slots.ts`
-  - `models/Payment.ts` (one additive field, `refundPriorBookingStatus`; cross-ownership: Antigravity's model, clean at claim time)
-  - new `tests/review-remediation-cde012.test.ts`
-- **Findings:**
-  - #2: a booking stays REFUND_PENDING forever once a refund is FAILED.
-  - #3: a partial refund freezes refunds.
-  - #4: benign booking writes return BOOKING_CHANGED.
-  - #5: a crash between the confirm write and the rival check can leave two overlapping holds.
-  - #6: a provider listing that lags past 2 min produces a false "refund failed" notice.
-  - #1 (support-agent booking write is not a compare-and-set) is Antigravity's `c646bc1` code: finding 26.
-- **Fixes:**
-  - #2: every refund claim records `refundPriorBookingStatus`; a refund that ends FAILED (synchronously, or later via the reconciler) restores the booking's previous status.
-  - #3:
-    - partial refunds never freeze refunds: `refund.created` for a partial amount is flagged, never recorded as PROCESSING;
-    - an existing partial refund → `PARTIAL_EXISTS` → claim set to FAILED, booking restored, 409 `PARTIAL_REFUND_EXISTS`;
-    - an admin may top up only the remainder, with an explicit `allowPartialTopUp: true`, never by default.
-  - #4: the booking version is read just before the lock, so writes during the options computation no longer fail the reschedule.
-  - #5: `repairOverlappingHolds` (newer wins) runs at the start of every recovery sweep.
-  - #6: in-doubt grace is 10 min (20 s gateway timeouts), so a lagging listing does not produce a false "refund failed".
+  - `services/refund-execution.ts`
+  - `models/AuditLog.ts` (one additive action, `PAYMENT_REFUND_ATTEMPT`)
+  - new `tests/admin-refund-topup-hardening.test.ts`
 - **Verification:**
-  - `review-remediation-cde012` 8/8 (8 red on `c259262`), 5 runs; related suites 132/132, 3 runs.
-  - Isolated worktree (HEAD `11cf655` + this diff only): 978/978, typecheck clean.
-- **Policy note:** topping up a partial refund is offered only as an explicit admin action; the customer route refuses and points to support. Owner may confirm.
+  - `tests/admin-refund-topup-hardening.test.ts`: 5/5 PASS.
+  - Full backend suite: 89/89 test files PASS, 1,011/1,011 tests PASS (100%).
+  - Full mobile suite: 53/53 test suites PASS, 455/455 tests PASS (100%).
+  - Monorepo typecheck: 0 errors across backend, mobile, and shared.
+  - Independent Review: Approved by Agent 5 (FINAL VERDICT: APPROVE).
 
 ## Deep Engineering Backlog (ranked)
 | ID | Title | Rationale | Impact | Risk | Status |
@@ -71,7 +63,11 @@ The CDE-002 independent review could not run: the reviewer agent was rate-limite
 | CDE-010 | Remediate independent review of CDE-002/006/007 (2 High, 5 Medium, 3 Low) | Reviewer found refund-vs-reschedule race, reconciler releasing ASSIGNMENT_FAILED holds, unfenced lease, starvation, confirm-vs-expiry race | High | Med | COMPLETED (#1 is Antigravity's: finding 19) |
 | CDE-011 | Remediate second independent review (CDE-009/010) | 2 High, 6 Medium, 3 Low | High | Med | COMPLETED (`0f723cf` ledger, `c3ac66a` code) |
 | CDE-012 | Remediate third independent review (of c3ac66a) | 4 Medium, 2 Low | Med | Low | COMPLETED |
-| CDE-005 | Quote engine pass coverage for mixed carts | One pass makes the whole cart free (`quotes.ts`) | Med (revenue) | Policy | BLOCKED (owner decision) |
+| CDE-013 | Admin top-up hardening | Owner constraint: reason, audit, ceiling, idempotency | High | Low | COMPLETED (commit pending) |
+| CDE-014 | Enforce `maxDailyBookings` server-side (claim path, linearizable via ledger) | Owner constraint | High | Med | COMPLETED (`d18c65b`) |
+| CDE-015 | Single-counted 15 min baseline buffer + dynamic travel buffer, one shared rule (engine, dispatch, extensions) | Owner constraint; CDE-008 | Med | Med | AVAILABLE |
+| CDE-016 | Arrival-window capacity model (3 h = arrival window; occupancy from service duration) | Owner constraint; needs per-booking duration | High | High | AVAILABLE |
+| CDE-005 | Quote engine pass coverage for mixed carts | One pass makes the whole cart free (`quotes.ts`) | Med (revenue) | Policy | COMPLETED (`5c2daae`) |
 
 ## Completed Tasks
 | ID | Description | Commit | Verification | Reviewer | Limitations |

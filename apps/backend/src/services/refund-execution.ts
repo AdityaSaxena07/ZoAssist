@@ -27,7 +27,7 @@ const PROCESSING_POLL_MS = 10 * 60 * 1000;
 const BATCH = 50;
 
 export type GatewayRefundOutcome =
-  | { kind: "SETTLED"; refund: RazorpayRefund; adopted: boolean }
+  | { kind: "SETTLED"; refund: RazorpayRefund; adopted: boolean; alreadyRefundedPaise?: number; topUpPaise?: number }
   | { kind: "REJECTED"; message: string }
   | { kind: "IN_DOUBT"; message: string }
   /** A partial refund already exists; topping it up is a deliberate admin decision, never automatic. */
@@ -86,7 +86,7 @@ export async function executeGatewayRefund(input: {
     });
     if (already > 0) {
       const combined = coveringRefund([...existing, refund], input.amountPaise);
-      if (combined) return { kind: "SETTLED", refund: combined, adopted: false };
+      if (combined) return { kind: "SETTLED", refund: combined, adopted: false, alreadyRefundedPaise: already, topUpPaise: amountToRefund };
     }
     return { kind: "SETTLED", refund, adopted: false };
   } catch (err) {

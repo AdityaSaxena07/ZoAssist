@@ -1,0 +1,10 @@
+   × T1 a top-up without an explicit reason is refused before anything is claimed or sent 96ms
+     → expected 200 to be 400 // Object.is equality
+   × T2 a top-up refunds exactly the remainder and the audit record carries the reason and the arithmetic 26ms
+     → expected undefined to deeply equal { alreadyRefundedPaise: 20000, …(2) }
+   × T3 a refused attempt (partial exists, no top-up flag) is audited too 11ms
+     → expected undefined to be 'PARTIAL_EXISTS' // Object.is equality
+   × T5 an in-doubt top-up is audited as such (so finance can see every attempt) 10ms
+     → expected undefined to be 'IN_DOUBT' // Object.is equality
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 4 ⎯⎯⎯⎯⎯⎯⎯
+      Tests  4 failed | 1 passed (5)

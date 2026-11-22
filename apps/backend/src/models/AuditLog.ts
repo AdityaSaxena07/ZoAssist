@@ -43,6 +43,7 @@ const auditLogSchema = new Schema(
         "USER_SESSIONS_REVOKED_ALL",
         "PROMOTIONAL_DEVICE_REASSIGNED",
         "PAYMENT_REFUNDED",
+        "PAYMENT_REFUND_ATTEMPT", // every non-successful admin refund attempt (CDE-013)
         "DISPATCH_AUTO_ASSIGNED",
         "DISPATCH_UNASSIGNED",
         "PAYOUT_GENERATED",

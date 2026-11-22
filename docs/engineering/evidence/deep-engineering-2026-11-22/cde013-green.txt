@@ -1,0 +1,5 @@
+  ✓ T1 a top-up without an explicit reason is refused before anything is claimed or sent
+  ✓ T2 a top-up refunds exactly the remainder and the audit record carries the reason and the arithmetic
+  ✓ T3 a refused attempt (partial exists, no top-up flag) is audited too
+  ✓ T4 two concurrent top-ups: exactly one gateway refund, the total never exceeds the payment
+  ✓ T5 an in-doubt top-up is audited as such (so finance can see every attempt)
