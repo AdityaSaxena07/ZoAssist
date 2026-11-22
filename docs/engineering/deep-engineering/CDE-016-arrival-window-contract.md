@@ -17,3 +17,5 @@ The catalogue publishes `[windowStart, windowEnd)`; `availableWorkersForWindows(
 ## Next implementation gate
 
 Agree on duration composition, plan granularity and end-vs-shift semantics with the active quote/booking owner; then add one pure worker-window candidate evaluator behind a new version, with no availability rollout until every writer uses it. Test adjacent windows for 60-minute and 180-minute jobs, a job starting at the exclusive end, shift end and IST cutoff, simultaneous claims for the last feasible start, extension into a hold, mixed old/new holds, and late capture with no feasible reclaim. Verify rate of feasible versus actually claimed appointments before any rollout.
+
+`node --test docs/engineering/deep-engineering/cde-016-window-examples.test.mjs` runs five executable contract examples. The 15-minute grid is illustrative; no route or claim path imports these examples. They do not test concurrency or authorize rollout.

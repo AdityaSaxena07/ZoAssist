@@ -9,6 +9,7 @@ Purpose: independent, high-complexity engineering that must survive context rese
 - Owned mitigation `15de2c1` (CHK-06): require matching booking and explicit paid state for verify; report ambiguous SDK outcomes as pending. Mobile 457/457 and mobile typecheck clean.
 - Antigravity handoff requested in `docs/engineering/TASK_OWNERSHIP.md`; checkout screens, booking/payment routes, alert implementation and the dirty mixed-cart test were not changed. Do not close the release gate until CHK-01–05/09 have owner or handoff and the independent negative cases are replaced with true success criteria.
 - Next independent work, **CDE-016**: started the arrival-window vs. occupancy contract and migration plan in [CDE-016-arrival-window-contract.md](../docs/engineering/deep-engineering/CDE-016-arrival-window-contract.md). No production behavior change; requires shared contract agreement before wiring owned scheduling code or partner/backend routes.
+- CDE-016 resume evidence: five executable window/occupancy examples in `docs/engineering/deep-engineering/cde-016-window-examples.test.mjs`; production migration and CAS tests remain gated.
 
 States: AVAILABLE · CLAIMED · INVESTIGATING · IMPLEMENTING · TESTING · REVIEW · BLOCKED · COMPLETED
 
