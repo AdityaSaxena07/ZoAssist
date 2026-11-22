@@ -232,6 +232,7 @@ export function getWorkingShiftsForDate(
 
 interface OccupiedReservation {
   reservationId: string;
+  bookingId?: string | null | undefined;
   windowStart: string;
   windowEnd: string;
   bufferStartMinutes: number;
@@ -271,6 +272,7 @@ async function loadDayOccupancy(
     $or: [{ status: "CONFIRMED" }, { status: "HELD", heldUntil: { $gt: now } }],
   };
   if (exclude.reservationId) reservationFilter["reservationId"] = { $ne: exclude.reservationId };
+  if (exclude.bookingId) reservationFilter["bookingId"] = { $ne: exclude.bookingId };
 
   const bookingFilter: Record<string, unknown> = {
     "assignedPartner.partnerUid": { $in: partnerUids },
@@ -281,7 +283,7 @@ async function loadDayOccupancy(
 
   const [reservations, bookings] = await Promise.all([
     WorkerSlotReservation.find(reservationFilter)
-      .select("reservationId partnerUid windowStart windowEnd bufferStartMinutes bufferEndMinutes")
+      .select("reservationId partnerUid bookingId windowStart windowEnd bufferStartMinutes bufferEndMinutes")
       .lean(),
     Booking.find(bookingFilter)
       .select("bookingId assignedPartner.partnerUid scheduledWindowStart scheduledWindowEnd")
@@ -291,6 +293,7 @@ async function loadDayOccupancy(
   for (const r of reservations as any[]) {
     byPartner.get(r.partnerUid)?.reservations.push({
       reservationId: r.reservationId,
+      bookingId: r.bookingId || null,
       windowStart: r.windowStart,
       windowEnd: r.windowEnd,
       bufferStartMinutes: r.bufferStartMinutes,
@@ -326,6 +329,34 @@ function evaluateWindow(
   if (shifts.length === 0) {
     return { available: false, reason: "Specialist is not on duty on this date." };
   }
+
+  const maxDaily =
+    typeof schedule?.maxDailyBookings === "number" && schedule.maxDailyBookings > 0
+      ? schedule.maxDailyBookings
+      : 6;
+
+  if (occupancy) {
+    const distinctJobs = new Set<string>();
+    for (const r of occupancy.reservations) {
+      if (r.bookingId) {
+        distinctJobs.add(`b:${r.bookingId}`);
+      } else {
+        distinctJobs.add(`r:${r.reservationId}`);
+      }
+    }
+    for (const b of occupancy.bookings) {
+      if (b.bookingId) {
+        distinctJobs.add(`b:${b.bookingId}`);
+      }
+    }
+    if (distinctJobs.size >= maxDaily) {
+      return {
+        available: false,
+        reason: `Specialist has reached their maximum daily booking limit (${maxDaily}).`,
+      };
+    }
+  }
+
   const fitsInShift = shifts.some((shift) => {
     return startMinutes >= timeStringToMinutes(shift.start) && endMinutes <= timeStringToMinutes(shift.end);
   });
@@ -386,6 +417,7 @@ function defaultScheduleFor(partnerUid: string, serviceAreaId: string) {
     serviceAreaId,
     isActive: true,
     bufferMinutes: 15,
+    maxDailyBookings: 6,
     weeklySchedule: [0, 1, 2, 3, 4, 5, 6].map((day) => ({
       dayOfWeek: day,
       isWorking: day !== 0,

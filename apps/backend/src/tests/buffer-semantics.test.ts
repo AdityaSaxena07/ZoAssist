@@ -126,9 +126,11 @@ describe("CDE-008 · buffer semantics as implemented today", () => {
     expect((await checkPartnerAvailability(W, a, DATE, "12:00")).available).toBe(false); // correctly rejects overrun of held 11:30 job
   });
 
-  it("S8. maxDailyBookings is stored and editable but NOT enforced", async () => {
+  it("S8. maxDailyBookings is enforced server-side as a hard capacity cap", async () => {
     await setWorker({ maxDailyBookings: 1, bufferMinutes: 15 });
     expect((await claim("09:00", "10:00")).success).toBe(true);
-    expect((await claim("13:00", "14:00")).success).toBe(true); // a second job despite a cap of 1
+    const second = await claim("13:00", "14:00");
+    expect(second.success).toBe(false);
+    expect(second.conflict).toBe(true);
   });
 });
