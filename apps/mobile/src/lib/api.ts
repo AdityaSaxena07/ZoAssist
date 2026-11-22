@@ -840,6 +840,55 @@ export const bookingApi = {
     }>(`/bookings/${bookingId}/retry-dispatch`, {}, token),
 };
 
+// ─── Fulfilment Recovery endpoints ─────────────────────────────────────────────
+
+export interface RecoveryCaseOption {
+  date: string;
+  windowStart: string;
+  windowEnd: string;
+  catalogSlotId: string;
+  availableWorkers: number;
+}
+
+export interface RecoveryCaseView {
+  exceptionId: string;
+  bookingId: string;
+  status: string;
+  reason: string;
+  resolution: string | null;
+  original: { date: string; windowStart: string };
+  deadlineAt: string;
+  bookingStatus: string | null;
+  options: RecoveryCaseOption[];
+  actions: {
+    reschedule: boolean;
+    refund: boolean;
+    refundAmountPaise: number | null;
+    retryDispatch: boolean;
+  };
+  events: any[];
+}
+
+export const fulfilmentRecoveryApi = {
+  getCase: (bookingId: string, token: string) =>
+    api.get<{ data: RecoveryCaseView }>(`/fulfilment-recovery/${bookingId}`, token),
+  reschedule: (
+    bookingId: string,
+    body: { date: string; windowStart: string },
+    token: string,
+  ) =>
+    api.post<{
+      success: boolean;
+      data: {
+        bookingId: string;
+        status: string;
+        scheduledDate: string;
+        scheduledWindowStart: string;
+        scheduledWindowEnd: string;
+      };
+    }>(`/fulfilment-recovery/${bookingId}/reschedule`, body, token),
+};
+
 // ─── Society Geofencing & Community endpoints ─────────────────────────────────
 
 export const societyApi = {

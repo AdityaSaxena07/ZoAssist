@@ -47,12 +47,13 @@ jest.mock("@tanstack/react-query", () => ({
 
 import CheckoutConfirmationScreen from "../../app/checkout/confirmation";
 
-function bookingWith(status: string) {
+function bookingWith(status: string, paymentStatus?: string) {
   return {
     data: {
       id: "ZA-CONF-1",
       bookingId: "ZA-CONF-1",
       status,
+      paymentStatus,
       scheduledDate: "2026-11-29",
       scheduledWindowStart: "09:00",
       scheduledWindowEnd: "12:00",
@@ -106,10 +107,22 @@ describe("Checkout confirmation screen", () => {
     expect(t).toContain("ZA-CONF-1");
   });
 
-  it("shows the real outcome for a booking that could not be staffed", () => {
+  it("shows the real outcome for a booking that could not be staffed when unpaid", () => {
     mockQuery.data = bookingWith("ASSIGNMENT_FAILED");
     const t = texts();
     expect(t).toContain("No Specialist Found");
     expect(t).not.toContain("Booking Confirmed!");
+    expect(t).toContain("View Booking & Retry");
+  });
+
+  it("informs customer that payment is received and prompts to choose a new time slot when paid and assignment failed", () => {
+    mockQuery.data = bookingWith("ASSIGNMENT_FAILED", "PAID");
+    const t = texts();
+    expect(t).toContain("Payment received – please choose a new time");
+    expect(t).toContain(
+      "Your payment is secure. All specialists in your area are currently booked for this time window. Please pick another convenient slot or request a refund.",
+    );
+    expect(t).not.toContain("No Specialist Found");
+    expect(t).toContain("Choose New Time Slot");
   });
 });

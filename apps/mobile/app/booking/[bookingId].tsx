@@ -18,7 +18,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { formatINR } from "@zoassist/shared";
-import { bookingApi, paymentApi, availabilityApi, BASE_URL } from "@/lib/api";
+import { bookingApi, paymentApi, availabilityApi, fulfilmentRecoveryApi, BASE_URL } from "@/lib/api";
 import { isGatewayUnavailableError, loadRazorpayWebCheckout, payForBooking, type GatewayOrder } from "@/lib/checkout-payment";
 import { useAuthStore } from "@/store";
 import { InteractiveTileMap, errorMessage } from "@/ui";
@@ -58,9 +58,10 @@ const SURFACE = "#F8FAF9";
 export default function BookingInvoiceDetailScreen() {
   const router = useRouter();
   const queryClient = useQueryClient();
-  const { bookingId } = useLocalSearchParams<{ bookingId: string }>();
+  const { bookingId, action } = useLocalSearchParams<{ bookingId: string; action?: string }>();
   const rawBookingId = Array.isArray(bookingId) ? bookingId[0] : bookingId;
   const { firebaseToken, uid, isLoading: isAuthLoading } = useAuthStore();
+  const hasAutoOpenedRef = useRef(false);
   const [cancelling, setCancelling] = useState(false);
   const [paying, setPaying] = useState(false);
   const payingRef = useRef(false);
@@ -116,11 +117,62 @@ export default function BookingInvoiceDetailScreen() {
   const booking = data?.data;
   const gatePassData = (booking as any)?.societyPass;
   const pendingPartnerExtension = findPendingPartnerExtension(booking);
+  const isAssignmentFailed = booking?.status === "ASSIGNMENT_FAILED";
+  const isPaid = (booking as any)?.paymentStatus === "PAID" || (booking as any)?.paymentStatus === "PASS_COVERED";
+
+  const { data: recoveryCaseData } = useQuery({
+    queryKey: ["fulfilment-recovery", rawBookingId],
+    queryFn: async () => {
+      if (!rawBookingId || !firebaseToken) return null;
+      try {
+        const res = await fulfilmentRecoveryApi.getCase(String(rawBookingId), firebaseToken);
+        return res.data;
+      } catch {
+        return null;
+      }
+    },
+    enabled: Boolean(rawBookingId && firebaseToken && isAssignmentFailed),
+  });
+
+  const recoveryCase = recoveryCaseData;
+  const recoveryOptions = recoveryCase?.options ?? [];
+
+  useEffect(() => {
+    if (action === "reschedule" && booking && !hasAutoOpenedRef.current) {
+      hasAutoOpenedRef.current = true;
+      const initialDate = recoveryOptions[0]?.date || (() => {
+        const tomorrow = new Date();
+        tomorrow.setDate(tomorrow.getDate() + 1);
+        return `${tomorrow.getFullYear()}-${String(tomorrow.getMonth() + 1).padStart(2, "0")}-${String(tomorrow.getDate()).padStart(2, "0")}`;
+      })();
+      setRescheduleDate(initialDate);
+      setShowRescheduleModal(true);
+    }
+  }, [action, booking, recoveryOptions]);
 
   useEffect(() => {
     if (!showRescheduleModal || !rescheduleDate) return;
     let mounted = true;
     setLoadingSlots(true);
+
+    if (isAssignmentFailed && recoveryOptions.length > 0) {
+      const matching = recoveryOptions
+        .filter((o) => o.date === rescheduleDate)
+        .map((o) => ({
+          id: o.catalogSlotId,
+          windowStart: o.windowStart,
+          windowEnd: o.windowEnd,
+          availableWorkers: o.availableWorkers,
+        }));
+      if (matching.length > 0) {
+        setAvailableSlots(matching);
+        setLoadingSlots(false);
+        return () => {
+          mounted = false;
+        };
+      }
+    }
+
     const serviceAreaId = booking?.serviceAreaId || "greater-noida";
     availabilityApi
       .getSlots(serviceAreaId, rescheduleDate)
@@ -138,7 +190,7 @@ export default function BookingInvoiceDetailScreen() {
     return () => {
       mounted = false;
     };
-  }, [showRescheduleModal, rescheduleDate, booking?.serviceAreaId]);
+  }, [showRescheduleModal, rescheduleDate, booking?.serviceAreaId, isAssignmentFailed, recoveryOptions]);
 
   if (isLoading || (isAuthLoading && !firebaseToken)) {
     return (
@@ -193,7 +245,6 @@ export default function BookingInvoiceDetailScreen() {
   // Cancelled, refunded or unstaffed bookings have no visit to track.
   const isEnded = isEndedBooking(booking.status);
   const isPendingPayment = booking.status === "PENDING_PAYMENT";
-  const isAssignmentFailed = booking.status === "ASSIGNMENT_FAILED";
   const canCancel = ["CONFIRMED", "PENDING_PAYMENT"].includes(booking.status);
   const canReschedule =
     isAssignmentFailed ||
@@ -228,18 +279,30 @@ export default function BookingInvoiceDetailScreen() {
     }
     try {
       setRescheduling(true);
-      await bookingApi.reschedule(
-        String(rawBookingId),
-        {
-          newDate: rescheduleDate,
-          newWindowStart: rescheduleSlot.windowStart,
-          newWindowEnd: rescheduleSlot.windowEnd,
-          newSlotId: rescheduleSlot.id,
-        },
-        firebaseToken,
-      );
+      if (isAssignmentFailed && recoveryCase?.actions?.reschedule) {
+        await fulfilmentRecoveryApi.reschedule(
+          String(rawBookingId),
+          {
+            date: rescheduleDate,
+            windowStart: rescheduleSlot.windowStart,
+          },
+          firebaseToken,
+        );
+      } else {
+        await bookingApi.reschedule(
+          String(rawBookingId),
+          {
+            newDate: rescheduleDate,
+            newWindowStart: rescheduleSlot.windowStart,
+            newWindowEnd: rescheduleSlot.windowEnd,
+            newSlotId: rescheduleSlot.id,
+          },
+          firebaseToken,
+        );
+      }
       setShowRescheduleModal(false);
       await queryClient.invalidateQueries({ queryKey: ["booking", rawBookingId] });
+      await queryClient.invalidateQueries({ queryKey: ["fulfilment-recovery", rawBookingId] });
       await refetch();
       Alert.alert(
         "Booking Rescheduled",
@@ -264,7 +327,7 @@ export default function BookingInvoiceDetailScreen() {
 
   // Status Title, Badge & Hero Icon: one header per server status; an unknown
   // status is shown as itself (previously anything unlisted read "Confirmed").
-  const header = bookingHeaderFor(booking.status);
+  const header = bookingHeaderFor(booking.status, (booking as any)?.paymentStatus);
   const headerColors = HEADER_COLORS[header.tone];
   const statusTitle = header.title;
   const badgeLabel = header.badge;
@@ -549,6 +612,54 @@ Status: ${booking.status}`;
             </TouchableOpacity>
           ) : null}
         </View>
+
+        {/* Recovery Reassurance Card for Paid Assignment-Failed Bookings */}
+        {isAssignmentFailed && isPaid && (
+          <View style={styles.recoveryNoticeCard} testID="recovery-notice-card">
+            <View style={styles.recoveryNoticeHeader}>
+              <Ionicons name="shield-checkmark" size={20} color={BRAND} />
+              <Text style={styles.recoveryNoticeTitle}>Your payment is secure</Text>
+            </View>
+            <Text style={styles.recoveryNoticeSub}>
+              All specialists in your area are currently booked for this time window. Please pick another convenient slot or request a refund.
+            </Text>
+            <View style={styles.recoveryNoticeActions}>
+              <TouchableOpacity
+                testID="choose-new-slot-btn"
+                style={styles.recoveryPrimaryBtn}
+                onPress={() => {
+                  const initialDate = recoveryOptions[0]?.date || (() => {
+                    const tomorrow = new Date();
+                    tomorrow.setDate(tomorrow.getDate() + 1);
+                    return `${tomorrow.getFullYear()}-${String(tomorrow.getMonth() + 1).padStart(2, "0")}-${String(tomorrow.getDate()).padStart(2, "0")}`;
+                  })();
+                  setRescheduleDate(initialDate);
+                  setShowRescheduleModal(true);
+                }}
+                activeOpacity={0.85}
+              >
+                <Ionicons name="calendar-outline" size={16} color="#fff" style={{ marginRight: 6 }} />
+                <Text style={styles.recoveryPrimaryBtnText}>Choose New Time Slot</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                testID="recovery-refund-btn"
+                style={styles.recoverySecondaryBtn}
+                onPress={handleRequestRefund}
+                disabled={requestingRefund}
+                activeOpacity={0.85}
+              >
+                {requestingRefund ? (
+                  <ActivityIndicator color={BRAND} size="small" />
+                ) : (
+                  <>
+                    <Ionicons name="cash-outline" size={16} color={BRAND} style={{ marginRight: 6 }} />
+                    <Text style={styles.recoverySecondaryBtnText}>Request Refund</Text>
+                  </>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        )}
 
         {/* Emergency Assistance Banner */}
         {!isEnded && (
@@ -1311,8 +1422,9 @@ Status: ${booking.status}`;
             </>
           )}
 
-          {booking.status === "CANCELLED" && booking.totalPaise > 0 && (
+          {((booking.status === "CANCELLED" && booking.totalPaise > 0) || (isAssignmentFailed && isPaid)) && (
             <TouchableOpacity
+              testID="request-refund-btn"
               style={[
                 styles.payNowBtn,
                 { backgroundColor: "#EFF6FF", borderWidth: 1, borderColor: "#BFDBFE", marginBottom: 8 },
@@ -1326,32 +1438,80 @@ Status: ${booking.status}`;
               ) : (
                 <>
                   <Ionicons name="cash-outline" size={18} color="#2563EB" style={{ marginRight: 8 }} />
-                  <Text style={[styles.payNowBtnText, { color: "#2563EB" }]}>Check Refund Status</Text>
+                  <Text style={[styles.payNowBtnText, { color: "#2563EB" }]}>
+                    {isAssignmentFailed ? "Request Full Refund" : "Check Refund Status"}
+                  </Text>
                 </>
               )}
             </TouchableOpacity>
           )}
 
           {isAssignmentFailed && (
-            <TouchableOpacity
-              testID="retry-dispatch-btn"
-              style={[styles.payNowBtn, { backgroundColor: BRAND, marginBottom: 8 }]}
-              onPress={handleRetryDispatch}
-              disabled={retryingDispatch}
-              activeOpacity={0.85}
-            >
-              {retryingDispatch ? (
-                <ActivityIndicator color="#fff" size="small" />
+            <>
+              {isPaid ? (
+                <TouchableOpacity
+                  testID="choose-new-slot-footer-btn"
+                  style={[styles.payNowBtn, { backgroundColor: BRAND, marginBottom: 8 }]}
+                  onPress={() => {
+                    const initialDate = recoveryOptions[0]?.date || (() => {
+                      const tomorrow = new Date();
+                      tomorrow.setDate(tomorrow.getDate() + 1);
+                      return `${tomorrow.getFullYear()}-${String(tomorrow.getMonth() + 1).padStart(2, "0")}-${String(tomorrow.getDate()).padStart(2, "0")}`;
+                    })();
+                    setRescheduleDate(initialDate);
+                    setShowRescheduleModal(true);
+                  }}
+                  activeOpacity={0.85}
+                >
+                  <Ionicons name="calendar-outline" size={18} color="#fff" style={{ marginRight: 8 }} />
+                  <Text style={styles.payNowBtnText}>Choose New Time Slot</Text>
+                </TouchableOpacity>
               ) : (
-                <>
-                  <Ionicons name="flash" size={18} color="#fff" style={{ marginRight: 8 }} />
-                  <Text style={styles.payNowBtnText}>Retry Finding Specialist</Text>
-                </>
+                <TouchableOpacity
+                  testID="reschedule-booking-btn"
+                  style={[
+                    styles.payNowBtn,
+                    { backgroundColor: "#F8FAFC", borderWidth: 1.5, borderColor: BRAND, marginBottom: 8 },
+                  ]}
+                  onPress={() => {
+                    const tomorrow = new Date();
+                    tomorrow.setDate(tomorrow.getDate() + 1);
+                    const iso = `${tomorrow.getFullYear()}-${String(tomorrow.getMonth() + 1).padStart(2, "0")}-${String(tomorrow.getDate()).padStart(2, "0")}`;
+                    setRescheduleDate(iso);
+                    setShowRescheduleModal(true);
+                  }}
+                  activeOpacity={0.85}
+                >
+                  <Ionicons name="calendar-outline" size={18} color={BRAND} style={{ marginRight: 8 }} />
+                  <Text style={[styles.payNowBtnText, { color: BRAND }]}>Reschedule Booking</Text>
+                </TouchableOpacity>
               )}
-            </TouchableOpacity>
+
+              <TouchableOpacity
+                testID="retry-dispatch-btn"
+                style={[
+                  styles.payNowBtn,
+                  isPaid
+                    ? { backgroundColor: "#F8FAFC", borderWidth: 1.5, borderColor: BRAND, marginBottom: 8 }
+                    : { backgroundColor: BRAND, marginBottom: 8 },
+                ]}
+                onPress={handleRetryDispatch}
+                disabled={retryingDispatch}
+                activeOpacity={0.85}
+              >
+                {retryingDispatch ? (
+                  <ActivityIndicator color={isPaid ? BRAND : "#fff"} size="small" />
+                ) : (
+                  <>
+                    <Ionicons name="flash" size={18} color={isPaid ? BRAND : "#fff"} style={{ marginRight: 8 }} />
+                    <Text style={[styles.payNowBtnText, isPaid ? { color: BRAND } : null]}>Retry Finding Specialist</Text>
+                  </>
+                )}
+              </TouchableOpacity>
+            </>
           )}
 
-          {canReschedule && (
+          {canReschedule && !isAssignmentFailed && (
             <TouchableOpacity
               testID="reschedule-booking-btn"
               style={[
@@ -2570,5 +2730,65 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontFamily: "Inter_600SemiBold",
     color: "#0D5C58",
+  },
+  recoveryNoticeCard: {
+    backgroundColor: "#F0FDF4",
+    borderWidth: 1,
+    borderColor: "#BBF7D0",
+    borderRadius: 14,
+    padding: 16,
+    marginBottom: 16,
+    gap: 8,
+  },
+  recoveryNoticeHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  recoveryNoticeTitle: {
+    fontSize: 15,
+    fontFamily: "Inter_700Bold",
+    color: BRAND,
+  },
+  recoveryNoticeSub: {
+    fontSize: 13,
+    fontFamily: "Inter_400Regular",
+    color: "#166534",
+    lineHeight: 18,
+  },
+  recoveryNoticeActions: {
+    flexDirection: "row",
+    gap: 10,
+    marginTop: 6,
+  },
+  recoveryPrimaryBtn: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: BRAND,
+    paddingVertical: 10,
+    borderRadius: 8,
+  },
+  recoveryPrimaryBtnText: {
+    color: "#fff",
+    fontFamily: "Inter_600SemiBold",
+    fontSize: 13,
+  },
+  recoverySecondaryBtn: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#fff",
+    borderWidth: 1,
+    borderColor: BRAND,
+    paddingVertical: 10,
+    borderRadius: 8,
+  },
+  recoverySecondaryBtnText: {
+    color: BRAND,
+    fontFamily: "Inter_600SemiBold",
+    fontSize: 13,
   },
 });

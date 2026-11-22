@@ -48,7 +48,9 @@ const mockQuery: { data: any; isLoading: boolean; error: any; dataUpdatedAt: num
 };
 jest.mock("@tanstack/react-query", () => ({
   useQuery: (opts: any) => {
-    lastQueryOptions = opts;
+    if (opts?.refetchInterval || opts?.queryKey?.[0] === "booking") {
+      lastQueryOptions = opts;
+    }
     return { ...mockQuery, refetch: mockRefetch };
   },
   useQueryClient: () => ({ invalidateQueries: jest.fn() }),
@@ -229,6 +231,21 @@ describe("customer booking details", () => {
     expect(lastQueryOptions.refetchInterval({ state: { data: { data: { status: "PARTNER_EN_ROUTE" } } } })).toBe(false);
     act(() => tree.unmount());
   });
+
+  it("shows recovery reassurance and Choose New Time Slot for paid assignment-failed booking", () => {
+    mockQuery.data = booking({ status: "ASSIGNMENT_FAILED", paymentStatus: "PAID" });
+    const tree = render();
+    const t = allText(tree);
+    expect(t).toContain("Payment received – please choose a new time");
+    expect(t).toContain("RESCHEDULE NEEDED");
+    expect(t).toContain("Your payment is secure");
+    expect(t).toContain(
+      "All specialists in your area are currently booked for this time window. Please pick another convenient slot or request a refund.",
+    );
+    expect(t).toContain("Choose New Time Slot");
+    expect(t).toContain("Request Full Refund");
+    expect(t).not.toContain("No Specialist Found");
+  });
 });
 
 describe("customer booking helpers", () => {
@@ -238,6 +255,13 @@ describe("customer booking helpers", () => {
     }
     expect(bookingHeaderFor("SOMETHING_NEW").title).toBe("Something new");
     expect(bookingHeaderFor("SOMETHING_NEW").tone).toBe("neutral");
+  });
+
+  it("header helper distinguishes paid assignment failure from unpaid assignment failure", () => {
+    expect(bookingHeaderFor("ASSIGNMENT_FAILED", "PAID").title).toBe("Payment received – please choose a new time");
+    expect(bookingHeaderFor("ASSIGNMENT_FAILED", "PAID").badge).toBe("RESCHEDULE NEEDED");
+    expect(bookingHeaderFor("ASSIGNMENT_FAILED", "PASS_COVERED").title).toBe("Payment received – please choose a new time");
+    expect(bookingHeaderFor("ASSIGNMENT_FAILED", undefined).title).toBe("No Specialist Found");
   });
 
   it("payment summary follows the payment status", () => {

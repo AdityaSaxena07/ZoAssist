@@ -19,7 +19,8 @@ type Headline = {
     | "information-circle-outline"
     | "receipt-outline"
     | "search-outline"
-    | "flash";
+    | "flash"
+    | "calendar-outline";
   iconColor: string;
   iconBg: string;
   title: string;
@@ -33,6 +34,8 @@ type Headline = {
  */
 function headlineFor(booking: import("@zoassist/shared").Booking | null | undefined, loadFailed: boolean): Headline {
   const status = booking?.status;
+  const paymentStatus = (booking as any)?.paymentStatus;
+  const isPaid = paymentStatus === "PAID" || paymentStatus === "PASS_COVERED";
   const isInstant = Boolean(booking?.isInstant || booking?.bookingType === "INSTANT");
   // The API may return an empty assignedPartner object; only a real identity means "assigned".
   const partner = booking?.assignedPartner as { partnerUid?: string | null; name?: string | null } | null | undefined;
@@ -46,6 +49,15 @@ function headlineFor(booking: import("@zoassist/shared").Booking | null | undefi
       iconBg: "#FEF3C7",
       title: "Confirming your payment",
       subtitle: "We'll confirm your booking as soon as the payment gateway confirms your payment. You can track it in My Bookings.",
+    };
+  }
+  if (status === "ASSIGNMENT_FAILED" && isPaid) {
+    return {
+      icon: "calendar-outline",
+      iconColor: BRAND,
+      iconBg: "#e8f5ef",
+      title: "Payment received – please choose a new time",
+      subtitle: "Your payment is secure. All specialists in your area are currently booked for this time window. Please pick another convenient slot or request a refund.",
     };
   }
   if (isInstant && status === "CONFIRMED" && !hasPartner) {
@@ -117,6 +129,7 @@ export default function CheckoutConfirmationScreen() {
   });
 
   const booking = data?.data;
+  const isPaid = (booking as any)?.paymentStatus === "PAID" || (booking as any)?.paymentStatus === "PASS_COVERED";
   const headline = headlineFor(booking, Boolean(error));
 
   return (
@@ -176,13 +189,21 @@ export default function CheckoutConfirmationScreen() {
           <PrimaryButton
             label={
               booking?.status === "ASSIGNMENT_FAILED"
-                ? "View Booking & Retry"
+                ? isPaid
+                  ? "Choose New Time Slot"
+                  : "View Booking & Retry"
                 : (booking?.isInstant || booking?.bookingType === "INSTANT") &&
                     ((booking?.assignedPartner as any)?.partnerUid || (booking?.assignedPartner as any)?.name)
                 ? "Track Specialist Live"
                 : "View Booking Details"
             }
-            onPress={() => router.replace(`/booking/${bookingId}`)}
+            onPress={() => {
+              if (booking?.status === "ASSIGNMENT_FAILED" && isPaid) {
+                router.replace(`/booking/${bookingId}?action=reschedule`);
+              } else {
+                router.replace(`/booking/${bookingId}`);
+              }
+            }}
           />
         ) : null}
         <SecondaryButton

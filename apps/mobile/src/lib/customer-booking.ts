@@ -32,7 +32,15 @@ const HEADERS: Record<string, BookingHeader> = {
 };
 
 /** Header for any status; an unknown status is shown as itself, never as "confirmed". */
-export function bookingHeaderFor(status: string): BookingHeader {
+export function bookingHeaderFor(status: string, paymentStatus?: string): BookingHeader {
+  if (status === "ASSIGNMENT_FAILED" && (paymentStatus === "PAID" || paymentStatus === "PASS_COVERED")) {
+    return {
+      title: "Payment received – please choose a new time",
+      badge: "RESCHEDULE NEEDED",
+      tone: "pending",
+      icon: "calendar-outline",
+    };
+  }
   return (
     HEADERS[status] ?? { title: humanizeStatus(status), badge: humanizeStatus(status).toUpperCase(), tone: "neutral", icon: "information-circle-outline" }
   );
