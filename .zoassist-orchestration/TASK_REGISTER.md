@@ -7,6 +7,8 @@
 
 ## Task Ledger
 
+**Independent release gate override (2026-11-22):** `TSK-CHECKOUT-ALERT-LOOP-HOTFIX-001` is **REVIEW COMPLETE / RELEASE BLOCKED**, not independently verified complete. `CDE-017` owns the review and partial client mitigation (`15de2c1`); CHK-01–05/09 remain with the active route/UI owners unless explicitly handed off. [Findings and repro](../docs/engineering/evidence/checkout-independent-review/README.md). Next independent work `CDE-016` is **IN_PROGRESS** (contract design; no route edits).
+
 | Task ID | Domain | Description | Assigned Agent | Status | Artifact / Gate |
 |---|---|---|---|---|---|
 | `TSK-001` | Repository Audit | Perform comprehensive read-only audit of ZoAssist repository | `chief-orchestrator` | COMPLETED | Stage 1A Report |

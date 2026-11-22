@@ -370,6 +370,12 @@ One writer per area. Subagents edit only their listed files, do **not** commit, 
 - **Independent Review:**
   - Subagent Agent 5 (Independent Reviewer, conversationId `91b9a4f6-8d86-46e9-aa81-e42261b79243`) issued formal **FINAL VERDICT: APPROVE**.
 
+## Independent checkout review — CDE-017 / TSK-CHECKOUT-ALERT-LOOP-HOTFIX-001
+
+- **Claude-owned slice:** existing mobile orchestration helper and matching tests (`15de2c1`), new isolated review evidence under `docs/engineering/evidence/checkout-independent-review/`.
+- **Antigravity handoff request (not a transfer):** CHK-01/07 web alert and customer booking detail, CHK-02/03 booking and shared idempotency/capacity, CHK-04 availability guard and customer recovery, CHK-05/09 order/expiry/capture/refund lifecycle. [Exact paths, reproductions and closure tests](evidence/checkout-independent-review/README.md). Either implement there or explicitly release narrow paths; no implicit ownership change. The uncommitted mixed-cart test and other pre-existing working-tree files remain untouched.
+- **Continuation:** Claude began CDE-016 read-only capacity-contract design. No claims to another engineer's route/model/dispatch paths.
+
 ---
 
 ## 16. Active Task Assignment: TSK-DISPATCH-SKILLS-FAIRNESS-001 (Stage 55)
@@ -532,4 +538,3 @@ One writer per area. Subagents edit only their listed files, do **not** commit, 
   - Monorepo TypeScript: 0 errors across backend, mobile, and shared workspaces (`npm run typecheck`).
 - **Independent Review:**
   - Subagent Agent 5 (Independent Reviewer, conversationId `91b9a4f6-8d86-46e9-aa81-e42261b79243`) issued formal **FINAL VERDICT: APPROVE**.
-

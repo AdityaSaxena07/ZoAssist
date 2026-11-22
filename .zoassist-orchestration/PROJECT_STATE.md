@@ -7,6 +7,8 @@
 **Authoritative Coordinator:** Chief Orchestrator (Agent 1)  
 **External Architecture Consultant:** Claude Code CLI (v2.1.325, Read-Only Reviewer)
 
+**Checkout gate, 2026-11-22 (supersedes Stage 65's verification claim):** Do not release `ef23334` as a completed checkout fix. Independent Chromium and MongoDB-backed evidence establishes implicit Retry from browser OK, a duplicate-request catalogue seat leak, and a second pending booking after remount. The inline 503 flow itself was verified. `15de2c1` mitigates uncertain client outcomes only. See [release findings](../docs/engineering/evidence/checkout-independent-review/README.md) and the ownership handoff. Next independent work: CDE-016 contract design.
+
 ---
 
 ## 1. Project Lifecycle Stages & Gate Status
