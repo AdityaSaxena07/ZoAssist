@@ -8,17 +8,53 @@ import { SupportTicket } from "../models/SupportTicket.js";
 import { ServiceArea } from "../models/ServiceArea.js";
 import { UserPass } from "../models/VisitPack.js";
 import { Assignment } from "../models/Assignment.js";
+import { PartnerProfile } from "../models/Other.js";
 import { requireAuth, type AuthRequest } from "../middleware/auth.js";
 import { autoAssignPartner } from "../services/partner-assignment.js";
 import { revertCouponRedemption } from "../services/coupon-engine.js";
 import { createRazorpayRefund, isRazorpayConfigured } from "../lib/razorpay.js";
 import { isLocalDev, isTestModeEnabled } from "../lib/env-validator.js";
-import { restorePassVisitOnce } from "../services/pass-restoration.js";
-import { executeGatewayRefund, recordGatewayRefund } from "../services/refund-execution.js";
+import { restorePassVisitOnce, releaseAvailabilitySlotCapacity } from "../services/pass-restoration.js";
+import { executeGatewayRefund, recordGatewayRefund, type GatewayRefundOutcome } from "../services/refund-execution.js";
 import { enqueueRecoveryTask } from "../services/lifecycle-reconciliation.js";
 import { formatINR } from "@zoassist/shared";
 
 export const supportAgentRouter = Router();
+
+async function releaseSpecialistAssignments(bookingId: string): Promise<void> {
+  const cancelledAssignments = await Assignment.find({
+    bookingId,
+    status: { $in: ["OFFERED", "ASSIGNED", "ACCEPTED", "EN_ROUTE", "ARRIVED", "IN_PROGRESS"] },
+  }).lean();
+
+  if (cancelledAssignments.length > 0) {
+    await Assignment.updateMany(
+      {
+        bookingId,
+        status: { $in: ["OFFERED", "ASSIGNED", "ACCEPTED", "EN_ROUTE", "ARRIVED", "IN_PROGRESS"] },
+      },
+      {
+        $set: { status: "CANCELLED" },
+        $push: {
+          statusHistory: {
+            status: "CANCELLED",
+            changedBy: "customer-support-cancellation",
+            changedAt: new Date(),
+            note: "Customer cancelled booking pre-service; specialist released to available pool",
+          },
+        },
+      },
+    ).catch(() => {});
+
+    const partnerUids = [...new Set(cancelledAssignments.map((a) => a.partnerUid).filter(Boolean))];
+    if (partnerUids.length > 0) {
+      await PartnerProfile.updateMany(
+        { $or: [{ uid: { $in: partnerUids } }, { partnerUid: { $in: partnerUids } }] },
+        { $set: { activeAssignment: null, dutyState: "AVAILABLE" } },
+      ).catch(() => {});
+    }
+  }
+}
 
 const chatMessageSchema = z.object({
   message: z.string().min(1).max(1000),
@@ -204,37 +240,40 @@ supportAgentRouter.post("/chat", requireAuth, async (req: AuthRequest, res: Resp
       };
 
       replyText = `Booking #${targetBooking.bookingId} was marked as completed. Because this is a post-service refund request, I have escalated the dispute directly to Support Executive Priya Sen (Ticket #${ticketId}). She will review partner verification logs and contact you within 15 minutes to resolve the refund.`;
+    } else if (["IN_PROGRESS", "PARTNER_ARRIVED", "PARTNER_EN_ROUTE"].includes(targetBooking.status)) {
+      // In-service booking: Cannot unilaterally cancel once specialist is en route or service started; escalate to operations
+      const ticketId = `TKT-${Date.now().toString(36).toUpperCase()}`;
+      await SupportTicket.create({
+        ticketId,
+        customerUid: userUid,
+        customerName: userName,
+        customerPhone: userPhone,
+        bookingId: targetBooking.bookingId,
+        category: "CANCELLATION",
+        subject: `Cancellation request for in-service booking: ${targetBooking.bookingId}`,
+        description: `Customer requested cancellation while booking #${targetBooking.bookingId} is in status ${targetBooking.status}. Escalated to operations desk.`,
+        status: "OPEN",
+        priority: "URGENT",
+        assignedAgent: "Operations & Dispatch Desk",
+        sla: "10 minutes",
+      }).catch(() => {});
+
+      actionTaken = "IN_SERVICE_CANCELLATION_ESCALATED";
+      actionCard = {
+        type: "ESCALATED_TO_AGENT",
+        title: "Cancellation Request Escalated",
+        bookingId: targetBooking.bookingId,
+        agentName: "Operations Dispatch Desk",
+        role: "Live Service Support",
+        ticketId,
+        sla: "Response within 10 minutes",
+        status: "DISPATCH_LOCKED",
+        description: `Your specialist is already ${targetBooking.status === "IN_PROGRESS" ? "servicing this booking" : "on the way"}. Direct cancellation is locked; an operations executive has been assigned.`,
+      };
+
+      replyText = `Booking #${targetBooking.bookingId} is already ${targetBooking.status === "IN_PROGRESS" ? "in progress" : "underway with a specialist on the way"}. Automatic pre-service cancellation cannot be completed at this stage. I have escalated your request to our Operations Dispatch Desk (Ticket #${ticketId}) for priority review.`;
     } else {
-      // Real pre-service cancellation: Execute in database immediately based on truthful payment status
-      if (targetBooking.availabilitySlotId) {
-        await AvailabilitySlot.findByIdAndUpdate(targetBooking.availabilitySlotId, {
-          $inc: { bookedCount: -1 },
-        }).catch(() => {});
-      }
-
-      await revertCouponRedemption(targetBooking.bookingId).catch(() => {});
-
-      if (targetBooking.assignedPartner?.partnerUid) {
-        await Assignment.updateMany(
-          {
-            bookingId: targetBooking.bookingId,
-            status: { $in: ["OFFERED", "ASSIGNED", "ACCEPTED"] },
-          },
-          {
-            $set: { status: "CANCELLED" },
-            $push: {
-              statusHistory: {
-                status: "CANCELLED",
-                changedBy: "customer-support-cancellation",
-                changedAt: new Date(),
-                note: "Customer cancelled booking pre-service; specialist released to available pool",
-              },
-            },
-          },
-        ).catch(() => {});
-        targetBooking.assignedPartner = undefined;
-      }
-
+      // Real pre-service cancellation: Execute in database via atomic Compare-And-Swap (CAS)
       const isPassCovered =
         targetBooking.paymentStatus === "PASS_COVERED" ||
         Boolean(targetBooking.appliedUserPassId && targetBooking.totalPaise === 0);
@@ -245,35 +284,113 @@ supportAgentRouter.post("/chat", requireAuth, async (req: AuthRequest, res: Resp
 
       if (isUnpaid) {
         // Case A: Unpaid booking (PAY-07)
-        targetBooking.status = "CANCELLED";
-        await targetBooking.save();
+        const updated = await Booking.findOneAndUpdate(
+          {
+            bookingId: targetBooking.bookingId,
+            status: { $in: ["PENDING_PAYMENT", "CONFIRMED", "PARTNER_ASSIGNED", "ASSIGNMENT_FAILED"] },
+          },
+          {
+            $set: {
+              status: "CANCELLED",
+              cancellationReason: "Cancelled via customer support chat pre-service",
+            },
+            $unset: { assignedPartner: 1 },
+            $push: {
+              statusHistory: {
+                status: "CANCELLED",
+                changedBy: "customer-support-cancellation",
+                changedAt: new Date(),
+                note: "Customer cancelled booking pre-service; no payment due",
+              },
+            },
+          },
+          { returnDocument: "after" },
+        );
 
-        actionTaken = "BOOKING_CANCELLED_NO_REFUND";
-        actionCard = {
-          type: "CANCELLATION_CONFIRMED",
-          title: "Booking Cancelled",
-          bookingId: targetBooking.bookingId,
-          amount: "₹0",
-          status: "NO_PAYMENT_DUE",
-          description: "Your booking has been cancelled. As this booking was unpaid, no refund is due.",
-        };
-        replyText = `Booking #${targetBooking.bookingId} has been cancelled. As this booking was unpaid, no refund is due.`;
+        if (!updated) {
+          const current = await Booking.findOne({ bookingId: targetBooking.bookingId }).lean();
+          actionTaken = "CANCELLATION_REJECTED";
+          actionCard = {
+            type: "CANCELLATION_REJECTED",
+            title: "Cancellation Unavailable",
+            bookingId: targetBooking.bookingId,
+            status: current?.status || "CHANGED",
+            description: `Booking #${targetBooking.bookingId} cannot be cancelled because its status is ${current?.status || "in-service"}.`,
+          };
+          replyText = `Booking #${targetBooking.bookingId} cannot be cancelled because it is currently ${current?.status || "in progress"}.`;
+        } else {
+          await releaseAvailabilitySlotCapacity(targetBooking.availabilitySlotId);
+          await revertCouponRedemption(targetBooking.bookingId).catch(() => {});
+          await releaseSpecialistAssignments(targetBooking.bookingId);
+          await enqueueRecoveryTask({ taskType: "SLOT_RELEASE", entityId: targetBooking.bookingId }).catch(() => {});
+          await enqueueRecoveryTask({ taskType: "SOCIETY_PASS_SYNC", entityId: targetBooking.bookingId }).catch(() => {});
+
+          actionTaken = "BOOKING_CANCELLED_NO_REFUND";
+          actionCard = {
+            type: "CANCELLATION_CONFIRMED",
+            title: "Booking Cancelled",
+            bookingId: targetBooking.bookingId,
+            amount: "₹0",
+            status: "NO_PAYMENT_DUE",
+            description: "Your booking has been cancelled. As this booking was unpaid, no refund is due.",
+          };
+          replyText = `Booking #${targetBooking.bookingId} has been cancelled. As this booking was unpaid, no refund is due.`;
+        }
       } else if (isPassCovered) {
         // Case B: Pass-covered booking (PAY-07)
-        targetBooking.status = "CANCELLED";
-        await targetBooking.save();
-        // Exactly-once, history-checked restore shared with customer cancel (Stage 47).
-        await restorePassVisitOnce(targetBooking.bookingId).catch(() => "NOT_APPLICABLE");
+        const updated = await Booking.findOneAndUpdate(
+          {
+            bookingId: targetBooking.bookingId,
+            status: { $in: ["CONFIRMED", "PARTNER_ASSIGNED", "ASSIGNMENT_FAILED"] },
+          },
+          {
+            $set: {
+              status: "CANCELLED",
+              cancellationReason: "Cancelled via customer support chat pre-service",
+            },
+            $unset: { assignedPartner: 1 },
+            $push: {
+              statusHistory: {
+                status: "CANCELLED",
+                changedBy: "customer-support-cancellation",
+                changedAt: new Date(),
+                note: "Customer cancelled booking pre-service; pass visit restored",
+              },
+            },
+          },
+          { returnDocument: "after" },
+        );
 
-        actionTaken = "BOOKING_CANCELLED_PASS_RESTORED";
-        actionCard = {
-          type: "PASS_RESTORED",
-          title: "Booking Cancelled & Pass Restored",
-          bookingId: targetBooking.bookingId,
-          status: "PASS_RESTORED",
-          description: "1 visit credit has been restored to your pass.",
-        };
-        replyText = `Booking #${targetBooking.bookingId} has been cancelled. 1 visit credit has been restored to your pass.`;
+        if (!updated) {
+          const current = await Booking.findOne({ bookingId: targetBooking.bookingId }).lean();
+          actionTaken = "CANCELLATION_REJECTED";
+          actionCard = {
+            type: "CANCELLATION_REJECTED",
+            title: "Cancellation Unavailable",
+            bookingId: targetBooking.bookingId,
+            status: current?.status || "CHANGED",
+            description: `Booking #${targetBooking.bookingId} cannot be cancelled because its status is ${current?.status || "in-service"}.`,
+          };
+          replyText = `Booking #${targetBooking.bookingId} cannot be cancelled because it is currently ${current?.status || "in progress"}.`;
+        } else {
+          // Exactly-once, history-checked restore shared with customer cancel (Stage 47).
+          await restorePassVisitOnce(targetBooking.bookingId).catch(() => "NOT_APPLICABLE");
+          await releaseAvailabilitySlotCapacity(targetBooking.availabilitySlotId);
+          await revertCouponRedemption(targetBooking.bookingId).catch(() => {});
+          await releaseSpecialistAssignments(targetBooking.bookingId);
+          await enqueueRecoveryTask({ taskType: "SLOT_RELEASE", entityId: targetBooking.bookingId }).catch(() => {});
+          await enqueueRecoveryTask({ taskType: "SOCIETY_PASS_SYNC", entityId: targetBooking.bookingId }).catch(() => {});
+
+          actionTaken = "BOOKING_CANCELLED_PASS_RESTORED";
+          actionCard = {
+            type: "PASS_RESTORED",
+            title: "Booking Cancelled & Pass Restored",
+            bookingId: targetBooking.bookingId,
+            status: "PASS_RESTORED",
+            description: "1 visit credit has been restored to your pass.",
+          };
+          replyText = `Booking #${targetBooking.bookingId} has been cancelled. 1 visit credit has been restored to your pass.`;
+        }
       } else {
         // Case C: Paid booking (PAY-08)
         // Atomic CAS claim on Payment to prevent concurrent double-refund races
@@ -281,108 +398,210 @@ supportAgentRouter.post("/chat", requireAuth, async (req: AuthRequest, res: Resp
           {
             bookingId: targetBooking.bookingId,
             status: "CAPTURED",
-            refundStatus: { $in: ["NONE", null] },
+            refundStatus: { $in: ["NONE", "FAILED", null] },
           },
           {
-            $set: { refundStatus: "REQUESTED" },
+            $set: {
+              refundStatus: "REQUESTED",
+              refundReason: "Customer Support cancellation",
+              refundPriorBookingStatus: targetBooking.status,
+            },
           },
           { returnDocument: "after" },
         );
 
         if (claimedPayment) {
-          let refundSuccess = false;
-          let refundId = `rfnd_test_${Date.now()}`;
-          const simulate = isLocalDev() && (isTestModeEnabled() || !isRazorpayConfigured());
-          const pId = claimedPayment.providerPaymentId || claimedPayment.gatewayPaymentId;
+          // Serialise against concurrent booking changes before calling the gateway (Finding 26)
+          const priorStatus = targetBooking.status;
+          const moved = await Booking.updateOne(
+            {
+              bookingId: targetBooking.bookingId,
+              status: { $in: ["CONFIRMED", "PARTNER_ASSIGNED", "ASSIGNMENT_FAILED"] },
+            },
+            {
+              $set: { status: "REFUND_PENDING" },
+              $push: {
+                statusHistory: {
+                  status: "REFUND_PENDING",
+                  changedBy: "customer-support-agent",
+                  changedAt: new Date(),
+                  note: "Cancellation refund requested via customer support chat",
+                },
+              },
+            },
+          );
 
-          if (simulate || !pId) {
-            if (simulate) {
-              claimedPayment.status = "REFUNDED";
-              claimedPayment.refundStatus = "COMPLETED";
-              claimedPayment.refundId = refundId;
-              claimedPayment.refundAmountPaise = claimedPayment.amountPaise;
-              claimedPayment.refundedAt = new Date();
-              await claimedPayment.save();
-
-              targetBooking.status = "REFUNDED";
-              targetBooking.paymentStatus = "REFUNDED";
-              await targetBooking.save();
-              refundSuccess = true;
-            } else {
-              // Not simulated but missing provider ID: reset claim and fail safe to finance review
-              await Payment.updateOne({ _id: claimedPayment._id, refundStatus: "REQUESTED" }, { $set: { refundStatus: "NONE" } });
-              refundSuccess = false;
-            }
-          } else {
-            // Execute via provider-verified refund executor (CDE-009)
-            const outcome = await executeGatewayRefund({
-              gatewayPaymentId: pId,
-              amountPaise: claimedPayment.amountPaise,
-              notes: { bookingId: targetBooking.bookingId, reason: "Customer Support cancellation" },
-            });
-
-            if (outcome.kind === "SETTLED") {
-              await recordGatewayRefund(claimedPayment._id, targetBooking.bookingId, outcome.refund, { notify: true });
-              targetBooking.status = "REFUNDED";
-              targetBooking.paymentStatus = "REFUNDED";
-              await targetBooking.save();
-              refundSuccess = true;
-            } else if (outcome.kind === "IN_DOUBT") {
-              // Stays REQUESTED so background reconciler resolves it; customer notified of pending review
-              targetBooking.status = "CANCELLED";
-              await targetBooking.save();
-              refundSuccess = false;
-            } else {
-              // Definitive rejection: reset claim to NONE so it can be re-triaged
-              await Payment.updateOne({ _id: claimedPayment._id, refundStatus: "REQUESTED" }, { $set: { refundStatus: "NONE" } });
-              targetBooking.status = "CANCELLED";
-              await targetBooking.save();
-              refundSuccess = false;
-            }
-          }
-
-          if (refundSuccess) {
-            actionTaken = "BOOKING_CANCELLED_AND_REFUNDED";
+          if (moved.matchedCount !== 1) {
+            // Booking changed concurrently! Roll back payment claim
+            await Payment.updateOne(
+              { _id: claimedPayment._id, refundStatus: "REQUESTED" },
+              { $set: { refundStatus: claimedPayment.refundStatus === "FAILED" ? "FAILED" : "NONE" } },
+            );
+            const current = await Booking.findOne({ bookingId: targetBooking.bookingId }).lean();
+            actionTaken = "CANCELLATION_REJECTED";
             actionCard = {
-              type: "REFUND_PROCESSED",
-              title: "Booking Cancelled & Refund Issued",
+              type: "CANCELLATION_REJECTED",
+              title: "Cancellation Unavailable",
               bookingId: targetBooking.bookingId,
-              amount: formatINR(targetBooking.totalPaise),
-              status: "REFUND_COMPLETED",
-              description: `Full refund of ${formatINR(targetBooking.totalPaise)} has been initiated to your original payment mode.`,
+              status: current?.status || "CHANGED",
+              description: `Booking #${targetBooking.bookingId} cannot be cancelled because its status changed to ${current?.status || "in-service"}.`,
             };
-            replyText = `I have cancelled Booking #${targetBooking.bookingId} and initiated a full refund of ${formatINR(targetBooking.totalPaise)} to your original payment mode.`;
+            replyText = `Booking #${targetBooking.bookingId} cannot be cancelled because it is currently ${current?.status || "in progress"}.`;
           } else {
-            // Refund call failed or in doubt — escalate for finance review
-            targetBooking.status = "CANCELLED";
-            await targetBooking.save();
+            let refundSuccess = false;
+            let refundId = `rfnd_test_${Date.now()}`;
+            const simulate = !isRazorpayConfigured() && isLocalDev();
+            const pId = claimedPayment.providerPaymentId || claimedPayment.gatewayPaymentId;
 
-            const ticketId = `TKT-${Date.now().toString(36).toUpperCase()}`;
-            await SupportTicket.create({
-              ticketId,
-              customerUid: userUid,
-              customerName: userName,
-              customerPhone: userPhone,
-              bookingId: targetBooking.bookingId,
-              category: "PAYMENT_REFUND",
-              subject: `Refund verification required for cancelled booking #${targetBooking.bookingId}`,
-              description: `Customer cancelled paid booking #${targetBooking.bookingId} but gateway refund could not be verified automatically. Escalated for manual finance review.`,
-              status: "OPEN",
-              priority: "HIGH",
-              assignedAgent: "Finance & Accounts Desk",
-              sla: "15 minutes",
-            }).catch(() => {});
+            if (simulate || !pId) {
+              if (simulate) {
+                await Payment.updateOne(
+                  { _id: claimedPayment._id },
+                  {
+                    $set: {
+                      status: "REFUNDED",
+                      refundStatus: "COMPLETED",
+                      refundId,
+                      refundAmountPaise: claimedPayment.amountPaise,
+                      refundedAt: new Date(),
+                    },
+                  },
+                );
 
-            actionTaken = "CANCELLED_ESCALATED_TO_FINANCE";
-            actionCard = {
-              type: "ESCALATED_TO_FINANCE",
-              title: "Booking Cancelled & Refund Escalated",
-              bookingId: targetBooking.bookingId,
-              ticketId,
-              status: "FINANCE_REVIEW",
-              description: "Your cancellation was processed and escalated to our finance desk for refund verification.",
-            };
-            replyText = `Your booking has been cancelled and escalated to our finance team (Ticket #${ticketId}) for refund verification.`;
+                await Booking.updateOne(
+                  { bookingId: targetBooking.bookingId },
+                  {
+                    $set: { status: "REFUNDED", paymentStatus: "REFUNDED" },
+                    $unset: { assignedPartner: 1 },
+                  },
+                );
+                refundSuccess = true;
+              } else {
+                // Not simulated but missing provider ID: reset claim to FAILED, restore booking status
+                await Payment.updateOne(
+                  { _id: claimedPayment._id, refundStatus: "REQUESTED" },
+                  { $set: { refundStatus: "FAILED" } },
+                );
+                await Booking.updateOne(
+                  { bookingId: targetBooking.bookingId, status: "REFUND_PENDING" },
+                  { $set: { status: priorStatus } },
+                );
+                refundSuccess = false;
+              }
+            } else {
+              // Execute via provider-verified refund executor (CDE-009)
+              let outcome: GatewayRefundOutcome;
+              try {
+                outcome = await executeGatewayRefund({
+                  gatewayPaymentId: pId,
+                  amountPaise: claimedPayment.amountPaise,
+                  notes: { bookingId: targetBooking.bookingId, reason: "Customer Support cancellation" },
+                });
+              } catch (err: any) {
+                await Payment.updateOne(
+                  { _id: claimedPayment._id, refundStatus: "REQUESTED" },
+                  { $set: { refundStatus: "FAILED" } },
+                );
+                await Booking.updateOne(
+                  { bookingId: targetBooking.bookingId, status: "REFUND_PENDING" },
+                  { $set: { status: priorStatus } },
+                );
+                outcome = { kind: "REJECTED", message: String(err?.message || "Gateway call threw") };
+              }
+
+              if (outcome.kind === "SETTLED") {
+                const recorded = await recordGatewayRefund(claimedPayment._id, targetBooking.bookingId, outcome.refund, { notify: true });
+                if (recorded === "COMPLETED") {
+                  await Booking.updateOne(
+                    { bookingId: targetBooking.bookingId },
+                    { $unset: { assignedPartner: 1 } },
+                  );
+                  refundSuccess = true;
+                } else {
+                  // PROCESSING: stays in REFUND_PENDING
+                  refundSuccess = false;
+                }
+              } else if (outcome.kind === "PARTIAL_EXISTS") {
+                await Payment.updateOne(
+                  { _id: claimedPayment._id, refundStatus: "REQUESTED" },
+                  {
+                    $set: {
+                      refundStatus: "FAILED",
+                      refundAmountPaise: outcome.refundedPaise,
+                      isOrphanReconciled: true,
+                      reconciledAt: new Date(),
+                      reconciliationNotes: `Partial refund of ${outcome.refundedPaise} of ${claimedPayment.amountPaise} paise exists at the gateway; requires admin triage.`,
+                    },
+                  },
+                );
+                await Booking.updateOne(
+                  { bookingId: targetBooking.bookingId, status: "REFUND_PENDING" },
+                  { $set: { status: priorStatus } },
+                );
+                refundSuccess = false;
+              } else if (outcome.kind === "IN_DOUBT") {
+                // Stays REQUESTED so background reconciler resolves it; booking stays in REFUND_PENDING
+                refundSuccess = false;
+              } else {
+                // REJECTED: reset claim to FAILED, restore booking status
+                await Payment.updateOne(
+                  { _id: claimedPayment._id, refundStatus: "REQUESTED" },
+                  { $set: { refundStatus: "FAILED" } },
+                );
+                await Booking.updateOne(
+                  { bookingId: targetBooking.bookingId, status: "REFUND_PENDING" },
+                  { $set: { status: priorStatus } },
+                );
+                refundSuccess = false;
+              }
+            }
+
+            if (refundSuccess) {
+              await releaseAvailabilitySlotCapacity(targetBooking.availabilitySlotId);
+              await revertCouponRedemption(targetBooking.bookingId).catch(() => {});
+              await releaseSpecialistAssignments(targetBooking.bookingId);
+              await enqueueRecoveryTask({ taskType: "SLOT_RELEASE", entityId: targetBooking.bookingId }).catch(() => {});
+              await enqueueRecoveryTask({ taskType: "SOCIETY_PASS_SYNC", entityId: targetBooking.bookingId }).catch(() => {});
+
+              actionTaken = "BOOKING_CANCELLED_AND_REFUNDED";
+              actionCard = {
+                type: "REFUND_PROCESSED",
+                title: "Booking Cancelled & Refund Issued",
+                bookingId: targetBooking.bookingId,
+                amount: formatINR(targetBooking.totalPaise),
+                status: "REFUND_COMPLETED",
+                description: `Full refund of ${formatINR(targetBooking.totalPaise)} has been initiated to your original payment mode.`,
+              };
+              replyText = `I have cancelled Booking #${targetBooking.bookingId} and initiated a full refund of ${formatINR(targetBooking.totalPaise)} to your original payment mode.`;
+            } else {
+              // Refund call failed, in doubt, or partial — escalate for finance review
+              const ticketId = `TKT-${Date.now().toString(36).toUpperCase()}`;
+              await SupportTicket.create({
+                ticketId,
+                customerUid: userUid,
+                customerName: userName,
+                customerPhone: userPhone,
+                bookingId: targetBooking.bookingId,
+                category: "PAYMENT_REFUND",
+                subject: `Refund verification required for cancelled booking #${targetBooking.bookingId}`,
+                description: `Customer cancelled paid booking #${targetBooking.bookingId} but gateway refund could not be verified automatically. Escalated for manual finance review.`,
+                status: "OPEN",
+                priority: "HIGH",
+                assignedAgent: "Finance & Accounts Desk",
+                sla: "15 minutes",
+              }).catch(() => {});
+
+              actionTaken = "CANCELLED_ESCALATED_TO_FINANCE";
+              actionCard = {
+                type: "ESCALATED_TO_FINANCE",
+                title: "Refund Escalated to Finance",
+                bookingId: targetBooking.bookingId,
+                ticketId,
+                status: "FINANCE_REVIEW",
+                description: "Your cancellation request was received and escalated to our finance desk for refund verification.",
+              };
+              replyText = `Your request has been escalated to our finance team (Ticket #${ticketId}) for refund verification.`;
+            }
           }
         } else {
           // Check if already claimed, processing, or refunded
@@ -399,49 +618,78 @@ supportAgentRouter.post("/chat", requireAuth, async (req: AuthRequest, res: Resp
             };
             replyText = `A refund of ${formatINR(targetBooking.totalPaise)} for Booking #${targetBooking.bookingId} is already being processed.`;
           } else {
-            // No captured payment found on file — escalate to finance
-            targetBooking.status = "CANCELLED";
-            await targetBooking.save();
+            // No captured payment found on file — attempt atomic CAS cancellation
+            const updated = await Booking.findOneAndUpdate(
+              {
+                bookingId: targetBooking.bookingId,
+                status: { $in: ["CONFIRMED", "PARTNER_ASSIGNED", "ASSIGNMENT_FAILED"] },
+              },
+              {
+                $set: {
+                  status: "CANCELLED",
+                  cancellationReason: "Cancelled via customer support chat; no captured payment",
+                },
+                $unset: { assignedPartner: 1 },
+                $push: {
+                  statusHistory: {
+                    status: "CANCELLED",
+                    changedBy: "customer-support-cancellation",
+                    changedAt: new Date(),
+                    note: "Cancelled via customer support chat; escalated to finance desk",
+                  },
+                },
+              },
+              { returnDocument: "after" },
+            );
 
-            const ticketId = `TKT-${Date.now().toString(36).toUpperCase()}`;
-            await SupportTicket.create({
-              ticketId,
-              customerUid: userUid,
-              customerName: userName,
-              customerPhone: userPhone,
-              bookingId: targetBooking.bookingId,
-              category: "PAYMENT_REFUND",
-              subject: `Refund verification required for cancelled booking #${targetBooking.bookingId}`,
-              description: `Customer requested refund for booking #${targetBooking.bookingId} but no captured payment was found. Escalated for manual finance review.`,
-              status: "OPEN",
-              priority: "HIGH",
-              assignedAgent: "Finance & Accounts Desk",
-              sla: "15 minutes",
-            }).catch(() => {});
+            if (!updated) {
+              const current = await Booking.findOne({ bookingId: targetBooking.bookingId }).lean();
+              actionTaken = "CANCELLATION_REJECTED";
+              actionCard = {
+                type: "CANCELLATION_REJECTED",
+                title: "Cancellation Unavailable",
+                bookingId: targetBooking.bookingId,
+                status: current?.status || "CHANGED",
+                description: `Booking #${targetBooking.bookingId} cannot be cancelled because its status changed to ${current?.status || "in-service"}.`,
+              };
+              replyText = `Booking #${targetBooking.bookingId} cannot be cancelled because it is currently ${current?.status || "in progress"}.`;
+            } else {
+              await releaseAvailabilitySlotCapacity(targetBooking.availabilitySlotId);
+              await revertCouponRedemption(targetBooking.bookingId).catch(() => {});
+              await releaseSpecialistAssignments(targetBooking.bookingId);
+              await enqueueRecoveryTask({ taskType: "SLOT_RELEASE", entityId: targetBooking.bookingId }).catch(() => {});
+              await enqueueRecoveryTask({ taskType: "SOCIETY_PASS_SYNC", entityId: targetBooking.bookingId }).catch(() => {});
 
-            actionTaken = "CANCELLED_ESCALATED_TO_FINANCE";
-            actionCard = {
-              type: "ESCALATED_TO_FINANCE",
-              title: "Booking Cancelled & Refund Escalated",
-              bookingId: targetBooking.bookingId,
-              ticketId,
-              status: "FINANCE_REVIEW",
-              description: "Your cancellation was processed and escalated to our finance desk for refund verification.",
-            };
-            replyText = `Your booking has been cancelled and escalated to our finance team (Ticket #${ticketId}) for refund verification.`;
+              const ticketId = `TKT-${Date.now().toString(36).toUpperCase()}`;
+              await SupportTicket.create({
+                ticketId,
+                customerUid: userUid,
+                customerName: userName,
+                customerPhone: userPhone,
+                bookingId: targetBooking.bookingId,
+                category: "PAYMENT_REFUND",
+                subject: `Refund verification required for cancelled booking #${targetBooking.bookingId}`,
+                description: `Customer requested refund for booking #${targetBooking.bookingId} but no captured payment was found. Escalated for manual finance review.`,
+                status: "OPEN",
+                priority: "HIGH",
+                assignedAgent: "Finance & Accounts Desk",
+                sla: "15 minutes",
+              }).catch(() => {});
+
+              actionTaken = "CANCELLED_ESCALATED_TO_FINANCE";
+              actionCard = {
+                type: "ESCALATED_TO_FINANCE",
+                title: "Booking Cancelled & Refund Escalated",
+                bookingId: targetBooking.bookingId,
+                ticketId,
+                status: "FINANCE_REVIEW",
+                description: "Your cancellation was processed and escalated to our finance desk for refund verification.",
+              };
+              replyText = `Your booking has been cancelled and escalated to our finance team (Ticket #${ticketId}) for refund verification.`;
+            }
           }
         }
       }
-
-      // Enqueue durable recovery outbox tasks for slot release and society pass sync
-      await enqueueRecoveryTask({
-        taskType: "SLOT_RELEASE",
-        entityId: targetBooking.bookingId,
-      }).catch(() => {});
-      await enqueueRecoveryTask({
-        taskType: "SOCIETY_PASS_SYNC",
-        entityId: targetBooking.bookingId,
-      }).catch(() => {});
     }
   }
 
