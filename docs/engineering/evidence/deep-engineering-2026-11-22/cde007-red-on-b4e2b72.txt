@@ -1,0 +1,11 @@
+   × 1. a lost slot opens one recovery case, marks the booking, and tells the customer the truth 209ms
+     → expected 'CONFIRMED' to be 'ASSIGNMENT_FAILED' // Object.is equality
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+      Tests  1 failed (1)
+    ✕ lands on the booking (recovery) instead of 'verifying with the bank' (5 ms)
+    ✕ CDE-007: paid but the time could not be kept is a successful payment that needs a new time
+    - Expected  - 3
+    + Received  + 2
+    Expected: true
+    Received: false
+Tests:       2 failed, 16 skipped, 18 total

@@ -425,6 +425,42 @@ async function discoverAreaWorkers(
 }
 
 /**
+ * For arbitrary windows on one date (e.g. catalogue slots), how many area workers are free for each.
+ * Same rules as slot search: shift fit, live holds, active bookings, buffers, and the IST same-day
+ * cutoff (a window starting within the advance-notice period counts as 0). Constant query cost.
+ */
+export async function availableWorkersForWindows(
+  serviceAreaId: string,
+  date: string,
+  windows: Array<{ windowStart: string; windowEnd: string }>,
+): Promise<number[]> {
+  if (windows.length === 0) return [];
+  const { partnerUids, scheduleMap } = await discoverAreaWorkers(serviceAreaId);
+  const now = new Date();
+  const occupancy = await loadDayOccupancy(partnerUids, date, now);
+  const india = indiaClock(now);
+  return windows.map(({ windowStart, windowEnd }) => {
+    const startMin = timeStringToMinutes(windowStart);
+    const endMin = timeStringToMinutes(windowEnd);
+    if (date < india.dateKey) return 0;
+    if (date === india.dateKey && startMin <= india.minutes + MIN_ADVANCE_NOTICE_MINUTES) return 0;
+    if (!(endMin > startMin)) return 0;
+    let free = 0;
+    for (const uid of partnerUids) {
+      const sched = scheduleMap.get(uid);
+      if (evaluateWindow(sched, date, startMin, endMin, sched?.bufferMinutes ?? 15, occupancy.get(uid)).available) free += 1;
+    }
+    return free;
+  });
+}
+
+/** True when the window's start (IST) is already in the past. */
+export function isWindowStartPast(date: string, windowStart: string, now: Date = new Date()): boolean {
+  const india = indiaClock(now);
+  return date < india.dateKey || (date === india.dateKey && timeStringToMinutes(windowStart) <= india.minutes);
+}
+
+/**
  * Finds all conflict-free availability slots for a service area and date.
  * Cost is constant in the number of workers: 2 discovery queries + 2 occupancy queries.
  */
@@ -688,21 +724,34 @@ export type ConfirmOrReclaimOutcome = "CONFIRMED" | "RECLAIMED" | "NO_RESERVATIO
  */
 export async function confirmOrReclaimSlotReservation(
   bookingId: string,
+  /** The booking's CURRENT schedule. Re-claims always target it, never a stale earlier hold's window. */
+  target?: { serviceAreaId: string; date: string; windowStart: string; windowEnd: string },
 ): Promise<{ outcome: ConfirmOrReclaimOutcome; reservation?: any; previous?: any }> {
   const confirmed = await confirmSlotReservation(bookingId);
-  if (confirmed.success) return { outcome: "CONFIRMED", reservation: confirmed.reservation };
+  let stale: any = null;
+  if (confirmed.success) {
+    const r: any = confirmed.reservation;
+    const matches = !target || (r?.date === target.date && r?.windowStart === target.windowStart);
+    if (matches) return { outcome: "CONFIRMED", reservation: confirmed.reservation };
+    stale = r; // a live hold at a time the booking no longer has
+  }
 
   const previous: any = await WorkerSlotReservation.findOne({ bookingId }).sort({ createdAt: -1, _id: -1 }).lean();
   if (!previous) return { outcome: "NO_RESERVATION" };
 
+  const want = target ?? previous;
   const claim = await claimSlotReservation({
     bookingId,
-    serviceAreaId: previous.serviceAreaId,
-    date: previous.date,
-    windowStart: previous.windowStart,
-    windowEnd: previous.windowEnd,
+    serviceAreaId: want.serviceAreaId,
+    date: want.date,
+    windowStart: want.windowStart,
+    windowEnd: want.windowEnd,
     preferredPartnerUid: previous.partnerUid,
+    excludeReservationId: stale?.reservationId,
+    excludeBookingId: bookingId,
   });
+  // Whatever happens, a live hold at a time the booking no longer has only blocks the worker for nothing.
+  if (target) await releaseStaleHolds(bookingId, target, claim.success ? claim.reservation.reservationId : null);
   if (!claim.success) return { outcome: "SLOT_LOST", previous };
 
   const reconfirmed = await confirmSlotReservation(claim.reservation.reservationId);
@@ -714,6 +763,23 @@ export async function confirmOrReclaimSlotReservation(
     { $set: { status: "EXPIRED", releasedAt: new Date(), releaseReason: `RECLAIMED_AS_${claim.reservation.reservationId}` } },
   );
   return { outcome: "RECLAIMED", reservation: reconfirmed.reservation, previous };
+}
+
+/** Releases a booking's live holds that are not at its current time (except `keepReservationId`). */
+async function releaseStaleHolds(
+  bookingId: string,
+  target: { date: string; windowStart: string },
+  keepReservationId: string | null,
+): Promise<void> {
+  await WorkerSlotReservation.updateMany(
+    {
+      bookingId,
+      status: { $in: ["HELD", "CONFIRMED"] },
+      ...(keepReservationId ? { reservationId: { $ne: keepReservationId } } : {}),
+      $nor: [{ date: target.date, windowStart: target.windowStart }],
+    },
+    { $set: { status: "RELEASED", releasedAt: new Date(), releaseReason: "SUPERSEDED_BY_CURRENT_SCHEDULE" } },
+  );
 }
 
 /**

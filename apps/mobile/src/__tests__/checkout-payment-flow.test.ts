@@ -5,6 +5,7 @@
 import {
   isConfirmedAndPaid,
   isGatewayUnavailableError,
+  isPaidNeedsRecovery,
   payForBooking,
   type CheckoutDeps,
   type GatewayOrder,
@@ -162,6 +163,18 @@ describe("payForBooking — web", () => {
   });
 });
 
+describe("payForBooking — paid, but the slot was lost (CDE-007)", () => {
+  it("lands on the booking (recovery) instead of 'verifying with the bank'", async () => {
+    const open = jest.fn(async () => ({ razorpay_order_id: "order_test_1", razorpay_payment_id: "pay_7", razorpay_signature: "s" }));
+    const d = deps({
+      platform: "android",
+      loadNativeCheckout: () => ({ default: { open } }),
+      verify: jest.fn(async () => ({ data: { bookingId: order.bookingId, status: "ASSIGNMENT_FAILED", paymentStatus: "PAID" } })),
+    });
+    expect(await payForBooking(order, d)).toEqual({ kind: "paid", bookingId: "ZA-TEST-1", bookingStatus: "ASSIGNMENT_FAILED" });
+  });
+});
+
 describe("payForBooking — native", () => {
   it("is unavailable (not success) when react-native-razorpay is not linked", async () => {
     const d = deps({ platform: "android" });
@@ -221,6 +234,13 @@ describe("helpers", () => {
     expect(isConfirmedAndPaid({ bookingId: "x", status: "CONFIRMED", paymentStatus: "WAIVED" })).toBe(false);
     expect(isConfirmedAndPaid({ bookingId: "x", status: "PENDING_PAYMENT", paymentStatus: "PENDING" })).toBe(false);
     expect(isConfirmedAndPaid(null)).toBe(false);
+  });
+
+  it("CDE-007: paid but the time could not be kept is a successful payment that needs a new time", () => {
+    expect(isPaidNeedsRecovery({ bookingId: "x", status: "ASSIGNMENT_FAILED", paymentStatus: "PAID" })).toBe(true);
+    expect(isPaidNeedsRecovery({ bookingId: "x", status: "ASSIGNMENT_FAILED", paymentStatus: "PENDING" })).toBe(false);
+    expect(isPaidNeedsRecovery({ bookingId: "x", status: "CANCELLED", paymentStatus: "PAID" })).toBe(false);
+    expect(isPaidNeedsRecovery(null)).toBe(false);
   });
 
   it("isGatewayUnavailableError recognises the server's explicit 503 codes", () => {

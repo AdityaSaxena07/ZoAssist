@@ -120,7 +120,20 @@ export const SETTINGS_REGISTRY: readonly SettingDefinition[] = Object.freeze([
     min: 5,
     max: 30,
     public: false,
-    consumer: "Abandoned-checkout sweeper",
+    consumer: "Abandoned-checkout sweeper and the worker slot hold (hold = this + 5 min grace)",
+  },
+  {
+    key: "recovery.escalateAfterHours",
+    group: "Bookings",
+    label: "Escalate unresolved paid-booking issues after (hours)",
+    description:
+      "When a paid booking loses its time slot, the customer is asked to reschedule or take a refund. If they have not chosen within this many hours (or by the original visit time, whichever is sooner), the case is escalated to the support queue. Provisional value pending owner confirmation; escalation never refunds automatically.",
+    type: "integer",
+    default: 12,
+    min: 1,
+    max: 72,
+    public: false,
+    consumer: "Fulfilment recovery sweeper (CDE-007)",
   },
   {
     key: "support.phone",

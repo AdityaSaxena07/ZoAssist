@@ -1,7 +1,7 @@
 import { Booking } from "../models/Booking.js";
 import { Payment } from "../models/Payment.js";
 import { autoAssignPartner } from "./partner-assignment.js";
-import { confirmOrReclaimSlotReservation } from "./worker-slots.js";
+import { securePaidBookingSlot } from "./fulfilment-recovery.js";
 import { createOrUpdateSocietyPass } from "./society-pass.js";
 import { dispatchLifecycleNotification } from "../lib/notification-service.js";
 
@@ -167,20 +167,19 @@ export async function settleCapturedPayment(input: SettleCaptureInput): Promise<
   );
 
   if (confirmed) {
-    // Keep the worker capacity this booking was sold with, even if its hold expired before capture (CDE-006).
-    // The money is captured either way: a lost window is never refused or auto-refunded here, it is triaged.
-    const slot = await confirmOrReclaimSlotReservation(confirmed.bookingId).catch((err: unknown) => {
-      console.warn(`[payment-settlement] slot confirmation failed for ${confirmed.bookingId}:`, (err as Error)?.message);
-      return null;
+    // Keep the worker capacity this booking was sold with, even if its hold expired before capture
+    // (CDE-006). If that is impossible, a customer recovery case opens (CDE-007): the booking moves to the
+    // existing ASSIGNMENT_FAILED state and the customer is offered a new time or the standard refund.
+    // The money is captured either way; nothing is refused or refunded automatically here.
+    const slot = await securePaidBookingSlot(confirmed, payment._id.toString()).catch((err: unknown) => {
+      console.warn(`[payment-settlement] slot securing failed for ${confirmed.bookingId}:`, (err as Error)?.message);
+      return null; // the recovery sweeper detects a lapsed hold and retries
     });
-    if (slot?.outcome === "SLOT_LOST") {
-      await flagForTriage(
-        payment._id,
-        `SLOT_LOST: paid booking ${confirmed.bookingId} lost its worker hold before capture and no worker is free for ${confirmed.scheduledDate} ${confirmed.scheduledWindowStart}-${confirmed.scheduledWindowEnd}. Reschedule or refund per policy; requires admin triage.`,
-      );
+    createOrUpdateSocietyPass(confirmed).catch(() => {});
+    if (slot?.outcome === "EXCEPTION_OPENED") {
+      return { ok: true, bookingId: confirmed.bookingId, bookingStatus: "ASSIGNMENT_FAILED", transitioned: true };
     }
     await autoAssignPartner(confirmed.bookingId).catch(() => {});
-    createOrUpdateSocietyPass(confirmed).catch(() => {});
     dispatchLifecycleNotification({
       type: "BOOKING_CONFIRMED",
       recipientUid: confirmed.customerUid,

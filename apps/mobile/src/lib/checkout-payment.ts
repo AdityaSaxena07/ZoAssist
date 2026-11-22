@@ -81,6 +81,15 @@ export function isConfirmedAndPaid(result: VerifyResult["data"] | undefined | nu
   return LIVE_PAID_STATUSES.has(result.status) && (result.paymentStatus === undefined || result.paymentStatus === "PAID");
 }
 
+/**
+ * The payment succeeded but the booked time could no longer be kept (CDE-007): the booking sits in
+ * ASSIGNMENT_FAILED with paymentStatus PAID and an open recovery case (new time or full refund).
+ * This is a successful payment, never "verifying with the bank" and never "pay again".
+ */
+export function isPaidNeedsRecovery(result: VerifyResult["data"] | undefined | null): boolean {
+  return Boolean(result && result.status === "ASSIGNMENT_FAILED" && result.paymentStatus === "PAID");
+}
+
 /** True for the explicit "gateway cannot run here" errors from POST /payments/orders. */
 export function isGatewayUnavailableError(err: unknown): boolean {
   const e = err as { status?: number; code?: string } | null;
@@ -198,7 +207,9 @@ export async function payForBooking(order: GatewayOrder, deps: CheckoutDeps): Pr
       razorpayPaymentId: r.razorpay_payment_id,
       razorpaySignature: r.razorpay_signature,
     });
-    const paid = deps.isPaid ? deps.isPaid(verified) : isConfirmedAndPaid(verified?.data);
+    const paid = deps.isPaid
+      ? deps.isPaid(verified)
+      : isConfirmedAndPaid(verified?.data) || isPaidNeedsRecovery(verified?.data);
     if (paid) {
       return { kind: "paid", bookingId: order.bookingId, bookingStatus: String(verified?.data?.status ?? "CONFIRMED") };
     }
@@ -219,7 +230,7 @@ export async function payForBooking(order: GatewayOrder, deps: CheckoutDeps): Pr
     if (deps.reconcile) {
       try {
         const rec = await deps.reconcile(order.bookingId);
-        if (rec?.reconciled && LIVE_PAID_STATUSES.has(rec.status)) {
+        if (rec?.reconciled && (LIVE_PAID_STATUSES.has(rec.status) || rec.status === "ASSIGNMENT_FAILED")) {
           return { kind: "paid", bookingId: order.bookingId, bookingStatus: rec.status };
         }
       } catch {

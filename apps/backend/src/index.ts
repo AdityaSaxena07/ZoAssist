@@ -5,6 +5,7 @@ import { logger } from "./middleware/logging.js";
 import { connectMongo } from "./lib/mongodb.js";
 import { getPaymentGatewayStatus } from "./lib/razorpay.js";
 import { startAssignmentSweeper, stopAssignmentSweeper } from "./services/partner-assignment.js";
+import { startFulfilmentRecoverySweeper, stopFulfilmentRecoverySweeper } from "./services/fulfilment-recovery.js"; // CDE-007
 
 validateBootEnvironment();
 
@@ -18,6 +19,7 @@ async function start() {
       await connectMongo();
       logger.info("MongoDB connected.");
       startAssignmentSweeper();
+      startFulfilmentRecoverySweeper();
     } else {
       logger.warn("MONGODB_URI not set — database features will error at runtime.");
     }
@@ -38,6 +40,7 @@ async function start() {
     const shutdown = () => {
       logger.info("Graceful shutdown initiated...");
       stopAssignmentSweeper();
+      stopFulfilmentRecoverySweeper();
       server.close(() => {
         logger.info("Server closed.");
         process.exit(0);

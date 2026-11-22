@@ -1,0 +1,16 @@
+  ✓ 1. a lost slot opens one recovery case, marks the booking, and tells the customer the truth
+  ✓ 2. duplicate settlement (verify + webhook) never opens a second case or a second notice
+  ✓ 3. options are only times with catalogue capacity AND a free worker
+  ✓ 4. the customer's chosen reschedule is all-or-nothing and resolves the case
+  ✓ 5. an unavailable choice is refused with fresh options and changes nothing
+  ✓ 6. two concurrent reschedules: exactly one lands, capacity is taken once
+  ✓ 7. a refund that wins mid-reschedule rolls the reschedule back; the case resolves as refunded
+  ✓ 8. a reschedule interrupted by a crash is rolled back by the sweeper
+  ✓ 9. cases resolve from booking truth: a worker assigned via retry dispatch closes it as fulfilled
+  ✓ 9b. leaving the case via the generic reschedule route re-acquires a worker for the NEW time, never the old one
+  ✓ 9c. a hold left at the booking's OLD time (generic reschedule failed to move it) is released, not kept
+  ✓ 10. past the deadline the case escalates once (admin queue + customer told), and stays recoverable
+  ✓ 11. a paid booking whose hold lapsed without a case (crash in settlement) is detected
+  ✓ 11b. historical paid bookings (visit long past) never trigger a burst of cases or notices
+  ✓ 12. another customer can neither see nor act on the case; the admin queue is admin-only
+  ✓ 13. a booking whose hold is still live is simply confirmed: no case, normal confirmation

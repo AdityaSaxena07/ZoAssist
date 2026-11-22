@@ -14,6 +14,7 @@ import { isProduction, isTestModeEnabled, isLocalDev } from "./lib/env-validator
 import serviceAreasRouter from "./routes/service-areas.js";
 import servicesRouter from "./routes/services.js";
 import availabilityRouter from "./routes/availability.js";
+import fulfilmentRecoveryRouter from "./routes/fulfilment-recovery.js"; // CDE-007
 import quotesRouter from "./routes/quotes.js";
 import bookingsRouter from "./routes/bookings.js";
 import paymentsRouter from "./routes/payments.js";
@@ -256,6 +257,7 @@ export function createApp() {
   app.use("/v1/service-areas", serviceAreasRouter);
   app.use("/v1/services", servicesRouter);
   app.use("/v1/availability", availabilityRouter);
+  app.use("/v1/fulfilment-recovery", fulfilmentRecoveryRouter); // CDE-007 paid-booking recovery
   app.use("/v1/quotes", writeLimiter, quotesRouter);
   app.use("/v1/waitlist", writeLimiter, waitlistRouter);
   app.use("/v1/promotions", promotionsRouter);
