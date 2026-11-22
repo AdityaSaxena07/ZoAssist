@@ -639,15 +639,16 @@ describe("TSK-BOOKING-SLOT-HOLD: Scheduled Booking Slot Reservation & Overbookin
       ),
     );
 
-    // Exactly 1 winner should return 201, other 7 should return 200 with winner data
+    // Exactly 1 winner should return 201, other 7 return 409 (in-flight lock) or 200 (duplicate winner)
     const statuses = results.map((r) => r.status);
     expect(statuses.filter((s) => s === 201).length).toBe(1);
-    expect(statuses.filter((s) => s === 200).length).toBe(7);
+    expect(statuses.filter((s) => s === 200 || s === 409).length).toBe(7);
 
-    // Verify all return the exact same booking ID
+    // Verify all successful responses return the exact same booking ID
     const winnerId = results.find((r) => r.status === 201)?.body.data.id;
     expect(winnerId).toBeTruthy();
-    for (const res of results) {
+    const successfulResponses = results.filter((r) => r.status === 201 || r.status === 200);
+    for (const res of successfulResponses) {
       expect(res.body.data.id || res.body.data.bookingId).toBe(winnerId);
     }
 

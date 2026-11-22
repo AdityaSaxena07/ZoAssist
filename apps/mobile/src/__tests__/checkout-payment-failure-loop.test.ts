@@ -42,6 +42,9 @@ describe("P0 Hotfix — Customer Checkout Payment Failure & Anti-Loop Durability
   describe("2. Web Alert Anti-Loop Polyfill Protection", () => {
     let mockAlert: jest.Mock;
     let mockConfirm: jest.Mock;
+    const originalPlatformOS = Platform.OS;
+    const originalWindow = (globalThis as any).window;
+    const originalAlert = Alert.alert;
 
     beforeEach(() => {
       (Platform as any).OS = "web";
@@ -53,6 +56,12 @@ describe("P0 Hotfix — Customer Checkout Payment Failure & Anti-Loop Durability
         confirm: mockConfirm,
       };
       installWebAlertPolyfill();
+    });
+
+    afterAll(() => {
+      (Platform as any).OS = originalPlatformOS;
+      (globalThis as any).window = originalWindow;
+      Alert.alert = originalAlert;
     });
 
     it("suppresses identical rapid alerts to break modal dialog loops", () => {
@@ -80,6 +89,45 @@ describe("P0 Hotfix — Customer Checkout Payment Failure & Anti-Loop Durability
 
       await new Promise((r) => setTimeout(r, 20));
       expect(retrySpy).not.toHaveBeenCalled();
+    });
+
+    it("triggers primary action only when user explicitly confirms browser dialog", async () => {
+      const retrySpy = jest.fn();
+      const cancelSpy = jest.fn();
+      mockConfirm.mockReturnValue(true); // User clicked OK
+
+      Alert.alert(
+        "Retry Payment?",
+        "Do you want to retry paying for this booking?",
+        [
+          { text: "Retry Payment", onPress: retrySpy },
+          { text: "Cancel", style: "cancel", onPress: cancelSpy },
+        ],
+      );
+
+      await new Promise((r) => setTimeout(r, 20));
+      expect(retrySpy).toHaveBeenCalledTimes(1);
+      expect(cancelSpy).not.toHaveBeenCalled();
+      expect(mockConfirm).toHaveBeenCalledWith(
+        expect.stringContaining("[OK = Retry Payment, Cancel = Cancel]"),
+      );
+    });
+
+    it("invokes options.onDismiss when dialog is cancelled", async () => {
+      const dismissSpy = jest.fn();
+      mockConfirm.mockReturnValue(false);
+
+      Alert.alert(
+        "Confirm Action",
+        "Proceed with changes?",
+        [
+          { text: "Proceed" },
+          { text: "Cancel", style: "cancel" },
+        ],
+        { onDismiss: dismissSpy },
+      );
+
+      expect(dismissSpy).toHaveBeenCalledTimes(1);
     });
 
     it("handles single-button informational dialogs with win.alert without invoking confirm or retry callbacks", async () => {

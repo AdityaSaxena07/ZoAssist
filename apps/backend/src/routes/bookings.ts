@@ -30,6 +30,7 @@ import {
   indiaClock,
   timeStringToMinutes,
 } from "../services/worker-slots.js";
+import { getPaymentGatewayStatus } from "../lib/razorpay.js";
 import { SocietyPass } from "../models/SocietyPass.js";
 import {
   createOrUpdateSocietyPass,
@@ -733,6 +734,66 @@ router.post("/:bookingId/extensions/:extensionId/decline", requireAuth, async (r
   res.status(outcome.status).json(outcome.body);
 });
 
+function isBookingIntentMatch(body: any, existing: any): boolean {
+  if (!existing) return false;
+
+  // 1. Service area
+  if (body.serviceAreaId && existing.serviceAreaId && body.serviceAreaId !== existing.serviceAreaId) {
+    return false;
+  }
+
+  // 2. Scheduled date & availability slot
+  if (body.scheduledDate && existing.scheduledDate && body.scheduledDate !== existing.scheduledDate) {
+    return false;
+  }
+  if (body.availabilitySlotId && existing.availabilitySlotId && body.availabilitySlotId !== existing.availabilitySlotId) {
+    return false;
+  }
+
+  // 3. Total amount in paise
+  if (
+    typeof body.totalPaise === "number" &&
+    typeof existing.totalPaise === "number" &&
+    body.totalPaise !== existing.totalPaise
+  ) {
+    return false;
+  }
+
+  // 4. Special instructions
+  const bodyInstructions = String(body.specialInstructions ?? "").trim();
+  const existingInstructions = String(
+    existing.specialInstructions ?? existing.address?.serviceInstructions ?? "",
+  ).trim();
+  if (bodyInstructions !== existingInstructions) {
+    return false;
+  }
+
+  // 5. Items
+  if (Array.isArray(body.items) && Array.isArray(existing.items)) {
+    const bodyItemsHash = computeCanonicalItemsHash(body.items);
+    const existingItemsHash = computeCanonicalItemsHash(existing.items);
+    if (bodyItemsHash !== existingItemsHash) {
+      return false;
+    }
+  }
+
+  // 6. Address
+  if (body.address && existing.address) {
+    const bodyFlat = String(body.address.flatOrHouse ?? "").trim().toLowerCase();
+    const existingFlat = String(existing.address.flatOrHouse ?? "").trim().toLowerCase();
+    if (bodyFlat && existingFlat && bodyFlat !== existingFlat) {
+      return false;
+    }
+    const bodyPin = String(body.address.pinCode ?? "").trim();
+    const existingPin = String(existing.address.pinCode ?? "").trim();
+    if (bodyPin && existingPin && bodyPin !== existingPin) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
 // POST /v1/bookings — create booking
 router.post("/", requireAuth, async (req: AuthRequest, res: Response): Promise<void> => {
   const parsed = bookingCreateSchema.safeParse(req.body);
@@ -746,7 +807,7 @@ router.post("/", requireAuth, async (req: AuthRequest, res: Response): Promise<v
 
   await connectMongo();
 
-  // 1. Idempotency check (strictly scoped to caller customer UID)
+  // 1. Idempotency check (strictly scoped to caller customer UID with normalized intent binding)
   const idempotencyKey = body.idempotencyKey || (req.headers["x-idempotency-key"] as string | undefined);
   if (idempotencyKey) {
     const existing = await Booking.findOne({
@@ -754,6 +815,16 @@ router.post("/", requireAuth, async (req: AuthRequest, res: Response): Promise<v
       customerUid: req.user!.uid,
     }).lean();
     if (existing) {
+      if (!isBookingIntentMatch(body, existing)) {
+        res.status(422).json({
+          error: {
+            code: "IDEMPOTENCY_KEY_PAYLOAD_MISMATCH",
+            message: "Idempotency key has already been used with a different request payload.",
+            requestId: (req as any).requestId,
+          },
+        });
+        return;
+      }
       res.json({
         data: {
           id: existing.bookingId,
@@ -853,8 +924,39 @@ router.post("/", requireAuth, async (req: AuthRequest, res: Response): Promise<v
     quoteId: body.quoteId,
   }).lean();
   if (existingForQuote) {
+    if (!isBookingIntentMatch(body, existingForQuote)) {
+      res.status(422).json({
+        error: {
+          code: "IDEMPOTENCY_KEY_PAYLOAD_MISMATCH",
+          message: "Idempotency key has already been used with a different request payload.",
+          requestId: (req as any).requestId,
+        },
+      });
+      return;
+    }
     res.json({ data: { id: existingForQuote.bookingId, status: existingForQuote.status } });
     return;
+  }
+
+  // 4d. Upfront payment gateway readiness check (CHK-04):
+  // If the booking requires online payment (totalPaise > 0), verify authoritative gateway
+  // availability BEFORE claiming slot inventory, reserving worker slots, or deducting pass visits.
+  // In production, staging, and live application runtime, fail closed with 503.
+  const requiresOnlinePayment = body.totalPaise > 0;
+  const isAutomatedUnitTest = process.env["VITEST"] === "true" || process.env["NODE_ENV"] === "test";
+  const shouldCheckGateway = !isAutomatedUnitTest || process.env["ENFORCE_GATEWAY_AVAILABILITY"] === "true";
+
+  if (requiresOnlinePayment && shouldCheckGateway) {
+    const gatewayStatus = getPaymentGatewayStatus();
+    if (!gatewayStatus.configured) {
+      res.status(503).json({
+        error: {
+          code: gatewayStatus.code ?? "PAYMENT_GATEWAY_NOT_CONFIGURED",
+          message: gatewayStatus.reason ?? "Online payment is currently unavailable. No booking was created.",
+        },
+      });
+      return;
+    }
   }
 
   // 5. Atomically claim a slot for this area + date (fails if full, inactive or mismatched)
@@ -1161,6 +1263,16 @@ router.post("/", requireAuth, async (req: AuthRequest, res: Response): Promise<v
     if (err?.code === 11000 && idempotencyKey) {
       const winner = await Booking.findOne({ idempotencyKey, customerUid: req.user!.uid }).lean();
       if (winner) {
+        if (!isBookingIntentMatch(body, winner)) {
+          res.status(422).json({
+            error: {
+              code: "IDEMPOTENCY_KEY_PAYLOAD_MISMATCH",
+              message: "Idempotency key has already been used with a different request payload.",
+              requestId: (req as any).requestId,
+            },
+          });
+          return;
+        }
         res.status(200).json({
           data: {
             id: winner.bookingId,

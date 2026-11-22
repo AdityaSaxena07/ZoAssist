@@ -84,10 +84,13 @@ export async function idempotencyGuard(
     return next();
   }
 
-  const rawKey =
-    req.headers["idempotency-key"] ||
-    req.headers["x-idempotency-key"] ||
-    (req.body && typeof req.body.idempotencyKey === "string" ? req.body.idempotencyKey : undefined);
+  const headerKey = (req.headers["idempotency-key"] || req.headers["x-idempotency-key"]) as string | undefined;
+  const bodyKey =
+    req.body && typeof req.body.idempotencyKey === "string" ? req.body.idempotencyKey.trim() : undefined;
+
+  // Prefer explicit domain bodyKey (e.g. compact checkout attempt key) so the idempotency record
+  // and the domain model (e.g. Booking.findOne) share the exact same canonical key.
+  const rawKey = bodyKey && bodyKey.length >= 4 ? bodyKey : (headerKey ? headerKey.trim() : undefined);
 
   // If no idempotency key was supplied by client, pass through without guard
   if (!rawKey) {

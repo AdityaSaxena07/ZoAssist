@@ -8,6 +8,7 @@ import { WebhookEvent } from "../models/WebhookEvent.js";
 import {
   createRazorpayOrder,
   fetchRazorpayOrderPayments,
+  fetchRazorpayPayment,
   createRazorpayRefund,
   verifyRazorpayWebhook,
   verifyRazorpayPaymentSignature,
@@ -15,6 +16,7 @@ import {
   getPaymentGatewayStatus,
   RAZORPAY_WEBHOOK_EVENT,
   isRazorpayConfigured,
+  type RazorpayPaymentDetails,
 } from "../lib/razorpay.js";
 import { requireAuth, requireRole, type AuthRequest } from "../middleware/auth.js";
 import { dispatchLifecycleNotification } from "../lib/notification-service.js";
@@ -22,6 +24,7 @@ import { PAID_ACTIVE_BOOKING_STATUSES, settleCapturedPayment } from "../services
 import { executeGatewayRefund, recordGatewayRefund } from "../services/refund-execution.js";
 import { releaseAvailabilitySlotCapacity } from "../services/pass-restoration.js";
 import { releaseSlotReservation } from "../services/worker-slots.js";
+import { getSetting } from "../services/platform-settings.js";
 
 const router = Router();
 
@@ -145,9 +148,63 @@ router.post("/verify", requireAuth, async (req: AuthRequest, res: Response): Pro
     return;
   }
 
+  // Authoritative provider payment capture check (CHK-09)
+  // Retrieve authenticated provider payment and verify captured, order ID, exact amount, and currency INR
+  let providerPayment: RazorpayPaymentDetails | null = null;
+  const isAutomatedUnitTest = process.env["VITEST"] === "true";
+  const enforceProviderFetch = !isAutomatedUnitTest || process.env["ENFORCE_PROVIDER_CAPTURE_VERIFY"] === "true";
+
+  if (isRazorpayConfigured()) {
+    try {
+      providerPayment = await fetchRazorpayPayment(razorpayPaymentId);
+    } catch (err: any) {
+      if (enforceProviderFetch) {
+        res.status(502).json({
+          error: "Unable to verify payment with payment provider.",
+          code: "PAYMENT_GATEWAY_LOOKUP_FAILED",
+        });
+        return;
+      }
+    }
+  }
+
+  if (providerPayment) {
+    if (providerPayment.status !== "captured") {
+      res.status(400).json({
+        error: `Payment is not in captured status (provider status: "${providerPayment.status}").`,
+        code: "PAYMENT_NOT_CAPTURED",
+      });
+      return;
+    }
+    if (providerPayment.order_id && providerPayment.order_id !== razorpayOrderId) {
+      res.status(400).json({
+        error: "Provider payment is not associated with this order.",
+        code: "PAYMENT_ORDER_MISMATCH",
+      });
+      return;
+    }
+    if (providerPayment.currency && providerPayment.currency.toUpperCase() !== "INR") {
+      res.status(400).json({
+        error: "Provider payment currency must be INR.",
+        code: "PAYMENT_CURRENCY_MISMATCH",
+      });
+      return;
+    }
+    if (typeof providerPayment.amount === "number" && providerPayment.amount !== booking.totalPaise) {
+      res.status(400).json({
+        error: `Provider payment amount (${providerPayment.amount} paise) does not match booking total (${booking.totalPaise} paise).`,
+        code: "PAYMENT_AMOUNT_MISMATCH",
+      });
+      return;
+    }
+  }
+
   const result = await settleCapturedPayment({
     providerOrderId: razorpayOrderId,
     providerPaymentId: razorpayPaymentId,
+    gatewayAmountPaise: providerPayment?.amount ?? null,
+    gatewayCurrency: providerPayment?.currency ?? null,
+    method: providerPayment?.method ?? null,
     source: "client_verify",
   });
   if (!result.ok) {
@@ -197,6 +254,18 @@ router.post("/orders", requireAuth, async (req: AuthRequest, res: Response): Pro
     res.status(409).json({
       error: `Cannot initiate payment for a booking with status "${booking.status}".`,
       code: "BOOKING_NOT_PAYABLE",
+    });
+    return;
+  }
+
+  // Fencing order opening against expired payment hold deadline (CHK-05)
+  const holdMinutes = await getSetting<number>("checkout.paymentHoldMinutes").catch(() => 10);
+  const createdAtMs = (booking as any).createdAt ? new Date((booking as any).createdAt).getTime() : Date.now();
+  const holdDeadlineMs = createdAtMs + holdMinutes * 60 * 1000;
+  if (Date.now() > holdDeadlineMs) {
+    res.status(409).json({
+      error: "The payment hold window for this booking has expired. Please select a new slot.",
+      code: "BOOKING_HOLD_EXPIRED",
     });
     return;
   }

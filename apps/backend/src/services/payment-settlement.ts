@@ -4,6 +4,8 @@ import { autoAssignPartner } from "./partner-assignment.js";
 import { securePaidBookingSlot } from "./fulfilment-recovery.js";
 import { createOrUpdateSocietyPass } from "./society-pass.js";
 import { dispatchLifecycleNotification } from "../lib/notification-service.js";
+import { executeGatewayRefund, recordGatewayRefund } from "./refund-execution.js";
+import { isRazorpayConfigured } from "../lib/razorpay.js";
 
 /**
  * Booking statuses that already represent a paid, live booking. A capture that arrives for one of
@@ -213,14 +215,31 @@ export async function settleCapturedPayment(input: SettleCaptureInput): Promise<
   const status = fresh?.status ?? booking.status;
   await flagForTriage(
     payment._id,
-    `Payment captured after booking was already in status "${status}" (${input.source}). Requires admin triage and refund.`,
+    `Payment captured after booking was already in status "${status}" (${input.source}). Auto-refunding late capture.`,
   );
+  if (isRazorpayConfigured() && input.providerPaymentId && payment.amountPaise > 0) {
+    try {
+      const outcome = await executeGatewayRefund({
+        gatewayPaymentId: input.providerPaymentId,
+        amountPaise: payment.amountPaise,
+        notes: {
+          bookingId: booking.bookingId,
+          reason: `Automatic refund for late capture on inactive booking (${status})`,
+        },
+      });
+      if (outcome.kind === "SETTLED") {
+        await recordGatewayRefund(payment._id, booking.bookingId, outcome.refund, { notify: true });
+      }
+    } catch (err: any) {
+      console.warn(`[payment-settlement] Auto-refund for late capture on ${booking.bookingId} failed:`, err?.message);
+    }
+  }
   return {
     ok: false,
     httpStatus: 409,
     code: "PAYMENT_CAPTURED_FOR_INACTIVE_BOOKING",
     error:
-      "Your payment was received, but this booking is no longer active. It has been flagged for a full refund; no further action is needed.",
+      "Your payment was received, but this booking is no longer active. It has been refunded or flagged for a full refund; no further action is needed.",
     bookingId: booking.bookingId,
     bookingStatus: status,
   };

@@ -458,31 +458,51 @@ interface CheckoutState {
   poolId: string | null;
   poolCommitmentId: string | null;
   isPrioritySlot: boolean;
+  checkoutAttemptKey: string | null;
+  createdBookingId: string | null;
   setAddress: (address: CheckoutAddress) => void;
   setSlot: (slot: CheckoutSlot | null) => void;
   setQuote: (quote: PriceQuote | null) => void;
+  setCreatedBookingId: (bookingId: string | null) => void;
+  getOrCreateAttemptKey: () => string;
+  clearCheckoutAttempt: () => void;
   setPoolDetails: (details: { poolId?: string | null; poolCommitmentId?: string | null; isPrioritySlot?: boolean }) => void;
   reset: () => void;
 }
 
 export const useCheckoutStore = create<CheckoutState>()(
   persist(
-    (set) => ({
+    (set, get) => ({
       address: null,
       slot: null,
       quote: null,
       poolId: null,
       poolCommitmentId: null,
       isPrioritySlot: false,
-      setAddress: (address) => set({ address, quote: null }),
-      setSlot: (slot) => set({ slot }),
+      checkoutAttemptKey: null,
+      createdBookingId: null,
+      setAddress: (address) => set({ address, quote: null, checkoutAttemptKey: null, createdBookingId: null }),
+      setSlot: (slot) => set({ slot, checkoutAttemptKey: null, createdBookingId: null }),
       setQuote: (quote) => set({ quote }),
+      setCreatedBookingId: (createdBookingId) => set({ createdBookingId }),
+      getOrCreateAttemptKey: () => {
+        const current = get().checkoutAttemptKey;
+        if (current && current.length >= 8 && current.length <= 64) {
+          return current;
+        }
+        const newKey = `chk_att_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+        set({ checkoutAttemptKey: newKey });
+        return newKey;
+      },
+      clearCheckoutAttempt: () => set({ checkoutAttemptKey: null, createdBookingId: null }),
       setPoolDetails: (details) =>
         set((state) => ({
           poolId: details.poolId !== undefined ? details.poolId : state.poolId,
           poolCommitmentId: details.poolCommitmentId !== undefined ? details.poolCommitmentId : state.poolCommitmentId,
           isPrioritySlot: details.isPrioritySlot !== undefined ? details.isPrioritySlot : state.isPrioritySlot,
           quote: null,
+          checkoutAttemptKey: null,
+          createdBookingId: null,
         })),
       reset: () =>
         set({
@@ -492,6 +512,8 @@ export const useCheckoutStore = create<CheckoutState>()(
           poolId: null,
           poolCommitmentId: null,
           isPrioritySlot: false,
+          checkoutAttemptKey: null,
+          createdBookingId: null,
         }),
     }),
     {
@@ -503,6 +525,8 @@ export const useCheckoutStore = create<CheckoutState>()(
         poolId: state.poolId,
         poolCommitmentId: state.poolCommitmentId,
         isPrioritySlot: state.isPrioritySlot,
+        checkoutAttemptKey: state.checkoutAttemptKey,
+        createdBookingId: state.createdBookingId,
       }),
     },
   ),

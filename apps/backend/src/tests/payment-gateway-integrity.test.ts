@@ -75,6 +75,22 @@ function installGatewayStub(): void {
         json: async () => ({ id: `order_pgi_${Date.now()}_${orderSeq}`, amount: body.amount, currency: body.currency, receipt: body.receipt, status: "created" }),
       } as any;
     }
+    const paymentMatch = /\/v1\/payments\/([^/]+)$/.exec(u);
+    if (paymentMatch && (init.method || "GET") === "GET") {
+      const pid = paymentMatch[1];
+      const amt = pid === "pay_pgi_exp" ? 16800 : 52800;
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          id: pid,
+          amount: amt,
+          currency: "INR",
+          status: "captured",
+          method: "card",
+        }),
+      } as any;
+    }
     return { ok: false, status: 404, json: async () => ({}) } as any;
   }) as any;
 }

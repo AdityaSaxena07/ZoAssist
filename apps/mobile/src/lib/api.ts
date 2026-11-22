@@ -313,11 +313,25 @@ async function request<T>(
     headers["x-device-model"] = isWeb ? "Web Browser" : `${Platform.OS} Device`;
   }
 
+  // Extract body idempotencyKey if present to align header with body canonical key (CHK-03)
+  let bodyIdempotencyKey: string | undefined;
+  if (fetchOptions.body && typeof fetchOptions.body === "string" && fetchOptions.body.includes('"idempotencyKey"')) {
+    try {
+      const parsed = JSON.parse(fetchOptions.body);
+      if (parsed && typeof parsed.idempotencyKey === "string" && parsed.idempotencyKey.trim().length >= 4) {
+        bodyIdempotencyKey = parsed.idempotencyKey.trim();
+      }
+    } catch {
+      // ignore
+    }
+  }
+
   // Attach idempotency key to all mutations to prevent duplicate transactions
   if (!isGet) {
     headers["x-idempotency-key"] =
       explicitIdempKey ||
       headers["x-idempotency-key"] ||
+      bodyIdempotencyKey ||
       `IDEMP-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
   }
 

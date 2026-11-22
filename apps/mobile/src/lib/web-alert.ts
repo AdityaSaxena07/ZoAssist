@@ -1,4 +1,4 @@
-import { Alert, Platform, type AlertButton } from "react-native";
+import { Alert, Platform, type AlertButton, type AlertOptions } from "react-native";
 
 let activeAlert = false;
 let lastAlertTime = 0;
@@ -7,14 +7,21 @@ let lastAlertText = "";
 /**
  * Installs an anti-looping Web Alert.alert polyfill.
  * - Suppresses identical rapid modal dialog loops (<1500ms).
- * - Distinguishes between dismissive buttons ("OK", "Cancel", "Dismiss", style: "cancel")
- *   and destructive/re-entrant actions (e.g. "Retry Payment").
- * - Schedules button callbacks asynchronously on the next event loop tick so state can settle.
+ * - Distinguishes between dismissive buttons ("Cancel", "Dismiss", "Close", style: "cancel")
+ *   and affirmative/re-entrant actions (e.g. "Retry Payment", "Delete").
+ * - Formats multi-button browser confirm() with explicit button labels so user intent is clear.
+ * - Invokes options.onDismiss on cancel/dismiss if provided.
+ * - Schedules button callbacks asynchronously on the next event loop tick so UI state can settle.
  */
 export function installWebAlertPolyfill(): void {
   if (Platform.OS !== "web") return;
 
-  Alert.alert = (title: string, message?: string, buttons?: AlertButton[]) => {
+  Alert.alert = (
+    title: string,
+    message?: string,
+    buttons?: AlertButton[],
+    options?: AlertOptions,
+  ) => {
     const text = [title, message].filter(Boolean).join("\n\n");
     const win = typeof globalThis !== "undefined" ? (globalThis as any).window : undefined;
     if (!win) return;
@@ -46,17 +53,29 @@ export function installWebAlertPolyfill(): void {
         return;
       }
 
-      const cancelBtn = buttons.find(
+      // Multi-button confirm: separate dismissive action from affirmative action
+      const dismissBtn = buttons.find(
         (b) =>
           b.style === "cancel" ||
-          b.text?.toLowerCase() === "cancel" ||
-          b.text?.toLowerCase() === "ok" ||
-          b.text?.toLowerCase() === "dismiss" ||
-          b.text?.toLowerCase() === "close",
+          ["cancel", "dismiss", "close", "no"].includes(b.text?.toLowerCase() ?? ""),
       );
-      const primaryBtn = buttons.find((b) => b !== cancelBtn && b.style !== "cancel") || buttons[0];
-      const confirmed = win.confirm(text);
-      const chosenBtn = confirmed ? primaryBtn : cancelBtn;
+      const actionBtn = buttons.find((b) => b !== dismissBtn) || buttons[0];
+
+      // Format browser confirm prompt with explicit button mapping
+      const promptText = dismissBtn && actionBtn
+        ? `${text}\n\n[OK = ${actionBtn.text ?? "OK"}, Cancel = ${dismissBtn.text ?? "Cancel"}]`
+        : text;
+
+      const confirmed = win.confirm(promptText);
+      const chosenBtn = confirmed ? actionBtn : dismissBtn;
+
+      if (!confirmed && options?.onDismiss) {
+        try {
+          options.onDismiss();
+        } catch (err) {
+          console.error("[Alert.alert] onDismiss callback error:", err);
+        }
+      }
 
       if (chosenBtn?.onPress) {
         setTimeout(() => {

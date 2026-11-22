@@ -66,6 +66,26 @@ http
       return json(res, o ? 200 : 404, { items: o ? o.payments : [] });
     }
 
+    // GET /v1/payments/:id (provider verify)
+    const mPay = /^\/v1\/payments\/([^/]+)$/.exec(url.pathname);
+    if (req.method === "GET" && mPay) {
+      for (const o of orders.values()) {
+        const p = o.payments.find((pay) => pay.id === mPay[1]);
+        if (p) {
+          return json(res, 200, {
+            id: p.id,
+            entity: "payment",
+            order_id: o.id,
+            amount: p.amount,
+            currency: p.currency,
+            status: p.status,
+            method: p.method || "upi",
+          });
+        }
+      }
+      return json(res, 404, { error: "payment not found" });
+    }
+
     // Stub checkout "bank": the customer completes (or declines) a payment.
     if (req.method === "POST" && url.pathname === "/stub/pay") {
       const b = await readBody(req);

@@ -232,6 +232,35 @@ export async function fetchRazorpayOrderPayments(orderId: string): Promise<{ ite
   return response.json() as Promise<{ items: any[] }>;
 }
 
+export interface RazorpayPaymentDetails {
+  id: string;
+  entity: string;
+  amount: number;
+  currency: string;
+  status: "created" | "authorized" | "captured" | "refunded" | "failed";
+  order_id: string;
+  method?: string;
+  captured?: boolean;
+  [key: string]: any;
+}
+
+/**
+ * Fetches an individual payment from Razorpay by ID.
+ */
+export async function fetchRazorpayPayment(paymentId: string): Promise<RazorpayPaymentDetails> {
+  const { keyId, keySecret } = getRazorpayCredentials();
+  const response = await fetch(`${getRazorpayApiBase()}/v1/payments/${paymentId}`, {
+    method: "GET",
+    headers: {
+      authorization: `Basic ${Buffer.from(`${keyId}:${keySecret}`).toString("base64")}`,
+    },
+  });
+  if (!response.ok) {
+    throw new Error(`Razorpay fetch payment failed with HTTP ${response.status}.`);
+  }
+  return response.json() as Promise<RazorpayPaymentDetails>;
+}
+
 /**
  * Issues a refund for a payment via the Razorpay REST API.
  */

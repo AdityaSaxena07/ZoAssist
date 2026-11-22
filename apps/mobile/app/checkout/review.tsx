@@ -15,6 +15,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { formatINR, isInsideBoundingBox, type PriceQuote } from "@zoassist/shared";
 import { authApi, bookingApi, getEffectiveAuthToken, paymentApi, quoteApi, serviceAreaApi, subscriptionsApi, type PaymentGatewayConfig } from "@/lib/api";
 import {
+  isGatewayConfigurationError,
   isGatewayUnavailableError,
   loadRazorpayWebCheckout,
   payForBooking,
@@ -86,7 +87,9 @@ export default function CheckoutReviewScreen() {
 
   const [availablePasses, setAvailablePasses] = useState<any[]>([]);
   const [selectedPassId, setSelectedPassId] = useState<string | null>(null);
-  const [createdBookingId, setCreatedBookingId] = useState<string | null>(null);
+  const storeBookingId = useCheckoutStore((s) => s.createdBookingId);
+  const setStoreBookingId = useCheckoutStore((s) => s.setCreatedBookingId);
+  const [createdBookingId, setCreatedBookingId] = useState<string | null>(() => storeBookingId);
   const [sessionError, setSessionError] = useState<string | null>(null);
   // Payment availability (GET /payments/config) and the inline outcome of the last attempt.
   const [paymentConfig, setPaymentConfig] = useState<PaymentGatewayConfig | null>(null);
@@ -111,6 +114,39 @@ export default function CheckoutReviewScreen() {
   }, []);
 
   const effectiveAuthToken = firebaseToken || getEffectiveAuthToken();
+
+  // Recover booking state across browser refresh / remount (CHK-03)
+  useEffect(() => {
+    if (!storeBookingId || !effectiveAuthToken) return;
+    let alive = true;
+    bookingApi
+      .getById(storeBookingId, effectiveAuthToken)
+      .then((res) => {
+        if (!alive) return;
+        const b = res?.data;
+        if (b && b.status === "CONFIRMED") {
+          navigateToConfirmation(b.bookingId);
+        } else if (b && b.status === "PENDING_PAYMENT") {
+          createdBookingIdRef.current = b.bookingId;
+          setCreatedBookingId(b.bookingId);
+        } else {
+          // Booking was cancelled, expired, or failed
+          useCheckoutStore.getState().clearCheckoutAttempt();
+          createdBookingIdRef.current = null;
+          setCreatedBookingId(null);
+        }
+      })
+      .catch(() => {
+        if (alive) {
+          useCheckoutStore.getState().clearCheckoutAttempt();
+          createdBookingIdRef.current = null;
+          setCreatedBookingId(null);
+        }
+      });
+    return () => {
+      alive = false;
+    };
+  }, [storeBookingId, effectiveAuthToken]);
   // Payment is required whenever there is something to pay; only the server can waive it (a pass).
   const paymentRequired = Boolean(quote && quote.totalPaise > 0);
   const paymentBlocked = Boolean(paymentRequired && paymentConfig && !paymentConfig.enabled);
@@ -300,6 +336,7 @@ export default function CheckoutReviewScreen() {
     if (!trimmed) return;
     lastQuoteRequestKeyRef.current = "";
     setCouponError(null);
+    useCheckoutStore.getState().clearCheckoutAttempt();
     createdBookingIdRef.current = null;
     setCreatedBookingId(null);
     setAppliedCoupon(trimmed);
@@ -309,6 +346,7 @@ export default function CheckoutReviewScreen() {
     lastQuoteRequestKeyRef.current = "";
     setAppliedCoupon(null);
     setCouponError(null);
+    useCheckoutStore.getState().clearCheckoutAttempt();
     createdBookingIdRef.current = null;
     setCreatedBookingId(null);
     setCouponInput("");
@@ -523,9 +561,7 @@ export default function CheckoutReviewScreen() {
           quoteId: quote.quoteId,
           quoteToken: quote.quoteToken,
           quoteExpiresAt: quote.expiresAt,
-          idempotencyKey: quote.quoteToken
-            ? `chk_${quote.quoteToken}`
-            : `chk_${slot?.id || "slot"}_${slot?.date || "date"}_${items.map((i) => `${i.serviceId}:${i.qty}`).join("_")}`,
+          idempotencyKey: useCheckoutStore.getState().getOrCreateAttemptKey(),
           ...(appliedCoupon || (quote as any).appliedCoupon?.code ? { couponCode: appliedCoupon || (quote as any).appliedCoupon?.code } : {}),
           ...(selectedPassId ? { appliedUserPassId: selectedPassId } : {}),
           specialInstructions: specialInstructions ?? "",
@@ -537,6 +573,7 @@ export default function CheckoutReviewScreen() {
         bookingId = bookingRes.data.id;
         createdBookingIdRef.current = bookingId;
         setCreatedBookingId(bookingId);
+        setStoreBookingId(bookingId);
 
         // Only the server decides a booking is confirmed without payment (a fully covering pass).
         if (bookingRes.data.status === "CONFIRMED") {
@@ -563,7 +600,7 @@ export default function CheckoutReviewScreen() {
           navigateToSignIn();
           return;
         }
-        if (isGatewayUnavailableError(payErr)) {
+        if (isGatewayConfigurationError(payErr)) {
           setPaymentNotice({
             tone: "error",
             title: "Online payment isn't available",

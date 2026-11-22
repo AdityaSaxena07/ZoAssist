@@ -90,11 +90,28 @@ export function isPaidNeedsRecovery(result: VerifyResult["data"] | undefined | n
   return Boolean(result && result.status === "ASSIGNMENT_FAILED" && result.paymentStatus === "PAID");
 }
 
+/** True for unconfigured gateway credentials where retry is impossible without server-side configuration. */
+export function isGatewayConfigurationError(err: unknown): boolean {
+  const e = err as { status?: number; code?: string } | null;
+  if (!e) return false;
+  const code = typeof e.code === "string" ? e.code : "";
+  return (
+    code === "PAYMENT_GATEWAY_NOT_CONFIGURED" ||
+    code === "PAYMENT_GATEWAY_KEY_UNRECOGNISED" ||
+    code === "PAYMENT_GATEWAY_LIVE_KEY_OUTSIDE_PRODUCTION" ||
+    code === "PAYMENT_GATEWAY_TEST_KEY_IN_PRODUCTION"
+  );
+}
+
 /** True for the explicit "gateway cannot run here" errors from POST /payments/orders. */
 export function isGatewayUnavailableError(err: unknown): boolean {
   const e = err as { status?: number; code?: string } | null;
   if (!e) return false;
-  return e.status === 503 || (typeof e.code === "string" && e.code.startsWith("PAYMENT_GATEWAY_"));
+  return (
+    isGatewayConfigurationError(err) ||
+    e.status === 503 ||
+    (typeof e.code === "string" && e.code.startsWith("PAYMENT_GATEWAY_"))
+  );
 }
 
 type GatewayResult =
