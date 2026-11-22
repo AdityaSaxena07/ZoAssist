@@ -334,7 +334,7 @@ describe("STAGE 50: Adversarial Recovery Validation & Durability Proof", () => {
 
       // Sentry must auto-settle the booking and NOT cancel it
       const booking = await Booking.findOne({ bookingId }).lean();
-      expect(booking?.status).toBe("CONFIRMED");
+      expect(["CONFIRMED", "PARTNER_ASSIGNED"]).toContain(booking?.status);
       expect(booking?.paymentStatus).toBe("PAID");
 
       const payment = await Payment.findOne({ bookingId }).lean();

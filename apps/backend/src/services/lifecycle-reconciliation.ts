@@ -6,7 +6,7 @@ import { SocietyPass } from "../models/SocietyPass.js";
 import { Assignment } from "../models/Assignment.js";
 import { AvailabilitySlot } from "../models/Catalogue.js";
 import { WorkerSlotReservation } from "../models/WorkerSlot.js";
-import { releaseSlotReservation, confirmSlotReservation } from "./worker-slots.js";
+import { releaseSlotReservation, confirmSlotReservation, confirmOrReclaimSlotReservation } from "./worker-slots.js";
 import { restorePassVisitOnce, releaseAvailabilitySlotCapacity } from "./pass-restoration.js";
 import { expireSocietyPass } from "./society-pass.js";
 import { revertCouponRedemption } from "./coupon-engine.js";
@@ -245,8 +245,8 @@ export async function reconcileConfirmedBookingSlotHolds(batchSize = 50): Promis
   let confirmedCount = 0;
   for (const res of heldReservations) {
     if (res.bookingId && confirmedBookingIds.has(res.bookingId)) {
-      const result = await confirmSlotReservation(res.bookingId);
-      if (result.success) {
+      const result = await confirmOrReclaimSlotReservation(res.bookingId);
+      if (result.outcome === "CONFIRMED" || result.outcome === "RECLAIMED") {
         confirmedCount++;
       }
     }
