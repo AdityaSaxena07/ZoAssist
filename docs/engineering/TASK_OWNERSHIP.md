@@ -603,3 +603,41 @@ One writer per area. Subagents edit only their listed files, do **not** commit, 
   - Full Mobile Suite: **53/53 test suites PASS, 471/471 tests PASS (100%)** in 2.68s.
   - Monorepo Total: **1,494/1,494 tests PASS** across backend and mobile.
   - Monorepo TypeScript: **0 errors** across `@zoassist/backend`, `@zoassist/mobile`, and `@zoassist/shared` (`npm run typecheck`).
+
+---
+
+## 14. Orchestrator Acceptance Decision: TSK-BUFFER-RULES-CDE015 & TSK-SAF-SOS-001 (Unified Buffer Rules Engine & Emergency SOS Telemetry Ingestion) (2026-11-23, Antigravity)
+
+- **Authority:** Chief Orchestrator (Antigravity).
+- **Task ID:** `TSK-BUFFER-RULES-CDE015` & `TSK-SAF-SOS-001`
+- **Title:** Authoritative Buffer Rules Engine (CDE-015 / Master Spec Domain 5.2) & Emergency SOS Telemetry Ingestion (Master Spec Domain 5.3 Part 20.1)
+- **Primary Owner:** Antigravity (Chief Orchestrator)
+- **Scope & Objectives:**
+  - **CDE-015 (Unified Buffer Rules Engine):**
+    - Created authoritative buffer rules service (`apps/backend/src/services/buffer-rules.ts`) implementing single-counted 15-minute baseline buffer (`DEFAULT_BASELINE_BUFFER_MINUTES = 15`), dynamic road travel buffer with Haversine distance and urban traffic model (`calculateRoadEtaMinutes` at 20 km/h + 5 min base traffic buffer, floored at 5 min), flexible coordinate extraction, and effective buffer calculation (`calculateEffectiveTravelBuffer`).
+    - Implemented symmetric single-counted interval conflict predicate `intervalsConflictWithBuffer(startA, endA, startB, endB, bufferMinutes)` (`startA < endB + bufferMinutes && endA + bufferMinutes > startB`).
+    - Integrated dynamic travel buffer and interval conflict predicate into concentric auto-dispatch candidate evaluation in `apps/backend/src/services/partner-assignment.ts`.
+    - Integrated dynamic travel buffer and interval conflict predicate into duration extension partner availability check in `apps/backend/src/routes/bookings.ts` (`checkPartnerAvailability`), checking both active bookings and held reservations with dynamic road ETA.
+    - Updated `apps/backend/src/services/worker-slots.ts` `OccupiedReservation` projection to include `startMinutes` and `endMinutes`.
+    - Preserved slot engine grid holds (30-min gap between holds on the slot engine grid per owner decision in CDE-008: "no behaviour changed").
+  - **TSK-SAF-SOS-001 (Emergency SOS Telemetry Ingestion):**
+    - Added `POST /v1/safety/sos` telemetry ingestion endpoint in `apps/backend/src/routes/safety.ts` matching Master Spec Domain 5.3 Part 20.1.
+    - Supported telemetry schema: `initiatorRole` (`CUSTOMER` / `PARTNER` / `ANONYMOUS`), `currentCoordinates` (`latitude`, `longitude`), `batteryLevel`, `timestamp`, `bookingId`, `dialerTarget`, and `source`.
+    - Aligned mobile client emergency dialer background telemetry in `apps/mobile/src/lib/safety.ts` (`triggerEmergencyDialer`) to post silent telemetry to `/safety/sos`.
+    - Maintained fail-safe unauthenticated ingestion to ensure distress calls are never rejected due to expired sessions.
+- **Status:** COMPLETED & CERTIFIED
+- **Deliverables:**
+  1. `apps/backend/src/services/buffer-rules.ts`: Authoritative buffer rules engine.
+  2. `apps/backend/src/services/partner-assignment.ts`: Concentric dispatch dynamic travel buffer integration.
+  3. `apps/backend/src/routes/bookings.ts`: Extension partner availability buffer check.
+  4. `apps/backend/src/services/worker-slots.ts`: `OccupiedReservation` projection & typing.
+  5. `apps/backend/src/routes/safety.ts`: `POST /v1/safety/sos` emergency telemetry ingestion.
+  6. `apps/mobile/src/lib/safety.ts`: Mobile emergency SOS background telemetry route alignment.
+  7. `apps/backend/src/tests/buffer-rules-unified-cde015.test.ts`: 7 deterministic verification tests for pure interval algebra, road travel ETA, dispatch candidate conflict check, and extension availability.
+  8. `apps/backend/src/tests/safety-incidents.test.ts`: Added test 5 for `POST /v1/safety/sos` telemetry.
+- **Verification Evidence:**
+  - Full Backend Suite: **91/91 test files PASS, 1,031/1,031 tests PASS (100%)** in 55.80s.
+  - Full Mobile Suite: **53/53 test suites PASS, 471/471 tests PASS (100%)** in 2.61s.
+  - Monorepo Total: **1,502/1,502 tests PASS** across backend and mobile.
+  - Monorepo TypeScript: **0 errors** across `@zoassist/backend`, `@zoassist/mobile`, and `@zoassist/shared` (`npm run typecheck`).
+

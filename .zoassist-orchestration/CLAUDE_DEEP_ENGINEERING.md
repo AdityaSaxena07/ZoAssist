@@ -73,7 +73,7 @@ The CDE-002 independent review could not run: the reviewer agent was rate-limite
 | CDE-012 | Remediate third independent review (of c3ac66a) | 4 Medium, 2 Low | Med | Low | COMPLETED |
 | CDE-013 | Admin top-up hardening | Owner constraint: reason, audit, ceiling, idempotency | High | Low | COMPLETED (commit pending) |
 | CDE-014 | Enforce `maxDailyBookings` server-side (claim path, linearizable via ledger) | Owner constraint | High | Med | COMPLETED (`d18c65b`) |
-| CDE-015 | Single-counted 15 min baseline buffer + dynamic travel buffer, one shared rule (engine, dispatch, extensions) | Owner constraint; CDE-008 | Med | Med | AVAILABLE |
+| CDE-015 | Single-counted 15 min baseline buffer + dynamic travel buffer, one shared rule (engine, dispatch, extensions) | Owner constraint; CDE-008 | Med | Med | COMPLETED (`apps/backend/src/services/buffer-rules.ts`, 7/7 PASS) |
 | CDE-016 | Arrival-window capacity model (3 h = arrival window; occupancy from service duration) | Owner constraint; needs per-booking duration | High | High | AVAILABLE |
 | CDE-005 | Quote engine pass coverage for mixed carts | One pass makes the whole cart free (`quotes.ts`) | Med (revenue) | Policy | COMPLETED (`5c2daae`) |
 

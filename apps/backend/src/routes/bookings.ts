@@ -39,6 +39,10 @@ import {
   syncSocietyPassOnReschedule,
 } from "../services/society-pass.js";
 import { enqueueRecoveryTask } from "../services/lifecycle-reconciliation.js";
+import {
+  intervalsConflictWithBuffer,
+  calculateEffectiveTravelBuffer,
+} from "../services/buffer-rules.js";
 
 const router = Router();
 
@@ -350,6 +354,17 @@ export async function checkPartnerAvailability(
   if (!partnerUid) return { available: true };
   const newEndMin = parseTimeToMinutes(newWindowEnd);
 
+  // Retrieve current booking for location and scheduled start
+  let currentBooking: any = null;
+  if (currentBookingId) {
+    currentBooking = await Booking.findOne({ bookingId: currentBookingId })
+      .select("location address scheduledWindowStart scheduledWindowEnd")
+      .lean();
+  }
+  const currentStartMin = currentBooking?.scheduledWindowStart
+    ? parseTimeToMinutes(currentBooking.scheduledWindowStart)
+    : Math.max(0, newEndMin - 120);
+
   // Find conflicting upcoming bookings for the same partner on the same date
   const nextBookings = await Booking.find({
     bookingId: { $ne: currentBookingId },
@@ -364,13 +379,21 @@ export async function checkPartnerAvailability(
         "IN_PROGRESS",
       ],
     },
-  }).lean();
+  })
+    .select("bookingId scheduledWindowStart scheduledWindowEnd totalExtensionMinutes location address")
+    .lean();
 
   for (const nb of nextBookings) {
     const nbStartMin = parseTimeToMinutes(nb.scheduledWindowStart);
-    // Buffer of 15 minutes between bookings
-    const bufferMinutes = 15;
-    if (newEndMin + bufferMinutes > nbStartMin && nbStartMin >= parseTimeToMinutes(newWindowEnd) - 180) {
+    const rawNbEnd = nb.scheduledWindowEnd
+      ? parseTimeToMinutes(nb.scheduledWindowEnd)
+      : (nbStartMin + 120);
+    const nbExtension = (nb as any).totalExtensionMinutes || 0;
+    const nbEndMin = rawNbEnd + (nbExtension > 0 ? nbExtension : 0);
+
+    // Single-counted buffer with dynamic road travel ETA if locations exist (CDE-015)
+    const bufferMinutes = calculateEffectiveTravelBuffer(currentBooking, nb, 15);
+    if (intervalsConflictWithBuffer(currentStartMin, newEndMin, nbStartMin, nbEndMin, bufferMinutes)) {
       return {
         available: false,
         conflictReason: `Assigned specialist has another booking (${nb.bookingId}) scheduled at ${nb.scheduledWindowStart}.`,
@@ -387,9 +410,9 @@ export async function checkPartnerAvailability(
   }).lean();
 
   for (const res of reservations) {
-    const resStartMin = res.startMinutes;
-    const bufferMinutes = 15;
-    if (newEndMin + bufferMinutes > resStartMin && resStartMin >= parseTimeToMinutes(newWindowEnd) - 180) {
+    const resBuffer =
+      res.bufferEndMinutes && res.endMinutes ? Math.max(0, res.bufferEndMinutes - res.endMinutes) : 15;
+    if (intervalsConflictWithBuffer(currentStartMin, newEndMin, res.startMinutes, res.endMinutes, resBuffer)) {
       return {
         available: false,
         conflictReason: `Assigned specialist has a scheduled reservation (${res.reservationId}) at ${res.windowStart}.`,

@@ -4,6 +4,7 @@ import { PartnerProfile } from "../models/Other.js";
 import { Booking } from "../models/Booking.js";
 import { WorkerDayLedger, workerDayLedgerKey } from "../models/WorkerDayLedger.js";
 import { getSetting } from "./platform-settings.js";
+import { intervalsConflictWithBuffer } from "./buffer-rules.js";
 
 /** Bookings that occupy their assigned worker's time. */
 const ACTIVE_BOOKING_STATUSES = ["PARTNER_ASSIGNED", "PARTNER_EN_ROUTE", "PARTNER_ARRIVED", "IN_PROGRESS"];
@@ -235,6 +236,8 @@ interface OccupiedReservation {
   bookingId?: string | null | undefined;
   windowStart: string;
   windowEnd: string;
+  startMinutes?: number | undefined;
+  endMinutes?: number | undefined;
   bufferStartMinutes: number;
   bufferEndMinutes: number;
 }
@@ -283,7 +286,7 @@ async function loadDayOccupancy(
 
   const [reservations, bookings] = await Promise.all([
     WorkerSlotReservation.find(reservationFilter)
-      .select("reservationId partnerUid bookingId windowStart windowEnd bufferStartMinutes bufferEndMinutes")
+      .select("reservationId partnerUid bookingId windowStart windowEnd startMinutes endMinutes bufferStartMinutes bufferEndMinutes")
       .lean(),
     Booking.find(bookingFilter)
       .select("bookingId assignedPartner.partnerUid scheduledWindowStart scheduledWindowEnd")
@@ -296,6 +299,8 @@ async function loadDayOccupancy(
       bookingId: r.bookingId || null,
       windowStart: r.windowStart,
       windowEnd: r.windowEnd,
+      startMinutes: r.startMinutes ?? timeStringToMinutes(r.windowStart),
+      endMinutes: r.endMinutes ?? timeStringToMinutes(r.windowEnd),
       bufferStartMinutes: r.bufferStartMinutes,
       bufferEndMinutes: r.bufferEndMinutes,
     });

@@ -62,19 +62,23 @@ export async function triggerEmergencyDialer(
   }
 
   // 3. Detached, non-blocking background telemetry (fire-and-forget, never awaited)
-  if (options.authToken && options.apiBaseUrl) {
+  if (options.apiBaseUrl) {
     void (async () => {
       try {
-        const url = `${options.apiBaseUrl!.replace(/\/$/, "")}/support/chat`;
-        await fetch(url, {
+        const base = options.apiBaseUrl!.replace(/\/$/, "");
+        const sosUrl = base.endsWith("/v1") ? `${base}/safety/sos` : `${base}/v1/safety/sos`;
+        await fetch(sosUrl, {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
-            Authorization: `Bearer ${options.authToken}`,
+            ...(options.authToken ? { Authorization: `Bearer ${options.authToken}` } : {}),
           },
           body: JSON.stringify({
-            message: `[EMERGENCY_SOS_TRIGGERED] User launched 112 emergency dialer for booking ${options.bookingId || "GENERAL"} (${options.role || "customer"}).`,
             bookingId: options.bookingId || undefined,
+            initiatorRole: options.role === "partner" ? "PARTNER" : "CUSTOMER",
+            source: options.role === "partner" ? "PARTNER_APP" : "CUSTOMER_APP",
+            dialerTarget: EMERGENCY_NUMBER,
+            timestamp: new Date().toISOString(),
           }),
         });
       } catch {

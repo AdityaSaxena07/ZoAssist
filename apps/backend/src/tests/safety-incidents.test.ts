@@ -215,6 +215,40 @@ describe("TSK-SAF-002: Safety Incidents & Operational Triage", () => {
       expect(incident?.triggeredAt).toBeInstanceOf(Date);
       expect(isNaN(incident!.triggeredAt.getTime())).toBe(false);
     });
+
+    it("5. ingests parallel silent telemetry via POST /v1/safety/sos matching Master Spec 20.1", async () => {
+      const bookingId = "BK-SAFTEST-SOS01";
+      await seedTestBooking(bookingId, "usr-safe-sos");
+
+      const res = await request(app)
+        .post("/v1/safety/sos")
+        .send({
+          bookingId,
+          initiatorRole: "CUSTOMER",
+          currentCoordinates: {
+            latitude: 28.471,
+            longitude: 77.501,
+          },
+          batteryLevel: 72,
+          timestamp: new Date().toISOString(),
+          dialerTarget: "112",
+        });
+
+      expect(res.status).toBe(201);
+      expect(res.body.success).toBe(true);
+      expect(res.body.data.incidentId).toMatch(/^INC-\d{8}-[A-F0-9]{8}$/);
+      expect(res.body.data.severity).toBe("P0");
+      expect(res.body.data.status).toBe("REPORTED");
+      expect(res.body.data.targetResponseSeconds).toBe(300);
+
+      const incident = await SafetyIncident.findOne({ incidentId: res.body.data.incidentId });
+      expect(incident).toBeDefined();
+      expect(incident?.reporterRole).toBe("CUSTOMER");
+      expect(incident?.location?.latitude).toBe(28.471);
+      expect(incident?.location?.longitude).toBe(77.501);
+      expect(incident?.metadata?.batteryLevel).toBe(72);
+      expect(incident?.telemetryMissing).toBe(false);
+    });
   });
 
   describe("2. Public Incident Status Check (GET /v1/safety/incident/:id)", () => {

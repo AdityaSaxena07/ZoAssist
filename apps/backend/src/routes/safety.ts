@@ -22,10 +22,19 @@ export const safetyRouter = Router();
 const reportIncidentSchema = z.object({
   bookingId: z.string().optional().nullable(),
   source: z.enum(["CUSTOMER_APP", "PARTNER_APP", "WEB", "MANUAL"]).default("CUSTOMER_APP"),
+  initiatorRole: z.enum(["CUSTOMER", "PARTNER", "ANONYMOUS"]).optional(),
   triggeredAt: z.string().optional(),
+  timestamp: z.string().optional(),
   dialerTarget: z.string().default("112"),
   latitude: z.number().min(-90).max(90).optional(),
   longitude: z.number().min(-180).max(180).optional(),
+  currentCoordinates: z
+    .object({
+      latitude: z.number().min(-90).max(90),
+      longitude: z.number().min(-180).max(180),
+    })
+    .optional(),
+  batteryLevel: z.number().min(0).max(100).optional().nullable(),
   accuracyMetres: z.number().min(0).optional().nullable(),
   metadata: z.record(z.any()).optional(),
 });
@@ -36,8 +45,7 @@ function generateIncidentId(): string {
   return `INC-${dateStr}-${randomSuffix}`;
 }
 
-// POST /v1/safety/incident — ingest safety emergency telemetry
-safetyRouter.post("/incident", async (req: Request, res: Response): Promise<void> => {
+async function handleReportIncident(req: Request, res: Response): Promise<void> {
   try {
     await connectMongo();
 
@@ -76,15 +84,18 @@ safetyRouter.post("/incident", async (req: Request, res: Response): Promise<void
       }
     }
 
-    if (payload.source === "PARTNER_APP") {
+    if (payload.initiatorRole) {
+      reporterRole = payload.initiatorRole;
+    } else if (payload.source === "PARTNER_APP") {
       reporterRole = "PARTNER";
     } else if (payload.source === "CUSTOMER_APP" && !reporterUid) {
       reporterRole = "CUSTOMER";
     }
 
-    // Check if coordinates or booking are missing
-    const hasCoordinates =
-      typeof payload.latitude === "number" && typeof payload.longitude === "number";
+    // Resolve coordinates from direct lat/lng or currentCoordinates object
+    const lat = payload.currentCoordinates?.latitude ?? payload.latitude;
+    const lng = payload.currentCoordinates?.longitude ?? payload.longitude;
+    const hasCoordinates = typeof lat === "number" && typeof lng === "number";
     const telemetryMissing = !hasCoordinates || !payload.bookingId;
 
     let bookingDetails: any = null;
@@ -99,7 +110,8 @@ safetyRouter.post("/incident", async (req: Request, res: Response): Promise<void
       }
     }
 
-    const parsedDate = payload.triggeredAt ? new Date(payload.triggeredAt) : null;
+    const dateInput = payload.timestamp || payload.triggeredAt;
+    const parsedDate = dateInput ? new Date(dateInput) : null;
     const triggeredAtDate =
       parsedDate && !isNaN(parsedDate.getTime()) ? parsedDate : new Date();
 
@@ -115,14 +127,15 @@ safetyRouter.post("/incident", async (req: Request, res: Response): Promise<void
       triggeredAt: triggeredAtDate,
       location: hasCoordinates
         ? {
-            latitude: payload.latitude!,
-            longitude: payload.longitude!,
+            latitude: lat!,
+            longitude: lng!,
             accuracyMetres: payload.accuracyMetres ?? null,
           }
         : null,
       telemetryMissing,
       metadata: {
         ...(payload.metadata || {}),
+        batteryLevel: payload.batteryLevel ?? payload.metadata?.batteryLevel ?? null,
         userAgent: req.headers["user-agent"] || null,
         clientIp: req.ip || req.headers["x-forwarded-for"] || null,
         bookingStatus: bookingDetails?.status || null,
@@ -185,7 +198,11 @@ safetyRouter.post("/incident", async (req: Request, res: Response): Promise<void
       message: err?.message,
     });
   }
-});
+}
+
+// POST /v1/safety/incident & POST /v1/safety/sos — ingest safety emergency telemetry (Master Spec 20.1)
+safetyRouter.post("/incident", handleReportIncident);
+safetyRouter.post("/sos", handleReportIncident);
 
 // GET /v1/safety/incident/:incidentId — check status of reported incident
 safetyRouter.get("/incident/:incidentId", async (req: Request, res: Response): Promise<void> => {

@@ -67,3 +67,8 @@ desktop.ini
 *.swp
 *.swo
 
+# Temporary scratch & profiles
+resume.md
+.chrome-profile*
+
+

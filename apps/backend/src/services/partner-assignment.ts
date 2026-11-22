@@ -14,42 +14,27 @@ import { createOrUpdateSocietyPass } from "./society-pass.js";
 import { settleCapturedPayment } from "./payment-settlement.js";
 import { reconcileMarketplaceLifecycle } from "./lifecycle-reconciliation.js";
 import { isRazorpayConfigured, fetchRazorpayOrderPayments } from "../lib/razorpay.js";
+import {
+  calculateDistanceKm,
+  calculateRoadEtaMinutes,
+  extractCoordinates,
+  calculateEffectiveTravelBuffer,
+  intervalsConflictWithBuffer,
+} from "./buffer-rules.js";
 
-/**
- * Haversine formula to compute great-circle distance between two coordinates in kilometers.
- */
-export function calculateDistanceKm(
-  lat1: number,
-  lon1: number,
-  lat2: number,
-  lon2: number,
-): number {
-  const R = 6371; // Earth radius in km
-  const dLat = ((lat2 - lat1) * Math.PI) / 180;
-  const dLon = ((lon2 - lon1) * Math.PI) / 180;
-  const a =
-    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-    Math.cos((lat1 * Math.PI) / 180) *
-      Math.cos((lat2 * Math.PI) / 180) *
-      Math.sin(dLon / 2) *
-      Math.sin(dLon / 2);
-  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-  return R * c;
-}
+export {
+  calculateDistanceKm,
+  calculateRoadEtaMinutes,
+  extractCoordinates,
+  calculateEffectiveTravelBuffer,
+  intervalsConflictWithBuffer,
+};
 
 /**
  * Maximum acceptable age for a specialist's GPS location before being flagged as stale (15 minutes).
  * Fresh locations are strictly prioritized in distance ring candidate ranking.
  */
 export const MAX_LOCATION_STALENESS_MS = 15 * 60 * 1000;
-
-/**
- * Realistic urban road travel model (Master Spec Domain 5.2):
- * 20 km/h average urban speed with 5 minutes base preparation/traffic buffer.
- */
-export function calculateRoadEtaMinutes(distanceKm: number): number {
-  return Math.max(5, Math.ceil((distanceKm / 20) * 60) + 5);
-}
 
 /**
  * Payment states that allow dispatch: captured through the gateway, covered by a redeemed pass,
@@ -243,14 +228,14 @@ export async function autoAssignPartner(
   const bookingExtension = (booking as any).totalExtensionMinutes || 0;
   const bookingEndMin = rawBookingEnd + (bookingExtension > 0 ? bookingExtension : 0);
 
-  // Check active bookings on the same date with assigned partner for time window overlap (+/- 15 min buffer)
+  // Check active bookings on the same date with assigned partner for time window overlap (unified buffer rule CDE-015)
   const candidateBookings = await Booking.find({
     status: { $in: ["CONFIRMED", "PARTNER_ASSIGNED", "PARTNER_EN_ROUTE", "PARTNER_ARRIVED", "IN_PROGRESS"] },
     scheduledDate: booking.scheduledDate,
     bookingId: { $ne: booking.bookingId },
     "assignedPartner.partnerUid": { $exists: true, $ne: null },
   })
-    .select("scheduledWindowStart scheduledWindowEnd totalExtensionMinutes assignedPartner.partnerUid")
+    .select("scheduledWindowStart scheduledWindowEnd totalExtensionMinutes assignedPartner.partnerUid location address")
     .lean();
 
   const busyBookingPartnerUids: string[] = [];
@@ -262,8 +247,9 @@ export async function autoAssignPartner(
     const cbExtension = cb.totalExtensionMinutes || 0;
     const cbEnd = rawCbEnd + (cbExtension > 0 ? cbExtension : 0);
 
-    // Conflict condition: interval overlap considering 15-minute between-job buffer (CDE-008 Finding 13)
-    if (cbStart - 15 < bookingEndMin + 15 && cbEnd + 15 > bookingStartMin - 15) {
+    // Dynamic travel buffer: 15 min baseline, expanding with road distance when coordinates exist (CDE-015)
+    const travelBuffer = calculateEffectiveTravelBuffer(booking, cb, 15);
+    if (intervalsConflictWithBuffer(bookingStartMin, bookingEndMin, cbStart, cbEnd, travelBuffer)) {
       if (cb.assignedPartner?.partnerUid) {
         busyBookingPartnerUids.push(cb.assignedPartner.partnerUid);
       }
