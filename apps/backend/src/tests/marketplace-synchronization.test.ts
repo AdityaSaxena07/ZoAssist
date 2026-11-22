@@ -32,7 +32,7 @@ describe("TSK-066: Priority Three — Complete Marketplace Synchronization Workf
   const SERVICE_AREA_ID = "greater-noida";
   const SERVICE_SLUG = "cleaning-bathroom";
   const TASK_NAME = "Standard Bathroom Deep Clean";
-  const SCHEDULED_DATE = "2026-11-26";
+  const SCHEDULED_DATE = "2030-11-28";
 
   let testSlotId: string;
   let testTaskOptionId: string;
@@ -812,6 +812,7 @@ describe("TSK-066: Priority Three — Complete Marketplace Synchronization Workf
 
     it("3.2 Pre-service cancellation of pass-covered booking -> restores pass visit credit", async () => {
       const passId = `PASS-SYNC-WF3-${Date.now()}`;
+      const passBookingId = `ZA-SYNC-WF3-PASS-${Date.now()}`;
       await UserPass.create({
         userPassId: passId,
         customerUid: custUid,
@@ -823,9 +824,9 @@ describe("TSK-066: Priority Three — Complete Marketplace Synchronization Workf
         remainingVisits: 3,
         status: "ACTIVE",
         validUntil: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+        history: [{ bookingId: passBookingId, redeemedAt: new Date(), visitsDeducted: 1 }],
       });
 
-      const passBookingId = `ZA-SYNC-WF3-PASS-${Date.now()}`;
       await createTestSyncBooking({
         bookingId: passBookingId,
         customerUid: custUid,
@@ -861,7 +862,7 @@ describe("TSK-066: Priority Three — Complete Marketplace Synchronization Workf
       // Create availability slot with capacity 5, bookedCount 3
       const ttlSlot = await AvailabilitySlot.create({
         serviceAreaId: SERVICE_AREA_ID,
-        date: "2026-11-28",
+        date: "2030-11-28",
         windowStart: "16:00",
         windowEnd: "17:00",
         capacity: 5,

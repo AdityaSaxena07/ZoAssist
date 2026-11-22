@@ -33,22 +33,19 @@ export async function restorePassVisitOnce(bookingId: string): Promise<PassResto
   const pass = await UserPass.findOne({ userPassId }).lean();
   if (!pass) return "NOT_APPLICABLE";
 
-  // If the pass has history records, verify this booking was actually redeemed from it
-  // (unless history is empty/untracked, such as in legacy passes or direct test fixtures).
-  const hasHistory = Array.isArray(pass.history) && pass.history.length > 0;
-  const inHistory = Boolean(hasHistory && pass.history?.some((h: any) => h.bookingId === bookingId));
-  if (hasHistory && !inHistory) {
-    // Revert the claim if not redeemed
-    await Booking.updateOne({ bookingId }, { $set: { isPassRestored: false } });
-    return "NOT_REDEEMED";
-  }
-
+  // Strict atomic CAS: match userPassId AND ensure this booking was recorded in history.
+  // Atomically increments remainingVisits by 1 and pulls the redeemed booking from history.
   const restored = await UserPass.findOneAndUpdate(
-    { userPassId },
+    { userPassId, "history.bookingId": bookingId },
     { $inc: { remainingVisits: 1 }, $pull: { history: { bookingId } } },
     { returnDocument: "after" },
   ).lean();
-  if (!restored) return "NOT_APPLICABLE";
+
+  if (!restored) {
+    // Revert the claim if this booking was not redeemed from this pass
+    await Booking.updateOne({ bookingId }, { $set: { isPassRestored: false } });
+    return "NOT_REDEEMED";
+  }
 
   await UserPass.updateOne(
     { userPassId, status: "EXHAUSTED", remainingVisits: { $gt: 0 }, validUntil: { $gt: new Date() } },

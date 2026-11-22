@@ -370,7 +370,6 @@ One writer per area. Subagents edit only their listed files, do **not** commit, 
 - **Independent Review:**
   - Subagent Agent 5 (Independent Reviewer, conversationId `91b9a4f6-8d86-46e9-aa81-e42261b79243`) issued formal **FINAL VERDICT: APPROVE**.
 
-
 ---
 
 ## 16. Active Task Assignment: TSK-DISPATCH-SKILLS-FAIRNESS-001 (Stage 55)
@@ -398,3 +397,36 @@ One writer per area. Subagents edit only their listed files, do **not** commit, 
   - Monorepo TypeScript: 0 errors across backend, mobile, and shared workspaces (`npm run typecheck`).
 - **Independent Review:**
   - Subagent Agent 5 (Independent Reviewer, conversationId `91b9a4f6-8d86-46e9-aa81-e42261b79243`) issued formal **FINAL VERDICT: APPROVE**.
+
+
+---
+
+## 17. Active Task Assignment: TSK-BOOKING-SCHEDULE-AND-PASS-INTEGRITY-001 (Stage 56)
+- **Task ID:** `TSK-BOOKING-SCHEDULE-AND-PASS-INTEGRITY-001` (Stage 56 / Findings 1, 6, 8)
+- **Primary Owner:** Chief Orchestrator (Agent 1)
+- **Reviewer:** Subagent Agent 5 (Independent Reviewer, conversationId `91b9a4f6-8d86-46e9-aa81-e42261b79243`)
+- **Scope & Objectives:**
+  - **Finding 6 (Scheduled Past-Date Booking & Reschedule Guard):** Enforce fail-closed validation on `POST /v1/bookings`: reject `scheduledDate < indiaClock().dateKey` with HTTP 400 `PAST_SCHEDULED_DATE` for non-instant bookings; reject same-day slot windows starting in the past or `<30m` in advance with HTTP 400 `PAST_SLOT_WINDOW`. Align `POST /v1/bookings/:id/reschedule` with Indian Standard Time (`indiaClock()`) rejecting past reschedule dates (`PAST_RESCHEDULE_DATE`) and past arrival windows (`PAST_SLOT_WINDOW`). Pin instant booking `scheduledDate` strictly to `indiaClock().dateKey`.
+  - **Finding 1 (Strict Atomic Pass Visit Restoration CAS):** Eliminate read-then-act verification and legacy relaxation in `services/pass-restoration.ts`: enforce atomic single-statement CAS `UserPass.findOneAndUpdate({ userPassId, "history.bookingId": bookingId }, { $inc: { remainingVisits: 1 }, $pull: { history: { bookingId } } })`, reverting `isPassRestored: false` and returning `NOT_REDEEMED` when the booking was never redeemed from the pass.
+  - **Worker Slot Discovery Hygiene:** Filter out undefined/falsy worker UIDs in `discoverAreaWorkers`, preventing validation errors on `WorkerSlotReservation.create`.
+  - **Finding 8 (Far-Future Test Hardening):** Shift near-term fixed dates in `worker-slots-and-reservations.test.ts`, `scheduled-booking-integrity.test.ts`, `marketplace-synchronization.test.ts`, and `customer-booking-flow.test.ts` to far-future dates (2030), eliminating clock-drift time bombs and same-day cutoff collisions.
+- **Status:** COMPLETED & VERIFIED
+- **Deliverables:**
+  1. `apps/backend/src/routes/bookings.ts`: Added IST past-date check, same-day window guard, IST reschedule validation, and instant booking date pinning.
+  2. `apps/backend/src/services/pass-restoration.ts`: Strict atomic CAS on `"history.bookingId"`.
+  3. `apps/backend/src/services/worker-slots.ts`: Guard against undefined/falsy worker UIDs in `discoverAreaWorkers`.
+  4. `apps/backend/src/tests/booking-schedule-and-pass-integrity.test.ts`: 10 comprehensive integration scenarios covering past-date rejection, same-day window rejection, valid booking creation, instant date pinning, reschedule past-date and past-window rejection, and strict pass restoration CAS.
+  5. Updated test fixtures across `customer-booking-flow.test.ts`, `marketplace-synchronization.test.ts`, `marketplace-lifecycle-recovery.test.ts`, `scheduled-booking-integrity.test.ts`, `security-r5-r6-refund-webhook.test.ts`, and `worker-slots-and-reservations.test.ts`.
+- **Verification Evidence:**
+  - `src/tests/booking-schedule-and-pass-integrity.test.ts`: 10/10 PASS.
+  - `src/tests/pass-redemption-integrity.test.ts`: 6/6 PASS.
+  - `src/tests/worker-slots-and-reservations.test.ts`: 11/11 PASS.
+  - `src/tests/scheduled-booking-integrity.test.ts`: 9/9 PASS.
+  - `src/tests/marketplace-synchronization.test.ts`: 15/15 PASS.
+  - `src/tests/customer-booking-flow.test.ts`: 6/6 PASS.
+  - Full Backend Test Suite: 72/72 test files PASS, 879/879 tests PASS (100%).
+  - Full Mobile Test Suite: 50/50 test suites PASS, 433/433 tests PASS (100%).
+  - Monorepo Total: 1,312/1,312 tests PASS across backend and mobile.
+  - Monorepo TypeScript: 0 errors across backend, mobile, and shared workspaces (`npm run typecheck`).
+- **Independent Review:**
+  - Subagent Agent 5 (Independent Reviewer, conversationId `91b9a4f6-8d86-46e9-aa81-e42261b79243`) conducted an exhaustive code, timezone, and concurrency review and issued formal **FINAL VERDICT: APPROVE**.

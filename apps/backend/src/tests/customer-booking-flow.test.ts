@@ -137,7 +137,7 @@ describe("TSK-CUSTOMER-BOOKING-FLOW-001: Customer Booking Flow & Lifecycle Integ
           latitude: 28.5,
           longitude: 77.5,
         },
-        scheduledDate: "2026-11-21",
+        scheduledDate: "2030-11-25",
         quoteId: quote.quoteId,
         quoteToken: quote.quoteToken,
         quoteExpiresAt: quote.quoteExpiresAt,
@@ -161,8 +161,8 @@ describe("TSK-CUSTOMER-BOOKING-FLOW-001: Customer Booking Flow & Lifecycle Integ
 
   it("allows customer to reschedule an active booking and updates reservation atomically", async () => {
     const bookingId = `BK-RESCHED-${Date.now()}`;
-    const initialDate = "2026-11-25";
-    const newDate = "2026-11-26";
+    const initialDate = "2030-11-25";
+    const newDate = "2030-11-26";
 
     // Create active confirmed booking
     const booking = await Booking.create({
@@ -255,7 +255,7 @@ describe("TSK-CUSTOMER-BOOKING-FLOW-001: Customer Booking Flow & Lifecycle Integ
         type: "Point",
         coordinates: [77.5, 28.5],
       },
-      scheduledDate: "2026-11-25",
+      scheduledDate: "2030-11-25",
       scheduledWindowStart: "09:00",
       scheduledWindowEnd: "12:00",
       availabilitySlotId: "slot-1",
@@ -272,7 +272,7 @@ describe("TSK-CUSTOMER-BOOKING-FLOW-001: Customer Booking Flow & Lifecycle Integ
       .post(`/v1/bookings/${bookingId}/reschedule`)
       .set("Authorization", customerAuth(OTHER_CUSTOMER_UID))
       .send({
-        newDate: "2026-11-26",
+        newDate: "2030-11-26",
         newWindowStart: "10:00",
         newWindowEnd: "13:00",
       });
@@ -302,7 +302,7 @@ describe("TSK-CUSTOMER-BOOKING-FLOW-001: Customer Booking Flow & Lifecycle Integ
         type: "Point",
         coordinates: [77.5, 28.5],
       },
-      scheduledDate: "2026-11-25",
+      scheduledDate: "2030-11-25",
       scheduledWindowStart: "09:00",
       scheduledWindowEnd: "12:00",
       availabilitySlotId: "slot-1",
@@ -319,7 +319,7 @@ describe("TSK-CUSTOMER-BOOKING-FLOW-001: Customer Booking Flow & Lifecycle Integ
       .post(`/v1/bookings/${bookingId}/reschedule`)
       .set("Authorization", customerAuth())
       .send({
-        newDate: "2026-11-26",
+        newDate: "2030-11-26",
         newWindowStart: "10:00",
         newWindowEnd: "13:00",
       });
@@ -350,7 +350,7 @@ describe("TSK-CUSTOMER-BOOKING-FLOW-001: Customer Booking Flow & Lifecycle Integ
         type: "Point",
         coordinates: [77.5, 28.5],
       },
-      scheduledDate: "2026-11-25",
+      scheduledDate: "2030-11-25",
       scheduledWindowStart: "09:00",
       scheduledWindowEnd: "12:00",
       availabilitySlotId: "slot-1",
@@ -398,7 +398,7 @@ describe("TSK-CUSTOMER-BOOKING-FLOW-001: Customer Booking Flow & Lifecycle Integ
         type: "Point",
         coordinates: [77.5, 28.5],
       },
-      scheduledDate: "2026-11-25",
+      scheduledDate: "2030-11-25",
       scheduledWindowStart: "09:00",
       scheduledWindowEnd: "12:00",
       availabilitySlotId: "slot-1",

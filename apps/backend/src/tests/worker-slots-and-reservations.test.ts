@@ -117,35 +117,35 @@ describe("TSK-WORKER-SLOTS-001: Scheduled Worker Availability & Conflict-Free Sl
     it("correctly identifies working days and off days from weekly schedule", async () => {
       const schedule = await WorkerSchedule.findOne({ partnerUid: TEST_PARTNER_1 }).lean();
       
-      // 2026-11-23 is Monday (working)
-      const mondayShifts = getWorkingShiftsForDate(schedule, "2026-11-23");
+      // 2030-11-25 is Monday (working)
+      const mondayShifts = getWorkingShiftsForDate(schedule, "2030-11-25");
       expect(mondayShifts.length).toBe(1);
       expect(mondayShifts[0]?.start).toBe("09:00");
       expect(mondayShifts[0]?.end).toBe("19:00");
 
-      // 2026-11-22 is Sunday (day off)
-      const sundayShifts = getWorkingShiftsForDate(schedule, "2026-11-22");
+      // 2030-11-24 is Sunday (day off)
+      const sundayShifts = getWorkingShiftsForDate(schedule, "2030-11-24");
       expect(sundayShifts).toEqual([]);
     });
 
     it("honors date overrides for leaves and holidays", async () => {
       await updateWorkerSchedule(TEST_PARTNER_1, {
         dateOverrides: [
-          { date: "2026-11-23", type: "LEAVE", reason: "Personal family leave" },
-          { date: "2026-11-24", type: "HOLIDAY", reason: "National Holiday" },
+          { date: "2030-11-25", type: "LEAVE", reason: "Personal family leave" },
+          { date: "2030-11-26", type: "HOLIDAY", reason: "National Holiday" },
         ],
       });
 
       const updated = await WorkerSchedule.findOne({ partnerUid: TEST_PARTNER_1 }).lean();
-      expect(getWorkingShiftsForDate(updated, "2026-11-23")).toEqual([]);
-      expect(getWorkingShiftsForDate(updated, "2026-11-24")).toEqual([]);
+      expect(getWorkingShiftsForDate(updated, "2030-11-25")).toEqual([]);
+      expect(getWorkingShiftsForDate(updated, "2030-11-26")).toEqual([]);
     });
 
     it("honors custom hours override for specific dates", async () => {
       await updateWorkerSchedule(TEST_PARTNER_1, {
         dateOverrides: [
           {
-            date: "2026-11-25",
+            date: "2030-11-27",
             type: "CUSTOM_HOURS",
             shifts: [{ start: "14:00", end: "18:00" }],
             reason: "Doctor appointment morning",
@@ -154,7 +154,7 @@ describe("TSK-WORKER-SLOTS-001: Scheduled Worker Availability & Conflict-Free Sl
       });
 
       const updated = await WorkerSchedule.findOne({ partnerUid: TEST_PARTNER_1 }).lean();
-      const shifts = getWorkingShiftsForDate(updated, "2026-11-25");
+      const shifts = getWorkingShiftsForDate(updated, "2030-11-27");
       expect(shifts).toEqual([{ start: "14:00", end: "18:00" }]);
     });
   });
@@ -169,7 +169,7 @@ describe("TSK-WORKER-SLOTS-001: Scheduled Worker Availability & Conflict-Free Sl
         bookingId: "BK-101",
         partnerUid: TEST_PARTNER_1,
         serviceAreaId: SERVICE_AREA,
-        date: "2026-11-23",
+        date: "2030-11-25",
         windowStart: "09:00",
         windowEnd: "11:00",
         startMinutes: 540,
@@ -183,7 +183,7 @@ describe("TSK-WORKER-SLOTS-001: Scheduled Worker Availability & Conflict-Free Sl
       const conflictCheck = await isPartnerAvailableForWindow(
         TEST_PARTNER_1,
         schedule,
-        "2026-11-23",
+        "2030-11-25",
         660, // 11:00
         780, // 13:00
         15,
@@ -195,7 +195,7 @@ describe("TSK-WORKER-SLOTS-001: Scheduled Worker Availability & Conflict-Free Sl
       const cleanCheck = await isPartnerAvailableForWindow(
         TEST_PARTNER_1,
         schedule,
-        "2026-11-23",
+        "2030-11-25",
         690, // 11:30
         810, // 13:30
         15,
@@ -208,14 +208,14 @@ describe("TSK-WORKER-SLOTS-001: Scheduled Worker Availability & Conflict-Free Sl
     it("places a 10-minute hold on a slot reservation and prevents double-booking", async () => {
       // Specialist 2 is put on leave so only Specialist 1 is available
       await updateWorkerSchedule(TEST_PARTNER_2, {
-        dateOverrides: [{ date: "2026-11-23", type: "LEAVE" }],
+        dateOverrides: [{ date: "2030-11-25", type: "LEAVE" }],
       });
 
       // Customer 1 claims the 09:00-11:00 slot
       const claim1 = await claimSlotReservation({
         bookingId: "BK-CUST-1",
         serviceAreaId: SERVICE_AREA,
-        date: "2026-11-23",
+        date: "2030-11-25",
         windowStart: "09:00",
         durationMinutes: 120,
       });
@@ -228,7 +228,7 @@ describe("TSK-WORKER-SLOTS-001: Scheduled Worker Availability & Conflict-Free Sl
       const claim2 = await claimSlotReservation({
         bookingId: "BK-CUST-2",
         serviceAreaId: SERVICE_AREA,
-        date: "2026-11-23",
+        date: "2030-11-25",
         windowStart: "09:00",
         durationMinutes: 120,
       });
@@ -244,7 +244,7 @@ describe("TSK-WORKER-SLOTS-001: Scheduled Worker Availability & Conflict-Free Sl
     it("sweeps expired holds and releases capacity for other customers", async () => {
       // Put specialist 2 on leave
       await updateWorkerSchedule(TEST_PARTNER_2, {
-        dateOverrides: [{ date: "2026-11-23", type: "LEAVE" }],
+        dateOverrides: [{ date: "2030-11-25", type: "LEAVE" }],
       });
 
       // Claim a slot with an expired hold timestamp (15 minutes ago)
@@ -254,7 +254,7 @@ describe("TSK-WORKER-SLOTS-001: Scheduled Worker Availability & Conflict-Free Sl
         bookingId: "BK-ABANDONED",
         partnerUid: TEST_PARTNER_1,
         serviceAreaId: SERVICE_AREA,
-        date: "2026-11-23",
+        date: "2030-11-25",
         windowStart: "09:00",
         windowEnd: "11:00",
         startMinutes: 540,
@@ -276,7 +276,7 @@ describe("TSK-WORKER-SLOTS-001: Scheduled Worker Availability & Conflict-Free Sl
       const newClaim = await claimSlotReservation({
         bookingId: "BK-NEW-CUST",
         serviceAreaId: SERVICE_AREA,
-        date: "2026-11-23",
+        date: "2030-11-25",
         windowStart: "09:00",
         durationMinutes: 120,
       });
@@ -291,7 +291,7 @@ describe("TSK-WORKER-SLOTS-001: Scheduled Worker Availability & Conflict-Free Sl
       const claim = await claimSlotReservation({
         bookingId: "BK-CONF-REL",
         serviceAreaId: SERVICE_AREA,
-        date: "2026-11-24",
+        date: "2030-11-26",
         windowStart: "10:00",
         durationMinutes: 120,
       });
@@ -320,7 +320,7 @@ describe("TSK-WORKER-SLOTS-001: Scheduled Worker Availability & Conflict-Free Sl
       const claim = await claimSlotReservation({
         bookingId,
         serviceAreaId: SERVICE_AREA,
-        date: "2026-11-24",
+        date: "2030-11-26",
         windowStart: "10:00",
         durationMinutes: 120,
       });
@@ -329,14 +329,14 @@ describe("TSK-WORKER-SLOTS-001: Scheduled Worker Availability & Conflict-Free Sl
       // Reschedule to tomorrow at 14:00
       const rescheduleRes = await rescheduleSlotReservation(
         bookingId,
-        "2026-11-25",
+        "2030-11-27",
         "14:00",
         120,
         SERVICE_AREA,
       );
 
       expect(rescheduleRes.success).toBe(true);
-      expect(rescheduleRes.reservation?.date).toBe("2026-11-25");
+      expect(rescheduleRes.reservation?.date).toBe("2030-11-27");
       expect(rescheduleRes.reservation?.windowStart).toBe("14:00");
 
       // Verify old reservation is marked RELEASED
@@ -348,13 +348,13 @@ describe("TSK-WORKER-SLOTS-001: Scheduled Worker Availability & Conflict-Free Sl
 
   describe("7. Dynamic Slot Discovery Service", () => {
     it("calculates available capacity per slot window reflecting booked specialists", async () => {
-      // Book specialist 1 from 09:00 to 11:00 on 2026-11-25
+      // Book specialist 1 from 09:00 to 11:00 on 2030-11-27
       await WorkerSlotReservation.create({
         reservationId: "RES-OCCUPIED-1",
         bookingId: "BK-OCC-1",
         partnerUid: TEST_PARTNER_1,
         serviceAreaId: SERVICE_AREA,
-        date: "2026-11-25",
+        date: "2030-11-27",
         windowStart: "09:00",
         windowEnd: "11:00",
         startMinutes: 540,
@@ -364,10 +364,10 @@ describe("TSK-WORKER-SLOTS-001: Scheduled Worker Availability & Conflict-Free Sl
         status: "CONFIRMED",
       });
 
-      // Discover slots for 2026-11-25
+      // Discover slots for 2030-11-27
       const slots = await findAvailableSlots({
         serviceAreaId: SERVICE_AREA,
-        date: "2026-11-25",
+        date: "2030-11-27",
       });
 
       expect(slots.length).toBeGreaterThan(0);

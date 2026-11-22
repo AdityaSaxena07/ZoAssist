@@ -19,7 +19,7 @@ import { autoAssignPartner } from "../services/partner-assignment.js";
 
 describe("STAGE 38: Scheduled Worker Availability & Slot Integrity Hardening", () => {
   const TEST_PREFIX = "BK-SLOT-";
-  const TEST_DATE = "2026-11-28";
+  const TEST_DATE = "2030-11-28";
   const SERVICE_AREA_ID = "area-slot-integrity-test";
 
   const WORKER_ALPHA = "ptr-sched-alpha";

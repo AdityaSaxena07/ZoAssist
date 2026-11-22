@@ -166,6 +166,7 @@ describe("TSK-LIFECYCLE-RECOVERY-001: Durable Lifecycle Recovery, Reconciliation
       pricePaidPaise: 99900,
       validUntil: new Date(Date.now() + 30 * 86400000),
       status: "ACTIVE",
+      history: [{ bookingId, redeemedAt: new Date(), visitsDeducted: 1 }],
     });
 
     await Booking.create(

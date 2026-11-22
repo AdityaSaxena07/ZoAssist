@@ -505,6 +505,7 @@ describe("Remediation Wave 1 (R5 & R6): Durable Webhook Processing, Payment & Re
         pricePaidPaise: 49900,
         validUntil: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
         status: "ACTIVE",
+        history: [{ bookingId: "ZA-R5R6-PASS-01", redeemedAt: new Date(), visitsDeducted: 1 }],
       });
 
       const booking = await createTestBooking({

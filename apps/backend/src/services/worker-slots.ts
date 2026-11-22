@@ -395,13 +395,17 @@ async function discoverAreaWorkers(
   const partnerUids: string[] = [];
   const scheduleMap = new Map<string, any>();
   for (const s of schedules) {
-    if (!scheduleMap.has(s.partnerUid)) partnerUids.push(s.partnerUid);
-    scheduleMap.set(s.partnerUid, s);
+    const uid = s.partnerUid;
+    if (uid && !scheduleMap.has(uid)) {
+      partnerUids.push(uid);
+      scheduleMap.set(uid, s);
+    }
   }
   for (const p of profiles) {
-    if (!scheduleMap.has(p.uid)) {
-      partnerUids.push(p.uid);
-      scheduleMap.set(p.uid, defaultScheduleFor(p.uid, serviceAreaId));
+    const uid = (p as any).uid || (p as any).partnerUid;
+    if (uid && !scheduleMap.has(uid)) {
+      partnerUids.push(uid);
+      scheduleMap.set(uid, defaultScheduleFor(uid, serviceAreaId));
     }
   }
   return { partnerUids, scheduleMap };

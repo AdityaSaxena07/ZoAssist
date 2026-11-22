@@ -26,6 +26,8 @@ import {
   confirmSlotReservation,
   releaseSlotReservation,
   rescheduleSlotReservation,
+  indiaClock,
+  timeStringToMinutes,
 } from "../services/worker-slots.js";
 import { SocietyPass } from "../models/SocietyPass.js";
 import {
@@ -840,6 +842,37 @@ router.post("/", requireAuth, async (req: AuthRequest, res: Response): Promise<v
     return;
   }
 
+  const india = indiaClock();
+
+  if (isInstant) {
+    // Instant bookings dispatch immediately today in Indian Standard Time (IST)
+    body.scheduledDate = india.dateKey;
+  } else {
+    // Scheduled bookings cannot be created for past dates
+    if (body.scheduledDate < india.dateKey) {
+      res.status(400).json({
+        error: "Scheduled date cannot be in the past.",
+        code: "PAST_SCHEDULED_DATE",
+      });
+      return;
+    }
+
+    // For same-day scheduled visits, arrival window cannot have started or be in the immediate past
+    if (body.scheduledDate === india.dateKey && mongoose.isValidObjectId(body.availabilitySlotId)) {
+      const slotCandidate = await AvailabilitySlot.findById(body.availabilitySlotId).lean();
+      if (slotCandidate && slotCandidate.windowStart) {
+        const slotStartMin = timeStringToMinutes(slotCandidate.windowStart);
+        if (slotStartMin <= india.minutes + 30) {
+          res.status(400).json({
+            error: "Scheduled arrival window must be at least 30 minutes in advance for same-day visits.",
+            code: "PAST_SLOT_WINDOW",
+          });
+          return;
+        }
+      }
+    }
+  }
+
   let slot: any;
   if (isInstant) {
     const now = new Date();
@@ -1386,21 +1419,24 @@ router.post("/:bookingId/reschedule", requireAuth, async (req: AuthRequest, res:
     return;
   }
 
-  // Validate not in past
-  const now = new Date();
-  const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  // Validate not in past (aligned with India Standard Time)
+  const india = indiaClock();
+  const todayStr = india.dateKey;
   if (newDate < todayStr) {
-    res.status(400).json({ error: "Cannot reschedule to a past date." });
+    res.status(400).json({ error: "Cannot reschedule to a past date.", code: "PAST_RESCHEDULE_DATE" });
     return;
   }
 
-  // If same day, window must be in future (at least 30m ahead)
+  // If same day, window must be in future (at least 30m ahead in IST)
   if (newDate === todayStr) {
-    const currentMin = now.getHours() * 60 + now.getMinutes();
+    const currentMin = india.minutes;
     const [startH = 0, startM = 0] = newWindowStart.split(":").map(Number);
     const windowStartMin = startH * 60 + startM;
     if (windowStartMin <= currentMin + 30) {
-      res.status(400).json({ error: "Rescheduled arrival window must be at least 30 minutes in advance for same-day visits." });
+      res.status(400).json({
+        error: "Rescheduled arrival window must be at least 30 minutes in advance for same-day visits.",
+        code: "PAST_SLOT_WINDOW",
+      });
       return;
     }
   }
