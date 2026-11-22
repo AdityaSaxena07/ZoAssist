@@ -30,7 +30,7 @@ import {
 import { Booking } from "../models/Booking.js";
 import { Payment } from "../models/Payment.js";
 import { Assignment } from "../models/Assignment.js";
-import { PartnerProfile, SupportTicket, Review } from "../models/Other.js";
+import { PartnerProfile, SupportTicket, Review, LocationSession } from "../models/Other.js";
 import { PartnerKyc } from "../models/PartnerKyc.js";
 import { PartnerPayout } from "../models/Payout.js";
 import { UserProfile } from "../models/UserProfile.js";
@@ -4956,6 +4956,254 @@ router.post("/safety/incidents/:incidentId/resolve", requireAdminAuth, async (re
     data: incident,
   });
 });
+
+// ─── Instant Duty Eviction (Master Spec Domain 5.3 Part 20.2 #3 / TSK-SAFETY-EVICT-001) ───
+
+export interface DutyEvictionOptions {
+  partnerUid: string;
+  adminUid: string;
+  adminEmail?: string | null;
+  reason: string;
+  incidentId?: string | null;
+  ip?: string | null;
+}
+
+export async function executePartnerDutyEviction(options: DutyEvictionOptions) {
+  const partner = await PartnerProfile.findOne({ uid: options.partnerUid });
+  if (!partner) {
+    return { success: false, code: "PARTNER_NOT_FOUND", error: "Partner profile not found." };
+  }
+
+  const now = new Date();
+  const priorVerificationStatus = partner.verificationStatus;
+
+  // 1. Atomically suspend partner and clear duty/online states
+  const updatedPartner = await PartnerProfile.findOneAndUpdate(
+    { uid: options.partnerUid },
+    {
+      $set: {
+        verificationStatus: "SUSPENDED",
+        dutyState: "OFFLINE",
+        isOnline: false,
+        availabilityStatus: "OFFLINE",
+        activeAssignment: null,
+        reviewNote: `Evicted by admin: ${options.reason}`,
+        reviewedAt: now,
+        reviewerUid: options.adminUid,
+      },
+    },
+    { returnDocument: "after" }
+  );
+
+  // 2. Terminate active location tracking sessions
+  await LocationSession.updateMany(
+    { partnerUid: options.partnerUid, status: "ACTIVE" },
+    { $set: { status: "STOPPED", expiresAt: now } }
+  );
+
+  // 3. Cancel active non-terminal assignments and fail-safe unseat bookings
+  const activeAssignments = await Assignment.find({
+    partnerUid: options.partnerUid,
+    status: { $in: ["ASSIGNED", "ACCEPTED", "EN_ROUTE"] },
+  });
+
+  let cancelledAssignmentsCount = 0;
+  for (const assign of activeAssignments) {
+    await Assignment.updateOne(
+      { _id: assign._id },
+      {
+        $set: { status: "CANCELLED" },
+        $push: {
+          statusHistory: {
+            status: "CANCELLED",
+            changedBy: options.adminUid,
+            changedAt: now,
+            note: `Safety Duty Eviction: ${options.reason}`,
+          },
+        },
+      }
+    );
+    cancelledAssignmentsCount++;
+
+    // Unassign booking and set to ASSIGNMENT_FAILED so customer fulfilment recovery can reschedule or refund
+    await Booking.updateOne(
+      {
+        bookingId: assign.bookingId,
+        status: { $in: ["PARTNER_ASSIGNED", "PARTNER_EN_ROUTE"] },
+      },
+      {
+        $set: {
+          status: "ASSIGNMENT_FAILED",
+          assignedPartner: null,
+        },
+        $push: {
+          statusHistory: {
+            status: "ASSIGNMENT_FAILED",
+            changedBy: options.adminUid,
+            changedAt: now,
+            note: `Partner evicted for safety reasons: ${options.reason}`,
+          },
+        },
+      }
+    );
+  }
+
+  // 4. Update safety incident timeline if incident context provided
+  if (options.incidentId) {
+    const incident = await SafetyIncident.findOne({ incidentId: options.incidentId });
+    if (incident) {
+      incident.timeline.push({
+        action: "PARTNER_DUTY_EVICTED",
+        performedBy: options.adminEmail || options.adminUid,
+        timestamp: now,
+        notes: options.reason,
+      });
+      await incident.save();
+    }
+  }
+
+  // 5. Create AuditLog record
+  await AuditLog.create({
+    adminUid: options.adminUid,
+    adminEmail: options.adminEmail ?? null,
+    action: "PARTNER_DUTY_EVICTED",
+    entityType: "PARTNER",
+    entityId: options.partnerUid,
+    before: { verificationStatus: priorVerificationStatus },
+    after: { verificationStatus: "SUSPENDED", dutyState: "OFFLINE", isOnline: false },
+    details: {
+      reason: options.reason,
+      incidentId: options.incidentId || null,
+      cancelledAssignmentsCount,
+    },
+    ip: options.ip || null,
+  }).catch(() => {});
+
+  // 6. Send push/lifecycle alert to the evicted specialist
+  try {
+    dispatchLifecycleNotification({
+      type: "SAFETY_ALERT",
+      recipientUid: options.partnerUid,
+      customTitle: "Account Duty Suspended",
+      customBody: "Your partner duty access has been suspended following an operational safety review.",
+      data: { reason: options.reason, incidentId: options.incidentId || undefined },
+    });
+  } catch {
+    // Non-blocking notification
+  }
+
+  return {
+    success: true,
+    partnerUid: options.partnerUid,
+    verificationStatus: "SUSPENDED",
+    dutyState: "OFFLINE",
+    isOnline: false,
+    cancelledAssignmentsCount,
+    updatedPartner,
+  };
+}
+
+// POST /v1/admin/safety/incidents/:incidentId/evict-partner — one-click duty eviction from incident
+router.post(
+  "/safety/incidents/:incidentId/evict-partner",
+  requireAdminPermission("support:write"),
+  async (req: AdminRequest, res: Response): Promise<void> => {
+    await connectMongo();
+    const incidentId = getParam(req, "incidentId");
+    const reason = typeof req.body?.reason === "string" ? req.body.reason.trim() : "";
+
+    if (!reason || reason.length < 5) {
+      res.status(400).json({ error: "Eviction reason is required and must be at least 5 characters." });
+      return;
+    }
+
+    const incident = await SafetyIncident.findOne({ incidentId }).lean();
+    if (!incident) {
+      res.status(404).json({ error: "Safety incident not found." });
+      return;
+    }
+
+    let partnerUid = typeof req.body?.partnerUid === "string" ? req.body.partnerUid.trim() : "";
+    if (!partnerUid && incident.bookingId) {
+      const booking = await Booking.findOne({ bookingId: incident.bookingId }).lean();
+      partnerUid = booking?.assignedPartner?.partnerUid || "";
+    }
+    if (!partnerUid && incident.bookingId) {
+      const assign = await Assignment.findOne({ bookingId: incident.bookingId })
+        .sort({ createdAt: -1 })
+        .lean();
+      partnerUid = assign?.partnerUid || "";
+    }
+
+    if (!partnerUid) {
+      res.status(400).json({
+        error: "No partner found associated with this safety incident. Provide partnerUid explicitly.",
+        code: "NO_PARTNER_ASSOCIATED",
+      });
+      return;
+    }
+
+    const adminUid = req.adminUser?.uid ?? "unknown";
+    const adminEmail = req.adminUser?.email ?? null;
+
+    const result = await executePartnerDutyEviction({
+      partnerUid,
+      adminUid,
+      adminEmail,
+      reason,
+      incidentId,
+      ip: req.ip ? String(req.ip) : null,
+    });
+
+    if (!result.success) {
+      res.status(result.code === "PARTNER_NOT_FOUND" ? 404 : 400).json(result);
+      return;
+    }
+
+    res.json({
+      success: true,
+      data: result,
+    });
+  }
+);
+
+// POST /v1/admin/partners/:uid/evict — direct duty eviction by partner UID
+router.post(
+  "/partners/:uid/evict",
+  requireAdminPermission("partners:write"),
+  async (req: AdminRequest, res: Response): Promise<void> => {
+    await connectMongo();
+    const uid = getParam(req, "uid");
+    const reason = typeof req.body?.reason === "string" ? req.body.reason.trim() : "";
+
+    if (!reason || reason.length < 5) {
+      res.status(400).json({ error: "Eviction reason is required and must be at least 5 characters." });
+      return;
+    }
+
+    const adminUid = req.adminUser?.uid ?? "unknown";
+    const adminEmail = req.adminUser?.email ?? null;
+
+    const result = await executePartnerDutyEviction({
+      partnerUid: uid,
+      adminUid,
+      adminEmail,
+      reason,
+      ip: req.ip ? String(req.ip) : null,
+    });
+
+    if (!result.success) {
+      res.status(result.code === "PARTNER_NOT_FOUND" ? 404 : 400).json(result);
+      return;
+    }
+
+    res.json({
+      success: true,
+      data: result,
+    });
+  }
+);
+
 
 // ─── Global search (TSK-PAYMENT-WORKER-UX-001, P3 admin) ─────────────────────
 // One box for bookings, customers and specialists. Each group is returned only when the role can

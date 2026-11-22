@@ -103,6 +103,34 @@ locationSessionSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
 
 export const LocationSession = model("LocationSession", locationSessionSchema);
 
+// Ephemeral Partner Location Breadcrumb (Master Spec 21.2 / ZA-PRI-004)
+const partnerLocationBreadcrumbSchema = new Schema(
+  {
+    bookingId: { type: String, required: true, index: true },
+    assignmentId: { type: String, required: true, index: true },
+    partnerUid: { type: String, required: true, index: true },
+    location: {
+      type: { type: String, enum: ["Point"], default: "Point" },
+      coordinates: { type: [Number], required: true }, // [longitude, latitude]
+    },
+    accuracyMetres: { type: Number, default: null },
+    bearingDegrees: { type: Number, default: null },
+    speedKmph: { type: Number, default: null },
+    createdAt: { type: Date, default: Date.now },
+  },
+  { timestamps: false },
+);
+
+partnerLocationBreadcrumbSchema.index({ location: "2dsphere" });
+// 24-Hour Purge Invariant (ZA-PRI-004): raw breadcrumbs expire and are purged by MongoDB after 24h
+partnerLocationBreadcrumbSchema.index({ createdAt: 1 }, { expireAfterSeconds: 86400 });
+
+export const PartnerLocationBreadcrumb = model(
+  "PartnerLocationBreadcrumb",
+  partnerLocationBreadcrumbSchema,
+);
+
+
 // Waitlist registration
 const waitlistSchema = new Schema(
   {

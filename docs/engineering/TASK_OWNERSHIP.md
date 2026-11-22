@@ -641,3 +641,45 @@ One writer per area. Subagents edit only their listed files, do **not** commit, 
   - Monorepo Total: **1,502/1,502 tests PASS** across backend and mobile.
   - Monorepo TypeScript: **0 errors** across `@zoassist/backend`, `@zoassist/mobile`, and `@zoassist/shared` (`npm run typecheck`).
 
+---
+
+## 15. Orchestrator Acceptance Decision: TSK-SAFETY-EVICT-001 & TSK-EPHEMERAL-TRACKING-001 (Instant Duty Eviction & Ephemeral Location Governance) (2026-11-23, Antigravity)
+
+- **Authority:** Chief Orchestrator (Antigravity).
+- **Task ID:** `TSK-SAFETY-EVICT-001` & `TSK-EPHEMERAL-TRACKING-001`
+- **Title:** Instant Duty Eviction & One-Click Suspension (Master Spec Domain 5.3 Part 20.2 #3) & Ephemeral Location Data Governance (Master Spec Domain 5.4 Part 21.2 / ZA-PRI-004)
+- **Primary Owner:** Antigravity (Chief Orchestrator)
+- **Scope & Objectives:**
+  - **TSK-SAFETY-EVICT-001 (Instant Duty Eviction):**
+    - Implemented `executePartnerDutyEviction` in `apps/backend/src/routes/admin.ts`.
+    - Atomically updates partner profile: `verificationStatus: "SUSPENDED"`, `dutyState: "OFFLINE"`, `isOnline: false`, `availabilityStatus: "OFFLINE"`, `activeAssignment: null`.
+    - Terminates active `LocationSession` for the partner (`status: "STOPPED"`, `expiresAt: now`).
+    - Cancels active assignments (`ASSIGNED`, `ACCEPTED`, `EN_ROUTE`) with note `Safety Duty Eviction: <reason>`.
+    - Fail-safe unseats corresponding bookings (`status: "ASSIGNMENT_FAILED"`, `assignedPartner: null`) so customer fulfilment recovery can reschedule or refund.
+    - Appends `PARTNER_DUTY_EVICTED` timeline entry to the `SafetyIncident`.
+    - Logs `PARTNER_DUTY_EVICTED` action in `AuditLog`.
+    - Emits real-time lifecycle push notification to the evicted specialist.
+    - Exposed via `POST /v1/admin/safety/incidents/:incidentId/evict-partner` (`support:write`) and `POST /v1/admin/partners/:uid/evict` (`partners:write`).
+    - Enforced RBAC floor policy in `apps/backend/src/routes/admin-route-policy.ts`.
+  - **TSK-EPHEMERAL-TRACKING-001 (Ephemeral Location Data Governance):**
+    - Created `PartnerLocationBreadcrumb` model in `apps/backend/src/models/Other.ts` with 24-hour automatic TTL purge index (`{ createdAt: 1 }, { expireAfterSeconds: 86400 }`), satisfying the 24-Hour Purge Invariant (ZA-PRI-004).
+    - In `POST /v1/partner/location` (`apps/backend/src/routes/partner.ts`), recorded raw coordinate breadcrumbs with timestamp and metrics.
+    - In `Booking` model (`apps/backend/src/models/Booking.ts`), added permanent `travelMetrics` field (`totalDistanceKm`, `travelDurationMinutes`, `averageSpeedKmph`, `finalizedAt`).
+    - In `POST /v1/partner/jobs/:bookingId/status` (`apps/backend/src/routes/partner.ts`), automatically finalized aggregated travel metrics from breadcrumbs upon specialist doorstep arrival (`status === "ARRIVED"`).
+- **Status:** COMPLETED & CERTIFIED
+- **Deliverables:**
+  1. `apps/backend/src/models/Other.ts`: Added `PartnerLocationBreadcrumb` with 24h TTL index.
+  2. `apps/backend/src/models/Booking.ts`: Added `travelMetrics` to schema.
+  3. `apps/backend/src/models/SafetyIncident.ts`: Added `PARTNER_DUTY_EVICTED` to timeline action enum.
+  4. `apps/backend/src/models/AuditLog.ts`: Added `PARTNER_DUTY_EVICTED` to audit actions enum.
+  5. `apps/backend/src/routes/admin.ts`: Added `executePartnerDutyEviction`, `/safety/incidents/:incidentId/evict-partner`, and `/partners/:uid/evict`.
+  6. `apps/backend/src/routes/admin-route-policy.ts`: Added route floor rules for eviction endpoints.
+  7. `apps/backend/src/routes/partner.ts`: Ingested breadcrumbs in `/location` and aggregated travel metrics on `ARRIVED`.
+  8. `apps/backend/src/tests/safety-duty-eviction-and-ephemeral-tracking.test.ts`: 5 dedicated integration tests.
+- **Verification Evidence:**
+  - Full Backend Suite: **92/92 test files PASS, 1,036/1,036 tests PASS (100%)** in 56.36s.
+  - Full Mobile Suite: **53/53 test suites PASS, 471/471 tests PASS (100%)** in 2.72s.
+  - Monorepo Total: **1,507/1,507 tests PASS** across backend and mobile.
+  - Monorepo TypeScript: **0 errors** across `@zoassist/backend`, `@zoassist/mobile`, and `@zoassist/shared` (`npm run typecheck`).
+
+

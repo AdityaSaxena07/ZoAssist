@@ -145,7 +145,15 @@ const bookingSchema = new Schema(
     rescheduleCount: { type: Number, default: 0 },
     societyPassId: { type: String, default: null, index: true },
     isGatedSociety: { type: Boolean, default: false, index: true },
+    // Ephemeral Location Governance — Aggregated Travel Metrics (Master Spec 21.2 / ZA-PRI-004)
+    travelMetrics: {
+      totalDistanceKm: { type: Number, default: null },
+      travelDurationMinutes: { type: Number, default: null },
+      averageSpeedKmph: { type: Number, default: null },
+      finalizedAt: { type: Date, default: null },
+    },
   },
+
   { timestamps: true },
 );
 

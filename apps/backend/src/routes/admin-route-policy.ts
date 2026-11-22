@@ -119,6 +119,8 @@ export const ADMIN_ROUTE_RULES: readonly AdminRouteRule[] = Object.freeze([
   { method: "POST", path: "/partners/:uid/kyc/background-check", permission: "partners:write" },
   { method: "POST", path: "/partners/:uid/verification-status", permission: "partners:write" },
   { method: "PUT", path: "/partners/:uid/verification-status", permission: "partners:write" },
+  { method: "POST", path: "/partners/:uid/evict", permission: "partners:write" },
+
 
   // Support & reviews
   { method: "GET", path: "/support/tickets", permission: "support:read" },
@@ -143,6 +145,8 @@ export const ADMIN_ROUTE_RULES: readonly AdminRouteRule[] = Object.freeze([
   { method: "POST", path: "/safety/incidents/:incidentId/acknowledge", permission: "support:write" },
   { method: "POST", path: "/safety/incidents/:incidentId/assign", permission: "support:write" },
   { method: "POST", path: "/safety/incidents/:incidentId/resolve", permission: "support:write" },
+  { method: "POST", path: "/safety/incidents/:incidentId/evict-partner", permission: "support:write" },
+
 
   // Finance
   { method: "GET", path: "/payments", permission: "finance:read" },

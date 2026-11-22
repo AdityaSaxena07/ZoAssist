@@ -1,7 +1,7 @@
 import { Schema, model } from "mongoose";
 
 export interface ISafetyTimelineEntry {
-  action: "REPORTED" | "ACKNOWLEDGED" | "ASSIGNED" | "NOTE_ADDED" | "RESOLVED" | "FALSE_ALARM";
+  action: "REPORTED" | "ACKNOWLEDGED" | "ASSIGNED" | "NOTE_ADDED" | "RESOLVED" | "FALSE_ALARM" | "PARTNER_DUTY_EVICTED";
   performedBy: string;
   timestamp: Date;
   notes?: string | null;
@@ -40,7 +40,7 @@ const safetyTimelineSchema = new Schema<ISafetyTimelineEntry>(
   {
     action: {
       type: String,
-      enum: ["REPORTED", "ACKNOWLEDGED", "ASSIGNED", "NOTE_ADDED", "RESOLVED", "FALSE_ALARM"],
+      enum: ["REPORTED", "ACKNOWLEDGED", "ASSIGNED", "NOTE_ADDED", "RESOLVED", "FALSE_ALARM", "PARTNER_DUTY_EVICTED"],
       required: true,
     },
     performedBy: { type: String, required: true },

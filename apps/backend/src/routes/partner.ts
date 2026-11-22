@@ -5,7 +5,8 @@ import { z } from "zod";
 import { connectMongo } from "../lib/mongodb.js";
 import { Booking } from "../models/Booking.js";
 import { Assignment } from "../models/Assignment.js";
-import { PartnerProfile, LocationSession } from "../models/Other.js";
+import { PartnerProfile, LocationSession, PartnerLocationBreadcrumb } from "../models/Other.js";
+import { calculateDistanceKm } from "../services/buffer-rules.js";
 import { PartnerKyc, maskAccountNumber } from "../models/PartnerKyc.js";
 import { PartnerPayout } from "../models/Payout.js";
 import rateLimit from "express-rate-limit";
@@ -1774,7 +1775,65 @@ router.post("/jobs/:bookingId/status", requirePartnerAuth, async (req: AuthReque
         startOtp: moved.startOtp || undefined,
         partnerName: moved.assignedPartner?.name || undefined,
       });
+
+      // Ephemeral Location Governance: Finalize aggregated travel metrics on Booking (Master Spec 21.2 / ZA-PRI-004)
+      try {
+        const breadcrumbs = await PartnerLocationBreadcrumb.find({ bookingId })
+          .sort({ createdAt: 1 })
+          .lean();
+        if (breadcrumbs.length > 0) {
+          let totalDistKm = 0;
+          for (let i = 1; i < breadcrumbs.length; i++) {
+            const prev = breadcrumbs[i - 1];
+            const curr = breadcrumbs[i];
+            const prevCoords = prev?.location?.coordinates;
+            const currCoords = curr?.location?.coordinates;
+            if (
+              Array.isArray(prevCoords) &&
+              Array.isArray(currCoords) &&
+              typeof prevCoords[1] === "number" &&
+              typeof prevCoords[0] === "number" &&
+              typeof currCoords[1] === "number" &&
+              typeof currCoords[0] === "number"
+            ) {
+              totalDistKm += calculateDistanceKm(
+                prevCoords[1],
+                prevCoords[0],
+                currCoords[1],
+                currCoords[0]
+              );
+            }
+          }
+          const firstBreadcrumb = breadcrumbs[0];
+          const lastBreadcrumb = breadcrumbs[breadcrumbs.length - 1];
+          if (firstBreadcrumb?.createdAt && lastBreadcrumb?.createdAt) {
+            const firstTime = firstBreadcrumb.createdAt.getTime();
+            const lastTime = lastBreadcrumb.createdAt.getTime();
+            const durationMinutes = Math.max(1, Math.round((lastTime - firstTime) / 60000));
+            const durationHours = durationMinutes / 60;
+            const avgSpeed = durationHours > 0 ? Math.round((totalDistKm / durationHours) * 10) / 10 : 0;
+
+            await Booking.updateOne(
+              { bookingId },
+              {
+                $set: {
+                  travelMetrics: {
+                    totalDistanceKm: Math.round(totalDistKm * 100) / 100,
+                    travelDurationMinutes: durationMinutes,
+                    averageSpeedKmph: avgSpeed,
+                    finalizedAt: new Date(),
+                  },
+                },
+              }
+            );
+          }
+
+        }
+      } catch {
+        // Non-blocking telemetry calculation
+      }
     }
+
 
     await Assignment.updateOne(
       { _id: assignment._id, status: { $nin: ["REJECTED", "CANCELLED", "COMPLETED", "EXPIRED"] } },
@@ -1874,7 +1933,24 @@ router.post("/location", requirePartnerAuth, async (req: AuthRequest, res: Respo
       },
     ).catch(() => {});
 
+    // Ephemeral Location Data Governance (Master Spec 21.2 / ZA-PRI-004):
+    // Record raw coordinate breadcrumb with 24h automatic MongoDB TTL eviction
+    await PartnerLocationBreadcrumb.create({
+      bookingId,
+      assignmentId: assignment.assignmentId,
+      partnerUid,
+      location: {
+        type: "Point",
+        coordinates: [longitude, latitude],
+      },
+      accuracyMetres: accuracyMetres ?? null,
+      bearingDegrees: bearingDegrees ?? null,
+      speedKmph: speedKmph ?? null,
+      createdAt: new Date(),
+    }).catch(() => {});
+
     res.json({ success: true, recordedAt: new Date().toISOString() });
+
   } catch (err) {
     res.status(500).json({ error: "Failed to update location." });
   }
