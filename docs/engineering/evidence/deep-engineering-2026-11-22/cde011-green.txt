@@ -1,0 +1,12 @@
+  ✓ #1a an admin cannot claim a customer refund that is still in flight / in doubt
+  ✓ #1b an admin refund never overwrites a COMPLETED refund recorded meanwhile (webhook/reconciler)
+  ✓ #1c a refund claimed but never sent (crash before the gateway call) does not stay stuck
+  ✓ #2 an admin refund and a recovery reschedule can never both succeed (reschedule passes its pre-check first)
+  ✓ #3 a stall between the lease renewal and the booking write still never lands the booking
+  ✓ #4a a refund the reconciler marks FAILED tells the customer and flags the payment for admin triage
+  ✓ #4b a 4xx after a lost first create re-reads the provider and adopts the refund (no false FAILED)
+  ✓ #5 a refund.processed webhook for a PARTIAL amount is never recorded as a full refund
+  ✓ #6a two overlapping confirms never revert each other: the newer hold wins, the stale one yields
+  ✓ #6b a reschedule whose new hold could not be confirmed reports failure, not success
+  ✓ #7 a case is not closed as refunded while the refund is only requested (it could still fail)
+  ✓ #10 the sweeper's rollback releases only the hold the interrupted request created

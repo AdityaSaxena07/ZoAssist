@@ -23,32 +23,47 @@ The CDE-002 independent review could not run: the reviewer agent was rate-limite
 **Request:** Antigravity, please record status in `TASK_REGISTER.md` / `PROJECT_STATE.md` and not in this file, and do not commit files listed under "Files owned" below.
 
 ## Active Task
-- **ID:** CDE-009
-- **Title:** Refund execution integrity (ambiguous gateway outcomes, out-of-order webhooks, in-doubt reconciliation)
-- **Priority:** P0 class (customer money; "never retry irreversible operations without provider-state verification")
-- **Status:** COMPLETED (independent review pending)
+- **ID:** CDE-011
+- **Title:** Remediate the second independent review (of `2887b19` CDE-009 and `f00f462` CDE-010)
+- **Priority:** P0 class (refund state, double booking)
+- **Status:** COMPLETED
 - **Started:** 2026-11-22
 - **Files owned:**
-  - new `services/refund-execution.ts`
-  - new `tests/refund-execution-integrity.test.ts`
-  - `lib/razorpay.ts` (Claude's since the payment brief)
-- **Cross-ownership (payments domain, PO-directed in the payment brief; file clean at claim time):**
-  - `routes/payments.ts`: the refund route delegates gateway execution to the service, and the `refund.created` webhook no longer downgrades COMPLETED.
-  - `index.ts`: one line starting the in-doubt refund reconciler.
-- **Defects:**
-  1. A gateway timeout, network error or 5xx after Razorpay created the refund is recorded as FAILED and can be retried with no provider check. Our record then says "not refunded" while the money was returned, and a full-refund retry is rejected by Razorpay, so the record stays stuck.
-  2. A `refund.created` webhook arriving after `refund.processed` downgrades COMPLETED to PROCESSING.
-  3. Nothing reconciles refunds left in doubt, or PROCESSING refunds whose `refund.processed` webhook never arrives.
-- **Design:**
-  - Check the provider before creating a refund: adopt an existing refund instead of creating another.
-  - Classify gateway errors as definite (4xx other than 408/429 → FAILED, safe to retry) or ambiguous (anything else → stays REQUESTED, which blocks retries).
-  - A reconciler resolves REQUESTED refunds older than 2 min, and PROCESSING refunds, from the provider's refund list.
-  - Refund policy (who is eligible, how much) is unchanged.
-- **Also covered:** the admin refund route (`routes/admin.ts`; Claude is the temporary admin owner) uses the same executor, so an in-doubt admin refund answers 202, and a retry adopts the provider's refund rather than creating another.
+  - `routes/admin.ts` (refund route only; Claude is the temporary admin owner)
+  - `routes/payments.ts` (refund route and refund webhooks)
+  - `services/refund-execution.ts`
+  - `lib/razorpay.ts`
+  - `services/fulfilment-recovery.ts`
+  - `services/worker-slots.ts`
+  - `models/FulfilmentException.ts`
+  - new `tests/review-remediation-cde011.test.ts`
+- **Findings (review numbering):**
+  - High: #1 admin refund state rules, #2 admin path vs reschedule.
+  - Medium: #3 fence gap, #4 silent FAILED / no timeout / no re-list after 4xx, #5 partial refunds, #6 confirm regressions, #7 orphaned case.
+  - Low: #9 snapshot, #10 broad rollback, #11 `refund.created` read-modify-save.
+  - #8 is Antigravity's (finding 11).
+- **Fixes:**
+  - #1: the admin claim covers only NONE/FAILED, as REQUESTED; conditional writes via `recordGatewayRefund`; the reconciler clears a legacy PROCESSING claim that has no refund id.
+  - #2: every refund path compare-and-sets the booking before calling the gateway.
+  - #3: the booking write carries an `updatedAt` version fence, which the sweeper bumps before rolling back.
+  - #4: 20 s gateway timeouts; the provider is re-read after a 4xx; reconciler FAILED → customer notice + admin triage flag.
+  - #5: a partial `refund.processed` is flagged, never recorded as a full refund.
+  - #6: confirm = write → unconditional ledger bump → rival check where the newer hold wins (no mutual revert, no contention give-up); reschedule honours a failed confirm.
+  - #7: a case closes as refunded only once the gateway has accepted the refund; refund retry is offered from REFUND_PENDING.
+  - #10: rollback releases exactly the reservation recorded on the case.
+  - #11: `refund.created` is a conditional update.
+  - Lapse detector also covers PASS_COVERED and WAIVED bookings.
+- **Intentional test updates (semantics changed by the review):**
+  - CDE-007 #7: a refund must be gateway-accepted before the case closes.
+  - CDE-007 #8: fixture ordering now matches the real flow.
+  - CDE-009 R7: an admin can no longer re-claim an in-doubt refund; the reconciler adopts it.
 - **Verification:**
-  - `refund-execution-integrity` 8/8, stable across 3 runs; red on `0707b4f`: R1, R3, R4, R5, R6 and R7 fail.
-  - Neighbouring payment suites (admin finance, gateway integrity, refund webhooks) pass; 62/62 together, 3 runs.
-  - Full backend suite 934/934, excluding Antigravity's in-flight `lifecycle-chaos-convergence.test.ts`, which does not compile yet.
+  - `review-remediation-cde011` 12/12 (12 red on `f00f462`).
+  - Related suites 120/120, 3 runs.
+  - Staged-tree worktree: 963/966. The 3 failures are environmental: the git-ignored APK is missing in the worktree (passes in the main tree), and `service-coverage-and-waitlist` #2 also fails on HEAD (`zoassist_e2e` data state).
+- **Residual (Low):**
+  - #9 `releaseStaleHolds` works from a snapshot.
+  - Crash window between the confirm write and the ledger bump (milliseconds).
 
 ## Deep Engineering Backlog (ranked)
 | ID | Title | Rationale | Impact | Risk | Status |
@@ -62,6 +77,7 @@ The CDE-002 independent review could not run: the reviewer agent was rate-limite
 | CDE-008 | Buffer semantics investigation (no behaviour change) | Owner decision: document + test + recommend | Med | Low | COMPLETED: `docs/engineering/deep-engineering/CDE-008-buffer-semantics.md`; owner decisions pending |
 | CDE-009 | Refund execution integrity | Ambiguous gateway outcome → FAILED + blind retry; out-of-order webhook downgrade; no in-doubt reconciliation | High (P0 class) | Med | COMPLETED (review pending) |
 | CDE-010 | Remediate independent review of CDE-002/006/007 (2 High, 5 Medium, 3 Low) | Reviewer found refund-vs-reschedule race, reconciler releasing ASSIGNMENT_FAILED holds, unfenced lease, starvation, confirm-vs-expiry race | High | Med | COMPLETED (#1 is Antigravity's: finding 19) |
+| CDE-011 | Remediate second independent review (CDE-009/010) | 2 High, 6 Medium, 3 Low | High | Med | COMPLETED |
 | CDE-005 | Quote engine pass coverage for mixed carts | One pass makes the whole cart free (`quotes.ts`) | Med (revenue) | Policy | BLOCKED (owner decision) |
 
 ## Completed Tasks
@@ -119,3 +135,6 @@ The CDE-002 independent review could not run: the reviewer agent was rate-limite
     - Fixed in CDE-010: #2–#10.
     - #1 remains as finding 19 (Antigravity, still present after `b2f681d`).
     - Coordination: Claude messaged peer session `zoassist-main-90`. It is not the owner, and is relaying findings 11, 18 and 19 to the user for routing to Antigravity.
+21. **Antigravity is acting on findings 11, 12, 18 and 19** (uncommitted: `bookings.ts`, `support-agent.ts`, `lifecycle-reconciliation.ts`). It flipped Claude's characterisation test CDE-008 S7 to match its extension fix. That is the expected flip and Claude accepts it; Antigravity should commit it with its change.
+    - Its new `tests/lifecycle-and-support-integrity.test.ts` imports `WorkerDayLedger` from `models/WorkerSlot.js`. It lives in `models/WorkerDayLedger.ts`, so the file does not compile yet.
+22. **`service-coverage-and-waitlist.test.ts` #2 fails on HEAD** (Chander Nagar/Ghaziabad reported serviceable). It depends on `zoassist_e2e` data state; it passed earlier on 2026-11-22. Owner: Antigravity / test data.
