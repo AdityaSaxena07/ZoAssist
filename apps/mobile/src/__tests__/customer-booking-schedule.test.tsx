@@ -151,9 +151,11 @@ function texts(tree: renderer.ReactTestRenderer): string[] {
   });
 }
 
-function press(tree: renderer.ReactTestRenderer, testID: string) {
+async function press(tree: renderer.ReactTestRenderer, testID: string) {
   const el = tree.root.find((n: any) => n.props.testID === testID && typeof n.props.onPress === "function");
-  act(() => el.props.onPress());
+  await act(async () => {
+    await el.props.onPress();
+  });
 }
 
 describe("TSK-CUSTOMER-BOOKING-FLOW-001: Mobile Schedule & Booking Integration", () => {
@@ -179,9 +181,9 @@ describe("TSK-CUSTOMER-BOOKING-FLOW-001: Mobile Schedule & Booking Integration",
     expect(t).toContain("⚡ Book Now");
   });
 
-  it("switches to Instant Dispatch mode and auto-populates instant slot", () => {
+  it("switches to Instant Dispatch mode and auto-populates instant slot", async () => {
     const tree = renderSchedule();
-    press(tree, "mode-instant-btn");
+    await press(tree, "mode-instant-btn");
 
     expect(mockSetSlot).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -198,15 +200,15 @@ describe("TSK-CUSTOMER-BOOKING-FLOW-001: Mobile Schedule & Booking Integration",
     expect(t).toContain("Verified Specialist");
   });
 
-  it("switches back from Instant to Scheduled mode and clears instant slot", () => {
+  it("switches back from Instant to Scheduled mode and clears instant slot", async () => {
     mockCheckoutStore.slot = { id: "instant", isInstant: true, bookingType: "INSTANT" };
     const tree = renderSchedule();
 
-    press(tree, "mode-scheduled-btn");
+    await press(tree, "mode-scheduled-btn");
     expect(mockSetSlot).toHaveBeenCalledWith(null);
   });
 
-  it("renders retry dispatch and reschedule actions when booking is in ASSIGNMENT_FAILED state", () => {
+  it("renders retry dispatch and reschedule actions when booking is in ASSIGNMENT_FAILED state", async () => {
     mockBookingData = {
       data: {
         bookingId: "ZA-TEST-FLOW-101",
@@ -231,7 +233,7 @@ describe("TSK-CUSTOMER-BOOKING-FLOW-001: Mobile Schedule & Booking Integration",
     expect(t).toContain("Reschedule Booking");
     expect(t).toContain("⚡ INSTANT");
 
-    press(tree, "retry-dispatch-btn");
+    await press(tree, "retry-dispatch-btn");
     expect(mockRetryDispatchApi).toHaveBeenCalledWith("ZA-TEST-FLOW-101", "test-token");
   });
 });
