@@ -1,0 +1,16 @@
+   × #2 a refund in flight and a recovery reschedule can never both succeed 119ms
+     → expected true to be false // Object.is equality
+   × #3 a reschedule whose lease expired and was rolled back never lands the booking 63ms
+     → expected true to be false // Object.is equality
+   × #4 the sweeper rotates: a new case behind 100+ escalated ones still gets escalated 156ms
+     → expected 'OPEN' to be 'ESCALATED' // Object.is equality
+   × #5 a paid booking whose only live hold is at an OLD time is detected and re-secured at its current time 26ms
+     → expected [ '2026-11-24 09:00' ] to deeply equal [ '2026-11-25 09:00' ]
+   × #6 a confirm that lands after the hold was seen as expired and re-sold never leaves two live holds 19ms
+     → expected true to be false // Object.is equality
+   × #7 a recovery rollback releases only its own new hold, never one another path just acquired 55ms
+     → expected [] to deeply equal [ 'RES-E160ABF1A163' ]
+   × #9 an escalation notice that failed to send is retried on the next sweep 38ms
+     → expected null to be truthy
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 7 ⎯⎯⎯⎯⎯⎯⎯
+      Tests  7 failed (7)

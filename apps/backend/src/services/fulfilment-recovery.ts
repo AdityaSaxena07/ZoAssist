@@ -49,6 +49,7 @@ const SWEEP_BATCH = 100;
  * on the first sweep after deployment.
  */
 const LAPSE_LOOKBACK_DAYS = 2;
+let lapseCursor: any = null;
 
 export type PaidSlotOutcome = "CONFIRMED" | "RECLAIMED" | "NO_RESERVATION" | "EXCEPTION_OPENED";
 
@@ -97,15 +98,15 @@ function scheduleOf(booking: any, previous: any) {
  */
 export async function securePaidBookingSlot(booking: any, paymentId?: string | null): Promise<{ outcome: PaidSlotOutcome; exceptionId?: string }> {
   const bookingId: string = booking.bookingId;
-  const live = await confirmSlotReservation(bookingId);
-  if (live.success) return { outcome: "CONFIRMED" };
-
   const previous: any = await WorkerSlotReservation.findOne({ bookingId }).sort({ createdAt: -1, _id: -1 }).lean();
   if (!previous) return { outcome: "NO_RESERVATION" }; // instant / on-demand area: nothing to keep
 
+  // Always judged against the booking's CURRENT schedule: a live hold at another time is not healthy.
   const target = scheduleOf(booking, previous);
   let reason: "SLOT_LOST" | "WINDOW_PASSED";
   if (isWindowStartPast(target.date, target.windowStart)) {
+    const atTarget: any = await WorkerSlotReservation.findOne({ bookingId, date: target.date, windowStart: target.windowStart, status: { $in: ["HELD", "CONFIRMED"] } }).lean();
+    if (atTarget && (await confirmSlotReservation(atTarget.reservationId)).success) return { outcome: "CONFIRMED" };
     reason = "WINDOW_PASSED";
   } else {
     const r = await confirmOrReclaimSlotReservation(bookingId, target);
@@ -267,7 +268,9 @@ export type RescheduleFailure =
   | "BOOKING_NOT_RECOVERABLE"
   | "RESCHEDULE_IN_PROGRESS"
   | "OPTION_UNAVAILABLE"
-  | "BOOKING_CHANGED";
+  | "BOOKING_CHANGED"
+  | "REFUND_IN_PROGRESS"
+  | "LEASE_LOST";
 
 /**
  * Customer-chosen reschedule out of a recovery case. All-or-nothing: catalogue capacity, a worker hold
@@ -284,12 +287,15 @@ export async function rescheduleFromException(args: {
   if (!fx) return { ok: false, code: "NO_ACTIVE_CASE" };
   const booking: any = await Booking.findOne({ bookingId: args.bookingId, customerUid: args.customerUid }).lean();
   if (!booking || booking.status !== "ASSIGNMENT_FAILED") return { ok: false, code: "BOOKING_NOT_RECOVERABLE" };
+  const pay: any = await Payment.findOne({ bookingId: args.bookingId, status: "CAPTURED" }).select("refundStatus").lean();
+  if (pay && !["NONE", "FAILED", undefined, null].includes(pay.refundStatus)) return { ok: false, code: "REFUND_IN_PROGRESS" };
 
   const options = await getRecoveryOptions(args.bookingId);
   const choice = options.find((o) => o.date === args.date && o.windowStart === args.windowStart);
   if (!choice) return { ok: false, code: "OPTION_UNAVAILABLE", options };
 
   const now = new Date();
+  const token = randomBytes(8).toString("hex");
   const locked = await FulfilmentException.findOneAndUpdate(
     {
       _id: fx._id,
@@ -301,6 +307,7 @@ export async function rescheduleFromException(args: {
       $set: {
         status: "RESCHEDULING",
         lockedUntil: new Date(now.getTime() + RESCHEDULE_LEASE_MS),
+        leaseToken: token,
         pendingReschedule: {
           date: choice.date,
           windowStart: choice.windowStart,
@@ -338,6 +345,19 @@ export async function rescheduleFromException(args: {
     await abortReschedule(locked, "no worker free any more");
     return { ok: false, code: "OPTION_UNAVAILABLE", options: await getRecoveryOptions(args.bookingId) };
   }
+  const newReservationId: string = claim.reservation.reservationId;
+
+  // Fence: renew the lease right before touching the booking. If the sweeper took over (this request
+  // stalled past its lease and was rolled back), stop here; the booking is never moved without a hold.
+  const renewed = await FulfilmentException.findOneAndUpdate(
+    { _id: fx._id, status: "RESCHEDULING", leaseToken: token },
+    { $set: { lockedUntil: new Date(Date.now() + RESCHEDULE_LEASE_MS) } },
+    { returnDocument: "after" },
+  ).lean();
+  if (!renewed) {
+    await releaseSlotReservation(newReservationId, "RECOVERY_RESCHEDULE_LEASE_LOST").catch(() => undefined);
+    return { ok: false, code: "LEASE_LOST" };
+  }
 
   // 3. The booking itself, only from the state the customer saw.
   const updated: any = await Booking.findOneAndUpdate(
@@ -360,9 +380,17 @@ export async function rescheduleFromException(args: {
     { returnDocument: "after" },
   ).lean();
   if (!updated) {
-    await releaseSlotReservation(args.bookingId, "RECOVERY_RESCHEDULE_ROLLBACK").catch(() => undefined);
+    // Release only the hold this request created; another path may hold its own for this booking.
+    await releaseSlotReservation(newReservationId, "RECOVERY_RESCHEDULE_ROLLBACK").catch(() => undefined);
     await abortReschedule(locked, "booking changed concurrently (refund, cancel or retry)");
     return { ok: false, code: "BOOKING_CHANGED" };
+  }
+
+  // Defence in depth: if something released the new hold mid-flight, re-secure the booking's new time
+  // (the lapse detector reopens a case if even that fails).
+  const stillLive = await WorkerSlotReservation.findOne({ reservationId: newReservationId, status: "CONFIRMED" }).lean();
+  if (!stillLive) {
+    await confirmOrReclaimSlotReservation(updated.bookingId, scheduleOf(updated, null)).catch(() => undefined);
   }
 
   await completeReschedule(locked, updated);
@@ -384,9 +412,9 @@ async function abortReschedule(fx: any, why: string): Promise<void> {
   const pr = fx.pendingReschedule;
   await releaseCatalogOnce(fx._id, "catalogIncremented", pr?.catalogSlotId ?? null, true);
   await FulfilmentException.updateOne(
-    { _id: fx._id, status: "RESCHEDULING" },
+    { _id: fx._id, status: "RESCHEDULING", ...(fx.leaseToken ? { leaseToken: fx.leaseToken } : {}) },
     {
-      $set: { status: pr?.resumeStatus === "ESCALATED" ? "ESCALATED" : "OPEN", lockedUntil: null, pendingReschedule: null },
+      $set: { status: pr?.resumeStatus === "ESCALATED" ? "ESCALATED" : "OPEN", lockedUntil: null, leaseToken: null, pendingReschedule: null },
       $push: { events: event("RESCHEDULE_ABORTED", why) },
     },
   );
@@ -417,7 +445,7 @@ async function resolveCase(fx: any, resolution: "RESCHEDULED" | "FULFILLED" | "R
   await FulfilmentException.updateOne(
     { _id: fx._id, isActive: true },
     {
-      $set: { status: "RESOLVED", isActive: false, resolution, resolvedAt: new Date(), resolvedBy: by, lockedUntil: null, pendingReschedule: null },
+      $set: { status: "RESOLVED", isActive: false, resolution, resolvedAt: new Date(), resolvedBy: by, lockedUntil: null, leaseToken: null, pendingReschedule: null },
       $push: { events: event(`RESOLVED_${resolution}`, detail) },
     },
   );
@@ -426,7 +454,16 @@ async function resolveCase(fx: any, resolution: "RESCHEDULED" | "FULFILLED" | "R
 // ─── Sweeper ─────────────────────────────────────────────────────────────────
 
 /** Finishes or rolls back a reschedule whose lease expired (process crash mid-way). */
-async function recoverInterruptedReschedule(fx: any, booking: any): Promise<void> {
+async function recoverInterruptedReschedule(staleFx: any, booking: any): Promise<void> {
+  // Take the lease over (fencing token) so the stalled request can no longer move the booking.
+  const now = new Date();
+  const fx: any = await FulfilmentException.findOneAndUpdate(
+    { _id: staleFx._id, status: "RESCHEDULING", $or: [{ lockedUntil: null }, { lockedUntil: { $lt: now } }] },
+    { $set: { leaseToken: `sweeper-${randomBytes(6).toString("hex")}`, lockedUntil: new Date(now.getTime() + RESCHEDULE_LEASE_MS) } },
+    { returnDocument: "after" },
+  ).lean();
+  if (!fx) return; // the request renewed its lease in time, or another sweeper took over
+  booking = (await Booking.findOne({ bookingId: fx.bookingId }).lean()) ?? booking;
   const pr = fx.pendingReschedule;
   if (!pr) {
     await FulfilmentException.updateOne({ _id: fx._id, status: "RESCHEDULING" }, { $set: { status: "OPEN", lockedUntil: null } });
@@ -497,17 +534,10 @@ export async function reconcileFulfilmentException(fx: any, now = new Date()): P
           { $set: { reconciliationNotes: `ESCALATED ${fx.reason}: booking ${fx.bookingId} (case ${fx.exceptionId}) still unresolved; customer has not rescheduled or taken a refund. Requires admin triage.` } },
         ).catch(() => undefined);
       }
-      const notif = await dispatchLifecycleNotification({
-        type: "SYSTEM",
-        recipientUid: fx.customerUid,
-        bookingId: fx.bookingId,
-        idSuffix: `fx-${fx.exceptionId}-escalated`,
-        customTitle: "We're here to help with your booking",
-        customBody: "Our support team has been alerted and will contact you. You can still pick a new time or request a full refund in the app.",
-        data: { kind: "FULFILMENT_EXCEPTION", exceptionId: fx.exceptionId, action: "RECOVERY" },
-      });
-      if (notif) await FulfilmentException.updateOne({ _id: fx._id }, { $set: { escalationNotifiedAt: new Date() } });
+      await notifyEscalated(escalated);
     }
+  } else if (fx.status === "ESCALATED" && !fx.escalationNotifiedAt) {
+    await notifyEscalated(fx); // the earlier attempt failed: retry (deterministic id → at most one notice)
   }
 }
 
@@ -520,7 +550,8 @@ export async function detectLapsedPaidHolds(now = new Date(), maxPages = 20): Pr
   const today = indiaClock(now).dateKey;
   const earliestDate = new Date(Date.parse(`${today}T00:00:00Z`) - LAPSE_LOOKBACK_DAYS * 86400000).toISOString().slice(0, 10);
   let opened = 0;
-  let after: any = null;
+  let after: any = lapseCursor;
+  let exhausted = false;
   for (let page = 0; page < maxPages; page++) {
     const candidates: any[] = await Booking.find({
       status: "CONFIRMED",
@@ -534,19 +565,26 @@ export async function detectLapsedPaidHolds(now = new Date(), maxPages = 20): Pr
       .select("_id bookingId customerUid serviceAreaId scheduledDate scheduledWindowStart scheduledWindowEnd paymentId")
       .limit(SWEEP_BATCH)
       .lean();
-    if (candidates.length === 0) break;
+    if (candidates.length === 0) {
+      exhausted = true;
+      break;
+    }
     after = candidates[candidates.length - 1]._id;
 
     const ids = candidates.map((b) => b.bookingId);
-    const [live, had, active] = await Promise.all([
-      WorkerSlotReservation.distinct("bookingId", {
+    const [liveHolds, had, active] = await Promise.all([
+      WorkerSlotReservation.find({
         bookingId: { $in: ids },
         $or: [{ status: "CONFIRMED" }, { status: "HELD", heldUntil: { $gt: now } }],
-      }),
+      })
+        .select("bookingId date windowStart")
+        .lean(),
       WorkerSlotReservation.distinct("bookingId", { bookingId: { $in: ids } }),
       FulfilmentException.distinct("bookingId", { bookingId: { $in: ids }, isActive: true }),
     ]);
-    const liveSet = new Set(live.map(String));
+    // Healthy only when a live hold sits at the booking's CURRENT time.
+    const when = new Map(candidates.map((b) => [b.bookingId, `${b.scheduledDate} ${b.scheduledWindowStart}`]));
+    const liveSet = new Set((liveHolds as any[]).filter((h) => when.get(h.bookingId) === `${h.date} ${h.windowStart}`).map((h) => h.bookingId));
     const hadSet = new Set(had.map(String));
     const activeSet = new Set(active.map(String));
     for (const b of candidates) {
@@ -555,17 +593,39 @@ export async function detectLapsedPaidHolds(now = new Date(), maxPages = 20): Pr
       const r = await securePaidBookingSlot(b, b.paymentId ?? null).catch(() => null);
       if (r?.outcome === "EXCEPTION_OPENED") opened += 1;
     }
-    if (candidates.length < SWEEP_BATCH) break;
+    if (candidates.length < SWEEP_BATCH) {
+      exhausted = true;
+      break;
+    }
   }
+  // Resume where this sweep stopped, so a large healthy backlog can never hide a lapsed booking.
+  lapseCursor = exhausted ? null : after;
   return opened;
+}
+
+async function notifyEscalated(fx: any): Promise<void> {
+  const notif = await dispatchLifecycleNotification({
+    type: "SYSTEM",
+    recipientUid: fx.customerUid,
+    bookingId: fx.bookingId,
+    idSuffix: `fx-${fx.exceptionId}-escalated`,
+    customTitle: "We're here to help with your booking",
+    customBody: "Our support team has been alerted and will contact you. You can still pick a new time or request a full refund in the app.",
+    data: { kind: "FULFILMENT_EXCEPTION", exceptionId: fx.exceptionId, action: "RECOVERY" },
+  });
+  if (notif) await FulfilmentException.updateOne({ _id: fx._id, escalationNotifiedAt: null }, { $set: { escalationNotifiedAt: new Date() } });
 }
 
 export async function runFulfilmentRecoverySweep(now = new Date()): Promise<{ detected: number; reconciled: number }> {
   const detected = await detectLapsedPaidHolds(now);
+  // Least recently swept first: escalated cases stay active, and must never starve newer ones.
   const cases: any[] = await FulfilmentException.find({ isActive: true, status: { $in: ACTIVE_CASE_STATUSES } })
-    .sort({ deadlineAt: 1 })
+    .sort({ lastSweptAt: 1, deadlineAt: 1 })
     .limit(SWEEP_BATCH)
     .lean();
+  if (cases.length) {
+    await FulfilmentException.updateMany({ _id: { $in: cases.map((c) => c._id) } }, { $set: { lastSweptAt: now } });
+  }
   let reconciled = 0;
   for (const fx of cases) {
     try {
@@ -620,7 +680,7 @@ export async function getRecoveryView(bookingId: string) {
     bookingStatus: booking?.status ?? null,
     options: recoverable ? await getRecoveryOptions(bookingId) : [],
     actions: {
-      reschedule: recoverable && fx.status !== "RESCHEDULING",
+      reschedule: recoverable && fx.status !== "RESCHEDULING" && ["NONE", "FAILED", undefined, null].includes(payment?.refundStatus),
       // The existing refund route decides eligibility; this only mirrors its preconditions.
       refund: recoverable && Boolean(payment) && ["NONE", "FAILED", undefined, null].includes(payment?.refundStatus),
       refundAmountPaise: payment?.amountPaise ?? null,

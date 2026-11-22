@@ -58,6 +58,8 @@ const FAILURE_STATUS: Record<string, { http: number; message: string }> = {
   RESCHEDULE_IN_PROGRESS: { http: 409, message: "A reschedule for this booking is already in progress." },
   OPTION_UNAVAILABLE: { http: 409, message: "That time is no longer available. Please pick another." },
   BOOKING_CHANGED: { http: 409, message: "Your booking changed while we were rescheduling it. Please check its status." },
+  REFUND_IN_PROGRESS: { http: 409, message: "A refund for this booking is in progress, so it can't be rescheduled." },
+  LEASE_LOST: { http: 409, message: "That took too long and was cancelled safely. Please try again." },
 };
 
 router.post("/:bookingId/reschedule", requireAuth, async (req: AuthRequest, res: Response): Promise<void> => {

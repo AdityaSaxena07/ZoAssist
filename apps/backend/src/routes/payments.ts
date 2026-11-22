@@ -659,7 +659,9 @@ router.post("/:bookingId/refund", requireAuth, async (req: AuthRequest, res: Res
       return;
     }
 
-    const customerRefundableStatuses = ["CANCELLED", "ASSIGNMENT_FAILED"];
+    // REFUND_PENDING: a refund that failed (payment refundStatus FAILED) may be retried; the payment claim
+    // below still allows only one refund at a time.
+    const customerRefundableStatuses = ["CANCELLED", "ASSIGNMENT_FAILED", "REFUND_PENDING"];
     if (!isAdmin && !customerRefundableStatuses.includes(booking.status)) {
       res.status(409).json({
         error: `Refund can only be issued for cancelled bookings. Current status: "${booking.status}".`,
@@ -692,6 +694,19 @@ router.post("/:bookingId/refund", requireAuth, async (req: AuthRequest, res: Res
       return;
     }
 
+    // Serialise against other changes to the booking (CDE-010, review #2): a customer refund first moves
+    // the booking out of its refundable state with a compare-and-set, so a concurrent recovery reschedule
+    // (which requires ASSIGNMENT_FAILED) cannot also succeed. Admin refunds keep their existing behaviour.
+    const priorStatus = booking.status;
+    if (!isAdmin) {
+      const moved = await Booking.updateOne({ bookingId: booking.bookingId, status: priorStatus }, { $set: { status: "REFUND_PENDING" } });
+      if (moved.matchedCount !== 1) {
+        await Payment.updateOne({ _id: payment._id, refundStatus: "REQUESTED" }, { $set: { refundStatus: payment.refundStatus } });
+        res.status(409).json({ error: "Your booking changed while we were starting the refund. Please check its status.", code: "BOOKING_CHANGED" });
+        return;
+      }
+    }
+
     // Provider-verified execution (CDE-009): adopts a refund that already exists, distinguishes a definite
     // rejection (retry allowed) from an unknown outcome (in doubt: no retry until reconciled).
     const outcome = await executeGatewayRefund({
@@ -701,6 +716,9 @@ router.post("/:bookingId/refund", requireAuth, async (req: AuthRequest, res: Res
     });
     if (outcome.kind === "REJECTED") {
       await Payment.updateOne({ _id: payment._id, refundStatus: "REQUESTED" }, { $set: { refundStatus: "FAILED" } });
+      if (!isAdmin && priorStatus !== "REFUND_PENDING") {
+        await Booking.updateOne({ bookingId: booking.bookingId, status: "REFUND_PENDING" }, { $set: { status: priorStatus } });
+      }
       console.error("[PAYMENTS-REFUND] Gateway refund rejected:", outcome.message);
       res.status(502).json({ error: "The refund could not be started. Please try again.", code: "GATEWAY_REFUND_FAILED" });
       return;

@@ -1,0 +1,7 @@
+  ✓ #2 a refund in flight and a recovery reschedule can never both succeed
+  ✓ #3 a reschedule whose lease expired and was rolled back never lands the booking
+  ✓ #4 the sweeper rotates: a new case behind 100+ escalated ones still gets escalated
+  ✓ #5 a paid booking whose only live hold is at an OLD time is detected and re-secured at its current time
+  ✓ #6 a confirm that lands after the hold was seen as expired and re-sold never leaves two live holds
+  ✓ #7 a recovery rollback releases only its own new hold, never one another path just acquired
+  ✓ #9 an escalation notice that failed to send is retried on the next sweep

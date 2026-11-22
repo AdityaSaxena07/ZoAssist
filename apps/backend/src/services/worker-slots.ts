@@ -673,43 +673,68 @@ export async function claimSlotReservation(
 
 /**
  * Confirms a held slot reservation upon booking confirmation or payment.
+ *
+ * HELD → CONFIRMED commits through the worker-day ledger exactly like a claim (CDE-010, review #6): a
+ * confirm computed on a clock that still saw the hold as live can land after a competing claim already
+ * treated it as expired and re-sold the window. After writing CONFIRMED we read the ledger seq, look for
+ * an overlapping live hold of ANOTHER booking, and commit with a CAS; if the window was re-sold, the late
+ * confirm is reverted (EXPIRED) and reported as lost, so two overlapping live holds never survive.
  */
 export async function confirmSlotReservation(
   reservationIdOrBookingId: string,
 ): Promise<{ success: boolean; reservation?: any; reason?: string }> {
   const now = new Date();
-  const reservation = await WorkerSlotReservation.findOneAndUpdate(
+  const before: any = await WorkerSlotReservation.findOneAndUpdate(
     {
       $and: [
-        {
-          $or: [
-            { reservationId: reservationIdOrBookingId },
-            { bookingId: reservationIdOrBookingId },
-          ],
-        },
-        {
-          $or: [
-            { status: "CONFIRMED" },
-            { status: "HELD", heldUntil: { $gt: now } },
-          ],
-        },
+        { $or: [{ reservationId: reservationIdOrBookingId }, { bookingId: reservationIdOrBookingId }] },
+        { $or: [{ status: "CONFIRMED" }, { status: "HELD", heldUntil: { $gt: now } }] },
       ],
     },
-    {
-      $set: {
-        status: "CONFIRMED",
-        confirmedAt: now,
-        heldUntil: null,
-      },
-    },
-    { returnDocument: "after" },
+    { $set: { status: "CONFIRMED", confirmedAt: now, heldUntil: null } },
+    { returnDocument: "before" },
   ).lean();
 
-  if (!reservation) {
+  if (!before) {
     return { success: false, reason: "HOLD_EXPIRED_OR_NOT_FOUND" };
   }
+  const reservation = {
+    ...before,
+    status: "CONFIRMED",
+    confirmedAt: before.status === "CONFIRMED" ? before.confirmedAt : now,
+    heldUntil: null,
+  };
+  if (before.status === "CONFIRMED") return { success: true, reservation }; // idempotent re-confirm
 
-  return { success: true, reservation };
+  const ledgerId = workerDayLedgerKey(before.partnerUid, before.date);
+  for (let attempt = 0; attempt < MAX_CLAIM_ATTEMPTS; attempt++) {
+    const seq = await readDayLedgerSeq(before.partnerUid, before.date);
+    const rival: any = await WorkerSlotReservation.findOne({
+      partnerUid: before.partnerUid,
+      date: before.date,
+      reservationId: { $ne: before.reservationId },
+      ...(before.bookingId ? { bookingId: { $ne: before.bookingId } } : {}), // a booking's own reschedule may overlap itself
+      $or: [{ status: "CONFIRMED" }, { status: "HELD", heldUntil: { $gt: new Date() } }],
+      bufferStartMinutes: { $lt: before.bufferEndMinutes },
+      bufferEndMinutes: { $gt: before.bufferStartMinutes },
+    }).lean();
+    if (rival) {
+      await WorkerSlotReservation.updateOne(
+        { reservationId: before.reservationId, status: "CONFIRMED" },
+        { $set: { status: "EXPIRED", releasedAt: new Date(), releaseReason: `CONFIRM_LOST_TO_${rival.reservationId}` } },
+      );
+      return { success: false, reason: "HOLD_EXPIRED_OR_NOT_FOUND" };
+    }
+    const committed = await WorkerDayLedger.updateOne({ _id: ledgerId, seq }, { $inc: { seq: 1 } });
+    if (committed.modifiedCount === 1) return { success: true, reservation };
+  }
+  // Could not serialise under extreme contention: fail safe (the caller re-claims through the ledger).
+  console.warn(`[worker-slots] confirm of ${before.reservationId} gave up after ${MAX_CLAIM_ATTEMPTS} contended attempts`);
+  await WorkerSlotReservation.updateOne(
+    { reservationId: before.reservationId, status: "CONFIRMED" },
+    { $set: { status: "EXPIRED", releasedAt: new Date(), releaseReason: "CONFIRM_CONTENDED" } },
+  );
+  return { success: false, reason: "HOLD_EXPIRED_OR_NOT_FOUND" };
 }
 
 export type ConfirmOrReclaimOutcome = "CONFIRMED" | "RECLAIMED" | "NO_RESERVATION" | "SLOT_LOST";
@@ -727,13 +752,26 @@ export async function confirmOrReclaimSlotReservation(
   /** The booking's CURRENT schedule. Re-claims always target it, never a stale earlier hold's window. */
   target?: { serviceAreaId: string; date: string; windowStart: string; windowEnd: string },
 ): Promise<{ outcome: ConfirmOrReclaimOutcome; reservation?: any; previous?: any }> {
-  const confirmed = await confirmSlotReservation(bookingId);
-  let stale: any = null;
-  if (confirmed.success) {
-    const r: any = confirmed.reservation;
-    const matches = !target || (r?.date === target.date && r?.windowStart === target.windowStart);
-    if (matches) return { outcome: "CONFIRMED", reservation: confirmed.reservation };
-    stale = r; // a live hold at a time the booking no longer has
+  if (target) {
+    // Confirm the hold that sits at the booking's current time (a booking may briefly own several).
+    const atTarget: any = await WorkerSlotReservation.findOne({
+      bookingId,
+      date: target.date,
+      windowStart: target.windowStart,
+      status: { $in: ["HELD", "CONFIRMED"] },
+    }).lean();
+    if (atTarget) {
+      const c = await confirmSlotReservation(atTarget.reservationId);
+      if (c.success) {
+        await releaseStaleHolds(bookingId, target, atTarget.reservationId);
+        return { outcome: "CONFIRMED", reservation: c.reservation };
+      }
+    }
+    // Holds at a time the booking no longer has only block the worker: release them before re-claiming.
+    await releaseStaleHolds(bookingId, target, null);
+  } else {
+    const confirmed = await confirmSlotReservation(bookingId);
+    if (confirmed.success) return { outcome: "CONFIRMED", reservation: confirmed.reservation };
   }
 
   const previous: any = await WorkerSlotReservation.findOne({ bookingId }).sort({ createdAt: -1, _id: -1 }).lean();
@@ -747,11 +785,8 @@ export async function confirmOrReclaimSlotReservation(
     windowStart: want.windowStart,
     windowEnd: want.windowEnd,
     preferredPartnerUid: previous.partnerUid,
-    excludeReservationId: stale?.reservationId,
     excludeBookingId: bookingId,
   });
-  // Whatever happens, a live hold at a time the booking no longer has only blocks the worker for nothing.
-  if (target) await releaseStaleHolds(bookingId, target, claim.success ? claim.reservation.reservationId : null);
   if (!claim.success) return { outcome: "SLOT_LOST", previous };
 
   const reconfirmed = await confirmSlotReservation(claim.reservation.reservationId);

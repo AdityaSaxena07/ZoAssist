@@ -61,12 +61,13 @@ The CDE-002 independent review could not run: the reviewer agent was rate-limite
 | CDE-007 | Paid-but-unfulfillable booking recovery workflow | Owner decision: no permanent manual triage | High (P0 class) | Med | COMPLETED (review pending) |
 | CDE-008 | Buffer semantics investigation (no behaviour change) | Owner decision: document + test + recommend | Med | Low | COMPLETED: `docs/engineering/deep-engineering/CDE-008-buffer-semantics.md`; owner decisions pending |
 | CDE-009 | Refund execution integrity | Ambiguous gateway outcome → FAILED + blind retry; out-of-order webhook downgrade; no in-doubt reconciliation | High (P0 class) | Med | COMPLETED (review pending) |
-| CDE-010 | Remediate independent review of CDE-002/006/007 (2 High, 5 Medium, 3 Low) | Reviewer found refund-vs-reschedule race, reconciler releasing ASSIGNMENT_FAILED holds, unfenced lease, starvation, confirm-vs-expiry race | High | Med | AVAILABLE |
+| CDE-010 | Remediate independent review of CDE-002/006/007 (2 High, 5 Medium, 3 Low) | Reviewer found refund-vs-reschedule race, reconciler releasing ASSIGNMENT_FAILED holds, unfenced lease, starvation, confirm-vs-expiry race | High | Med | COMPLETED (#1 is Antigravity's: finding 19) |
 | CDE-005 | Quote engine pass coverage for mixed carts | One pass makes the whole cart free (`quotes.ts`) | Med (revenue) | Policy | BLOCKED (owner decision) |
 
 ## Completed Tasks
 | ID | Description | Commit | Verification | Reviewer | Limitations |
 |---|---|---|---|---|---|
+| CDE-010 | Review remediation, by review finding number:<br>• #2: refund compare-and-sets the booking before the gateway; reschedule refuses while a refund is in flight<br>• #3: fenced reschedule lease (token, renew before the booking update, sweeper takeover)<br>• #4: sweeper rotation (`lastSweptAt`)<br>• #5: holds judged against the booking's current time (settlement and lapse detector)<br>• #6: HELD → CONFIRMED is serialised through the worker-day ledger, and a late confirm on a re-sold window is reverted<br>• #7: rollback releases only its own hold<br>• #8: re-claim confirms the hold at the target time and releases stale ones first<br>• #9: escalation notice retried; refund retry allowed from REFUND_PENDING after a failure<br>• #10: persistent lapse cursor | (this session) | 7/7 red on `2887b19`, green; related suites 54/54 ×3; full backend 954/954 (incl. Antigravity chaos 13/13) | independent reviewer (findings) + self | #1 needs `lifecycle-reconciliation.ts` (Antigravity) |
 | CDE-008 | Buffer investigation: 4 inconsistent rules traced; double count has no capacity effect on sold windows; adjacent windows exclude each other under any buffer; extensions can overrun held jobs; `maxDailyBookings` unenforced | (this session) | `buffer-semantics` S1–S8 characterisation | self | behaviour unchanged by decision |
 | CDE-007 | Paid-booking recovery: durable case, ASSIGNMENT_FAILED reuse, honest notice, genuinely-available options, gated all-or-nothing reschedule, existing refund route, retry, crash recovery, lapse detection, deadline escalation, admin queue | (this session) | 16/16 + red on `b4e2b72`; full 926/926; mobile 438/438 | self; independent review pending | admin console panel not built (API only); confirmation copy handoff |
 | CDE-006 | Hold lasts payment window + 5 min grace; settlement confirms, or re-claims via ledger CAS (same worker preferred); lost window flagged `SLOT_LOST` for triage, never double-booked, never auto-refunded | (this commit) | 5/5 red→green; full 891/891 | self; independent review pending | `reconcileConfirmedBookingSlotHolds` (Antigravity) still uses plain confirm, see finding 9 |
@@ -114,3 +115,7 @@ The CDE-002 independent review could not run: the reviewer agent was rate-limite
     - Mid-reschedule, it releases the new hold.
     - Afterwards, the old seat is released twice.
     - Fix: do not release holds or seats for ASSIGNMENT_FAILED bookings, or at least not while a fulfilment case is active. Claude will not edit this file; Antigravity has it in flight.
+20. **Independent review of CDE-002/006/007 (2026-11-22).** 10 findings.
+    - Fixed in CDE-010: #2–#10.
+    - #1 remains as finding 19 (Antigravity, still present after `b2f681d`).
+    - Coordination: Claude messaged peer session `zoassist-main-90`. It is not the owner, and is relaying findings 11, 18 and 19 to the user for routing to Antigravity.

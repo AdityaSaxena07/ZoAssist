@@ -65,6 +65,10 @@ const fulfilmentExceptionSchema = new Schema(
     escalatedAt: { type: Date, default: null },
     escalationNotifiedAt: { type: Date, default: null },
     lockedUntil: { type: Date, default: null },
+    /** Fencing token of whoever holds the reschedule lease (request or sweeper takeover). */
+    leaseToken: { type: String, default: null },
+    /** Sweeper rotation: least recently swept first, so no case starves behind old escalations. */
+    lastSweptAt: { type: Date, default: null },
     pendingReschedule: { type: pendingRescheduleSchema, default: null },
     resolution: { type: String, enum: FULFILMENT_RESOLUTIONS, default: null },
     resolvedAt: { type: Date, default: null },
