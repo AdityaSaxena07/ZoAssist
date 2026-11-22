@@ -576,4 +576,87 @@ describe("TSK-BOOKING-SLOT-HOLD: Scheduled Booking Slot Reservation & Overbookin
     expect(booking).toBeTruthy();
     expect(booking?.status).toBe("PENDING_PAYMENT");
   });
+
+  it("7. high-concurrency race: 8 concurrent requests with the same body idempotency key create exactly 1 booking and consume exactly 1 catalogue seat (CHK-02 compensation)", async () => {
+    const raceSlot = await AvailabilitySlot.create({
+      date: FUTURE_DATE,
+      windowStart: "14:00",
+      windowEnd: "16:00",
+      serviceAreaId: TEST_AREA,
+      capacity: 30,
+      bookedCount: 0,
+      isActive: true,
+    });
+
+    const quote = makeQuote(CUST_1_UID, "q-race-chk02-01");
+    const raceKey = `chk_race_chk02_${Date.now()}`;
+
+    const payload = {
+      serviceAreaId: TEST_AREA,
+      availabilitySlotId: raceSlot._id.toString(),
+      scheduledDate: FUTURE_DATE,
+      isInstant: false,
+      bookingType: "SCHEDULED",
+      idempotencyKey: raceKey,
+      items: [
+        {
+          serviceId: "cleaning",
+          serviceName: "House Cleaning",
+          taskOptionId: "opt-1",
+          taskOptionName: "Standard",
+          qty: 1,
+          unitPaise: 49900,
+          totalPaise: 49900,
+        },
+      ],
+      address: {
+        label: "Home",
+        flatOrHouse: "101",
+        locality: "Sector 1",
+        city: "Noida",
+        state: "Uttar Pradesh",
+        pinCode: "201310",
+        latitude: 28.5,
+        longitude: 77.5,
+      },
+      quoteId: quote.quoteId,
+      quoteToken: quote.quoteToken,
+      quoteExpiresAt: quote.quoteExpiresAt,
+      subtotalPaise: quote.subtotalPaise,
+      discountPaise: 0,
+      serviceFeePaise: 0,
+      totalPaise: quote.totalPaise,
+    };
+
+    // Dispatch 8 concurrent requests with the same body idempotencyKey and independent headers
+    const results = await Promise.all(
+      Array.from({ length: 8 }, (_, i) =>
+        request(app)
+          .post("/v1/bookings")
+          .set("Authorization", customerToken(CUST_1_UID))
+          .set("x-idempotency-key", `hdr_race_${i}_${Date.now()}`)
+          .send(payload),
+      ),
+    );
+
+    // Exactly 1 winner should return 201, other 7 should return 200 with winner data
+    const statuses = results.map((r) => r.status);
+    expect(statuses.filter((s) => s === 201).length).toBe(1);
+    expect(statuses.filter((s) => s === 200).length).toBe(7);
+
+    // Verify all return the exact same booking ID
+    const winnerId = results.find((r) => r.status === 201)?.body.data.id;
+    expect(winnerId).toBeTruthy();
+    for (const res of results) {
+      expect(res.body.data.id || res.body.data.bookingId).toBe(winnerId);
+    }
+
+    // Exactly 1 Booking document created in MongoDB
+    const bookingCount = await Booking.countDocuments({ customerUid: CUST_1_UID, idempotencyKey: raceKey });
+    expect(bookingCount).toBe(1);
+
+    // CHK-02 CRITICAL INVARIANT: The AvailabilitySlot MUST have bookedCount === 1, NOT 2 or 8!
+    const slotAfterRace = await AvailabilitySlot.findById(raceSlot._id).lean();
+    expect(slotAfterRace?.bookedCount).toBe(1);
+  });
 });

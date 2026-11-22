@@ -370,6 +370,12 @@ async function request<T>(
             continue;
           }
 
+          offlineManager.reportRequestOutcome(false, apiError, {
+            status: response.status,
+            path,
+            code: body?.code,
+          });
+
           throw apiError;
         }
 
@@ -386,7 +392,9 @@ async function request<T>(
         const isAbort = err?.name === "AbortError";
         const isNetworkErr = err instanceof TypeError && err.message?.toLowerCase().includes("network");
 
-        offlineManager.reportRequestOutcome(false, err);
+        if (!(err instanceof ApiError)) {
+          offlineManager.reportRequestOutcome(false, err, { path });
+        }
 
         const normalizedError = isAbort
           ? new ApiError("Network request timed out. Server is unreachable.", 408, "TIMEOUT")
@@ -423,6 +431,24 @@ offlineManager.registerDefaultExecutor(async (action) => {
     idempotencyKey: action.idempotencyKey,
     skipRetry: true,
   });
+});
+
+// Register health probe to ping /health endpoint with a 3.5s timeout for fast reachability checks
+offlineManager.registerHealthProbe(async () => {
+  try {
+    const baseUrl = getBaseUrl();
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3500);
+    const res = await fetch(`${baseUrl}/health`, {
+      method: "GET",
+      signal: controller.signal,
+      headers: { "Cache-Control": "no-cache" },
+    });
+    clearTimeout(timer);
+    return res.ok;
+  } catch {
+    return false;
+  }
 });
 
 // ─── Typed API methods ────────────────────────────────────────────────────────
@@ -528,47 +554,9 @@ export const catalogueApi = {
 
 export const availabilityApi = {
   getSlots: async (serviceAreaId: string, date: string) => {
-    try {
-      return await api.get<{ data: import("@zoassist/shared").AvailabilitySlot[] }>(
-        `/availability?serviceAreaId=${encodeURIComponent(serviceAreaId)}&date=${date}`,
-      );
-    } catch {
-      // Resilient fallback daylight slots if backend is unreachable so the customer is never stuck
-      return {
-        data: [
-          {
-            id: `slot-morning-${date}`,
-            serviceAreaId,
-            date,
-            windowStart: "09:00",
-            windowEnd: "12:00",
-            capacity: 5,
-            bookedCount: 0,
-            isActive: true,
-          },
-          {
-            id: `slot-afternoon-${date}`,
-            serviceAreaId,
-            date,
-            windowStart: "12:00",
-            windowEnd: "15:00",
-            capacity: 5,
-            bookedCount: 0,
-            isActive: true,
-          },
-          {
-            id: `slot-evening-${date}`,
-            serviceAreaId,
-            date,
-            windowStart: "15:00",
-            windowEnd: "18:00",
-            capacity: 5,
-            bookedCount: 0,
-            isActive: true,
-          },
-        ] as import("@zoassist/shared").AvailabilitySlot[],
-      };
-    }
+    return api.get<{ data: import("@zoassist/shared").AvailabilitySlot[] }>(
+      `/availability?serviceAreaId=${encodeURIComponent(serviceAreaId)}&date=${date}`,
+    );
   },
   getWorkerSlots: async (
     serviceAreaId: string,

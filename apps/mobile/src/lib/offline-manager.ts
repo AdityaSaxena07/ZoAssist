@@ -1,15 +1,17 @@
 /**
  * ZoAssist Customer App Offline Action Queue & Network Handover Resilience Engine
- * Task: TSK-MOB-OFFLINE-001
+ * Task: TSK-MOB-OFFLINE-001 & TSK-OFFLINE-STATE-001
  *
  * Implements:
- * 1. Network connectivity state machine (ONLINE, OFFLINE, RECONNECTING) with Web & Native listeners.
- * 2. Operation classification (SAFE_READ, RETRYABLE_MUTATION, REQUIRES_REVALIDATION, CRITICAL_NON_RETRYABLE).
- * 3. Exponential backoff retry engine with randomized jitter (0.8x - 1.2x).
- * 4. Fail-closed financial safety: payments, refunds, and dual-OTP check-ins are NEVER queued offline.
- * 5. Persistent FIFO action queue via AsyncStorage with auto-rehydration on app restart.
- * 6. In-flight request deduplication to prevent double-tap mutations during network latency.
- * 7. Terminal dead-letter isolation for permanently failed actions.
+ * 1. Network connectivity state machine (ONLINE, OFFLINE, INTERNET_UNAVAILABLE, BACKEND_UNAVAILABLE, DEGRADED, RECONNECTING).
+ * 2. Distinguishes client 4xx / payment gateway 503 errors from genuine transport / network outages.
+ * 3. Operation classification (SAFE_READ, RETRYABLE_MUTATION, REQUIRES_REVALIDATION, CRITICAL_NON_RETRYABLE).
+ * 4. Exponential backoff retry engine with randomized jitter (0.8x - 1.2x).
+ * 5. Fail-closed financial safety: payments, refunds, and dual-OTP check-ins are NEVER queued offline.
+ * 6. Persistent FIFO action queue via AsyncStorage with auto-rehydration on app restart.
+ * 7. In-flight request deduplication to prevent double-tap mutations during network latency.
+ * 8. Decoupled health probe for fast backend reachability checks (/v1/health).
+ * 9. Immediate restoration of ONLINE status upon any successful server response.
  */
 
 import AsyncStorage from "@react-native-async-storage/async-storage";
@@ -46,6 +48,7 @@ export interface QueuedAction {
 export interface NetworkState {
   status: NetworkStatus;
   isOnline: boolean;
+  isBackendReachable: boolean;
   lastChangedAt: number;
   pendingQueueCount: number;
 }
@@ -70,6 +73,10 @@ export class OfflineManager {
   private authExpirationCallback: (() => void) | null = null;
   private defaultExecutor: ((action: QueuedAction) => Promise<any>) | null = null;
   private consecutiveFailures: number = 0;
+  private consecutiveBackendErrors: number = 0;
+  private isBackendHealthy: boolean = true;
+  private healthProbe: (() => Promise<boolean>) | null = null;
+  private isProbing: boolean = false;
   private initPromise: Promise<any> | null = null;
 
   constructor() {
@@ -95,6 +102,14 @@ export class OfflineManager {
     }
   }
 
+  public checkDeviceOnlineStatus(): boolean {
+    const nav = typeof globalThis !== "undefined" ? (globalThis as any).navigator : undefined;
+    if (nav && typeof nav.onLine === "boolean") {
+      return nav.onLine;
+    }
+    return true;
+  }
+
   public setNetworkStatus(newStatus: NetworkStatus): void {
     const prevStatus = this.status;
     if (prevStatus === newStatus) return;
@@ -116,9 +131,13 @@ export class OfflineManager {
       this.lastChangedAt = Date.now();
       this.notifyListeners();
 
-      setTimeout(() => {
-        this.setNetworkStatus("ONLINE");
-      }, 500);
+      if (this.healthProbe) {
+        void this.checkBackendReachability();
+      } else {
+        setTimeout(() => {
+          this.setNetworkStatus("ONLINE");
+        }, 500);
+      }
     } else {
       this.setNetworkStatus("OFFLINE");
     }
@@ -128,6 +147,7 @@ export class OfflineManager {
     return {
       status: this.status,
       isOnline: this.isOnline(),
+      isBackendReachable: this.isBackendReachable(),
       lastChangedAt: this.lastChangedAt,
       pendingQueueCount: this.queue.length,
     };
@@ -137,18 +157,111 @@ export class OfflineManager {
     return this.status === "ONLINE" || this.status === "DEGRADED";
   }
 
-  public reportRequestOutcome(success: boolean, error?: any): void {
+  public isBackendReachable(): boolean {
+    return this.status === "ONLINE" || this.status === "DEGRADED";
+  }
+
+  public registerHealthProbe(probe: () => Promise<boolean>): void {
+    this.healthProbe = probe;
+  }
+
+  public async checkBackendReachability(): Promise<boolean> {
+    if (this.isProbing) return this.isBackendHealthy;
+    this.isProbing = true;
+    try {
+      if (this.healthProbe) {
+        const healthy = await this.healthProbe();
+        this.isBackendHealthy = healthy;
+        if (healthy) {
+          this.consecutiveFailures = 0;
+          this.consecutiveBackendErrors = 0;
+          this.setNetworkStatus("ONLINE");
+          return true;
+        } else {
+          const isDeviceOnline = this.checkDeviceOnlineStatus();
+          if (!isDeviceOnline) {
+            this.setNetworkStatus("INTERNET_UNAVAILABLE");
+          } else {
+            this.setNetworkStatus("BACKEND_UNAVAILABLE");
+          }
+          return false;
+        }
+      }
+      return this.isBackendHealthy;
+    } catch {
+      this.isBackendHealthy = false;
+      const isDeviceOnline = this.checkDeviceOnlineStatus();
+      if (!isDeviceOnline) {
+        this.setNetworkStatus("INTERNET_UNAVAILABLE");
+      } else {
+        this.setNetworkStatus("BACKEND_UNAVAILABLE");
+      }
+      return false;
+    } finally {
+      this.isProbing = false;
+    }
+  }
+
+  public reportRequestOutcome(
+    success: boolean,
+    error?: any,
+    context?: { status?: number; path?: string; code?: string },
+  ): void {
     if (success) {
       this.consecutiveFailures = 0;
-      if (this.status === "DEGRADED" || this.status === "RECONNECTING") {
+      this.consecutiveBackendErrors = 0;
+      this.isBackendHealthy = true;
+      if (this.status !== "ONLINE") {
         this.setNetworkStatus("ONLINE");
       }
       return;
     }
 
+    const httpStatus = context?.status ?? error?.status;
+    const errorCode = context?.code ?? error?.code;
+    const path = context?.path ?? "";
+    const errorMessage = String(error?.message || "").toLowerCase();
+
+    // 1. Client HTTP responses (4xx) prove that the backend server is reachable and responsive.
+    // They must NEVER increment connectivity failure counters or trigger offline mode.
+    if (typeof httpStatus === "number" && httpStatus >= 400 && httpStatus < 500) {
+      this.consecutiveFailures = 0;
+      this.consecutiveBackendErrors = 0;
+      this.isBackendHealthy = true;
+      // If we were previously marked as BACKEND_UNAVAILABLE or RECONNECTING, receiving a 4xx confirms connectivity restoration!
+      if (this.status === "BACKEND_UNAVAILABLE" || this.status === "RECONNECTING") {
+        this.setNetworkStatus("ONLINE");
+      }
+      return;
+    }
+
+    // 2. Gateway / mock payment provider configuration 503 errors
+    // E.g. unconfigured Razorpay keys in local development / test mode
+    if (
+      httpStatus === 503 &&
+      (errorCode === "PAYMENT_GATEWAY_UNAVAILABLE" ||
+        errorMessage.includes("razorpay") ||
+        errorMessage.includes("mock") ||
+        path.includes("/payments"))
+    ) {
+      // Payment gateway configuration failure is an application-level status, not transport loss
+      return;
+    }
+
+    // 3. Genuine transport drops, timeouts, DNS/socket failures, and 5xx backend server errors
+    const isDeviceOnline = this.checkDeviceOnlineStatus();
+    if (!isDeviceOnline) {
+      this.consecutiveFailures += 1;
+      this.setNetworkStatus("INTERNET_UNAVAILABLE");
+      return;
+    }
+
     this.consecutiveFailures += 1;
-    if (this.consecutiveFailures >= 5) {
-      this.setNetworkStatus("OFFLINE");
+    this.consecutiveBackendErrors += 1;
+
+    if (this.consecutiveBackendErrors >= 3 || this.consecutiveFailures >= 5) {
+      this.isBackendHealthy = false;
+      this.setNetworkStatus("BACKEND_UNAVAILABLE");
     } else if (this.consecutiveFailures >= 2 && this.status === "ONLINE") {
       this.setNetworkStatus("DEGRADED");
     }

@@ -1,10 +1,11 @@
 import { useMemo, useState, useEffect, useRef } from "react";
-import { ActivityIndicator, ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { ActivityIndicator, Alert, ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { useQuery } from "@tanstack/react-query";
 import { isInsideBoundingBox } from "@zoassist/shared";
 import { availabilityApi, serviceAreaApi } from "@/lib/api";
+import { offlineManager } from "@/lib/offline-manager";
 import { usePublicConfig } from "@/lib/public-config";
 import { useCartStore, useCheckoutStore, useLocationStore } from "@/store";
 import { BRAND, ErrorNotice, INK, LINE, MUTED, PrimaryButton, Screen, triggerHaptic } from "@/ui";
@@ -206,6 +207,25 @@ export default function CheckoutScheduleScreen() {
   }, [instantBookingEnabled, bookingMode]);
   const slots = data?.data ?? [];
 
+  // Connectivity tracking for truthful cached availability warnings
+  const [networkState, setNetworkState] = useState(() => offlineManager.getNetworkState());
+  const refetchRef = useRef(refetch);
+  refetchRef.current = refetch;
+
+  useEffect(() => {
+    return offlineManager.subscribe((state) => {
+      setNetworkState((prev) => {
+        if (prev.status === state.status && prev.isOnline === state.isOnline) {
+          return prev;
+        }
+        if (state.isOnline && !prev.isOnline) {
+          void refetchRef.current();
+        }
+        return state;
+      });
+    });
+  }, []);
+
   if (cartItems.length === 0) {
     return (
       <Screen title="Schedule Service">
@@ -235,6 +255,19 @@ export default function CheckoutScheduleScreen() {
     router.push("/checkout/review");
   };
 
+  const handleOfflineButtonPress = async () => {
+    const reachable = await offlineManager.checkBackendReachability();
+    if (!reachable) {
+      Alert.alert(
+        "Offline Mode",
+        "Cannot proceed with cached slots while offline. Please check your internet connection or server reachability.",
+        [{ text: "OK" }],
+      );
+    } else {
+      void refetch();
+    }
+  };
+
   return (
     <Screen
       title={isMonthly ? "Monthly Service Schedule" : "Choose a time slot"}
@@ -257,10 +290,18 @@ export default function CheckoutScheduleScreen() {
                 ? "Unsupported Location — Change Address"
                 : isMonthly
                 ? "Review Monthly Plan"
+                : !networkState.isOnline
+                ? "Connect to verify availability"
                 : "Review order"
             }
-            onPress={isAddressUnserviceable ? () => router.push("/location") : handleProceedToReview}
-            disabled={!isAddressUnserviceable && !slot}
+            onPress={
+              isAddressUnserviceable
+                ? () => router.push("/location")
+                : !networkState.isOnline
+                ? handleOfflineButtonPress
+                : handleProceedToReview
+            }
+            disabled={!isAddressUnserviceable && (!slot || (!networkState.isOnline && slots.length === 0))}
           />
         </View>
       }
@@ -603,6 +644,15 @@ export default function CheckoutScheduleScreen() {
               <Text style={styles.slotsHeading} accessibilityRole="header">
                 Available slots · {formatBookingSchedule(date)}
               </Text>
+
+              {!networkState.isOnline && slots.length > 0 && (
+                <View style={styles.cachedAvailabilityBanner} testID="cached-availability-banner">
+                  <Ionicons name="cloud-offline-outline" size={16} color="#D97706" />
+                  <Text style={styles.cachedAvailabilityText}>
+                    Viewing cached availability · Reconnect to verify live specialist openings before checkout.
+                  </Text>
+                </View>
+              )}
 
               {isLoading ? (
                 <ActivityIndicator color={BRAND} style={{ marginTop: 32 }} accessibilityLabel="Loading time slots" />
@@ -1033,5 +1083,25 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_700Bold",
     color: BRAND,
     textDecorationLine: "underline",
+  },
+  cachedAvailabilityBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    backgroundColor: "#FEF3C7", // Amber 100
+    borderColor: "#F59E0B", // Amber 500
+    borderWidth: 1,
+    borderRadius: 8,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    marginHorizontal: 16,
+    marginBottom: 12,
+  },
+  cachedAvailabilityText: {
+    flex: 1,
+    fontSize: 12,
+    fontFamily: "Inter_500Medium",
+    color: "#92400E", // Amber 800
+    lineHeight: 16,
   },
 });

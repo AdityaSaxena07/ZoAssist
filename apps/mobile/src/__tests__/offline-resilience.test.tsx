@@ -529,4 +529,148 @@ describe("TSK-MOB-OFFLINE-001: Customer App Offline Action Queue & Network Resil
       expect(queue[0]?.body).toEqual({ displayName: "Offline Queued User" });
     });
   });
+
+  describe("8. Connectivity State Semantics, Truthful Error Isolation & Health Probes (TSK-OFFLINE-STATE-001)", () => {
+    it("does not increment failure counters or mark app offline on 4xx client errors", () => {
+      expect(manager.isOnline()).toBe(true);
+
+      // Report repeated 401, 404, 422 errors
+      manager.reportRequestOutcome(false, new ApiError("Guest session", 401, "UNAUTHORIZED"), { status: 401 });
+      manager.reportRequestOutcome(false, new ApiError("Cart not found", 404, "NOT_FOUND"), { status: 404 });
+      manager.reportRequestOutcome(false, new ApiError("Validation error", 422, "INVALID"), { status: 422 });
+      manager.reportRequestOutcome(false, new ApiError("Bad request", 400, "BAD_REQUEST"), { status: 400 });
+      manager.reportRequestOutcome(false, new ApiError("Rate limit", 429, "TOO_MANY_REQUESTS"), { status: 429 });
+
+      expect(manager.isOnline()).toBe(true);
+      expect(manager.getNetworkState().status).toBe("ONLINE");
+    });
+
+    it("does not mark app offline on mock payment gateway 503 error", () => {
+      expect(manager.isOnline()).toBe(true);
+
+      manager.reportRequestOutcome(
+        false,
+        new ApiError("Razorpay test gateway unavailable", 503, "PAYMENT_GATEWAY_UNAVAILABLE"),
+        { status: 503, path: "/payments/orders", code: "PAYMENT_GATEWAY_UNAVAILABLE" },
+      );
+
+      expect(manager.isOnline()).toBe(true);
+      expect(manager.getNetworkState().status).toBe("ONLINE");
+    });
+
+    it("immediately restores ONLINE status from any offline state on successful request", () => {
+      const offlineStates: Array<"OFFLINE" | "INTERNET_UNAVAILABLE" | "BACKEND_UNAVAILABLE" | "DEGRADED" | "RECONNECTING"> = [
+        "OFFLINE",
+        "INTERNET_UNAVAILABLE",
+        "BACKEND_UNAVAILABLE",
+        "DEGRADED",
+        "RECONNECTING",
+      ];
+
+      for (const st of offlineStates) {
+        manager.setNetworkStatus(st);
+        expect(manager.getNetworkState().status).toBe(st);
+
+        manager.reportRequestOutcome(true);
+
+        expect(manager.getNetworkState().status).toBe("ONLINE");
+        expect(manager.isOnline()).toBe(true);
+      }
+    });
+
+    it("restores ONLINE status when a 4xx response arrives during BACKEND_UNAVAILABLE", () => {
+      manager.setNetworkStatus("BACKEND_UNAVAILABLE");
+      expect(manager.isOnline()).toBe(false);
+
+      // A 404 response proves the backend server is reachable and returned HTTP
+      manager.reportRequestOutcome(false, new ApiError("Not found", 404, "NOT_FOUND"), { status: 404 });
+
+      expect(manager.getNetworkState().status).toBe("ONLINE");
+      expect(manager.isOnline()).toBe(true);
+    });
+
+    it("transitions to INTERNET_UNAVAILABLE when navigator.onLine is false during failure", () => {
+      jest.spyOn(manager, "checkDeviceOnlineStatus").mockReturnValue(false);
+
+      manager.reportRequestOutcome(false, new TypeError("Failed to fetch"));
+
+      expect(manager.getNetworkState().status).toBe("INTERNET_UNAVAILABLE");
+      expect(manager.isOnline()).toBe(false);
+    });
+
+    it("transitions to DEGRADED then BACKEND_UNAVAILABLE on repeated transport errors when device is online", () => {
+      jest.spyOn(manager, "checkDeviceOnlineStatus").mockReturnValue(true);
+
+      // 1st failure: remains online
+      manager.reportRequestOutcome(false, new TypeError("Failed to fetch"));
+      expect(manager.getNetworkState().status).toBe("ONLINE");
+
+      // 2nd failure: DEGRADED
+      manager.reportRequestOutcome(false, new TypeError("Failed to fetch"));
+      expect(manager.getNetworkState().status).toBe("DEGRADED");
+      expect(manager.isOnline()).toBe(true);
+
+      // 3rd failure: BACKEND_UNAVAILABLE
+      manager.reportRequestOutcome(false, new TypeError("Failed to fetch"));
+      expect(manager.getNetworkState().status).toBe("BACKEND_UNAVAILABLE");
+      expect(manager.isOnline()).toBe(false);
+    });
+
+    it("recovers via checkBackendReachability health probe", async () => {
+      manager.setNetworkStatus("BACKEND_UNAVAILABLE");
+      expect(manager.isOnline()).toBe(false);
+
+      let probeCalled = false;
+      manager.registerHealthProbe(async () => {
+        probeCalled = true;
+        return true;
+      });
+
+      const reachable = await manager.checkBackendReachability();
+
+      expect(probeCalled).toBe(true);
+      expect(reachable).toBe(true);
+      expect(manager.getNetworkState().status).toBe("ONLINE");
+      expect(manager.isOnline()).toBe(true);
+    });
+
+    it("renders BACKEND_UNAVAILABLE banner with active Retry button", () => {
+      let testRenderer: any;
+      act(() => {
+        offlineManager.setNetworkStatus("BACKEND_UNAVAILABLE");
+        testRenderer = renderer.create(<OfflineBanner />);
+      });
+
+      const banner = testRenderer.root.findByProps({ testID: "offline-network-banner" });
+      expect(banner).toBeDefined();
+
+      const texts = testRenderer.root.findAllByType("Text" as any).map((t: any) => t.props.children);
+      const joined = JSON.stringify(texts);
+      expect(joined).toContain("Server unreachable · Viewing cached data");
+      expect(joined).toContain("Retry");
+
+      act(() => {
+        testRenderer.unmount();
+      });
+    });
+
+    it("renders INTERNET_UNAVAILABLE banner without retry button", () => {
+      let testRenderer: any;
+      act(() => {
+        offlineManager.setNetworkStatus("INTERNET_UNAVAILABLE");
+        testRenderer = renderer.create(<OfflineBanner />);
+      });
+
+      const banner = testRenderer.root.findByProps({ testID: "offline-network-banner" });
+      expect(banner).toBeDefined();
+
+      const texts = testRenderer.root.findAllByType("Text" as any).map((t: any) => t.props.children);
+      const joined = JSON.stringify(texts);
+      expect(joined).toContain("Offline mode · Viewing cached data");
+
+      act(() => {
+        testRenderer.unmount();
+      });
+    });
+  });
 });

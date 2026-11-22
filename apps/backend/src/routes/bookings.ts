@@ -1146,6 +1146,18 @@ router.post("/", requireAuth, async (req: AuthRequest, res: Response): Promise<v
       });
     }
   } catch (err: any) {
+    if (slotReservation?.reservationId) {
+      await releaseSlotReservation(slotReservation.reservationId, "BOOKING_CREATION_FAILED").catch(() => {});
+    }
+    await releaseAvailabilitySlotCapacity(body.availabilitySlotId);
+    if (body.appliedUserPassId && redeemedUserPass) {
+      await UserPass.findByIdAndUpdate(redeemedUserPass._id, {
+        $inc: { remainingVisits: 1 },
+        $pull: { history: { bookingId } },
+        $set: { status: "ACTIVE" },
+      }).catch(() => {});
+    }
+
     if (err?.code === 11000 && idempotencyKey) {
       const winner = await Booking.findOne({ idempotencyKey, customerUid: req.user!.uid }).lean();
       if (winner) {
@@ -1160,17 +1172,6 @@ router.post("/", requireAuth, async (req: AuthRequest, res: Response): Promise<v
         });
         return;
       }
-    }
-    if (slotReservation?.reservationId) {
-      await releaseSlotReservation(slotReservation.reservationId, "BOOKING_CREATION_FAILED").catch(() => {});
-    }
-    await releaseAvailabilitySlotCapacity(body.availabilitySlotId);
-    if (body.appliedUserPassId && redeemedUserPass) {
-      await UserPass.findByIdAndUpdate(redeemedUserPass._id, {
-        $inc: { remainingVisits: 1 },
-        $pull: { history: { bookingId } },
-        $set: { status: "ACTIVE" },
-      }).catch(() => {});
     }
     throw err;
   }

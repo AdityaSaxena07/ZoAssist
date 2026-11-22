@@ -1,9 +1,11 @@
 /**
  * ZoAssist Accessible Network Status Banner
- * Task: TSK-MOB-OFFLINE-001
+ * Task: TSK-MOB-OFFLINE-001 & TSK-OFFLINE-STATE-001
  *
  * Provides non-intrusive, accessible visual indicators for:
  * - OFFLINE (Viewing cached data, pending queue sync notifications)
+ * - INTERNET_UNAVAILABLE (No device internet / Wi-Fi)
+ * - BACKEND_UNAVAILABLE (Server unreachable, with manual Retry action)
  * - DEGRADED (Slow connection, retrying with backoff)
  * - RECONNECTING (In-flight network handshake)
  * - ONLINE restoration feedback (auto-fades after 2.5s)
@@ -17,6 +19,7 @@ import {
   Text,
   View,
   ActivityIndicator,
+  TouchableOpacity,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { offlineManager, type NetworkState } from "../lib/offline-manager";
@@ -118,7 +121,55 @@ export function OfflineBanner() {
     );
   }
 
-  // 4. Offline State
+  // 4. Backend Unavailable State (Server down/5xx or gateway timeout)
+  if (status === "BACKEND_UNAVAILABLE") {
+    return (
+      <View
+        style={[styles.bannerContainer, styles.backendUnavailableBanner]}
+        accessibilityRole="alert"
+        accessibilityLiveRegion="polite"
+        accessibilityLabel="Server temporarily unreachable. Retrying with cached data."
+        testID="offline-network-banner"
+      >
+        <Ionicons name="cloud-offline-outline" size={16} color="#FBBF24" />
+        <Text style={styles.backendUnavailableText} numberOfLines={1}>
+          Server unreachable · Viewing cached data
+        </Text>
+        <TouchableOpacity
+          onPress={() => void offlineManager.checkBackendReachability()}
+          accessibilityRole="button"
+          accessibilityLabel="Retry connecting to server"
+          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+          style={styles.retryButton}
+        >
+          <Text style={styles.retryButtonText}>Retry</Text>
+        </TouchableOpacity>
+      </View>
+    );
+  }
+
+  // 5. Internet Unavailable State
+  if (status === "INTERNET_UNAVAILABLE") {
+    return (
+      <View
+        style={[styles.bannerContainer, styles.offlineBanner]}
+        accessibilityRole="alert"
+        accessibilityLiveRegion="polite"
+        accessibilityLabel={`No internet connection. Showing cached information. ${
+          pendingQueueCount > 0 ? `${pendingQueueCount} pending changes will sync when connected.` : ""
+        }`}
+        testID="offline-network-banner"
+      >
+        <Ionicons name="cloud-offline-outline" size={16} color="#F59E0B" />
+        <Text style={styles.offlineText} numberOfLines={1}>
+          Offline mode · Viewing cached data
+          {pendingQueueCount > 0 ? ` (${pendingQueueCount} pending sync)` : ""}
+        </Text>
+      </View>
+    );
+  }
+
+  // 6. Generic Offline State
   return (
     <View
       style={[styles.bannerContainer, styles.offlineBanner]}
@@ -157,6 +208,29 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontFamily: FONTS.medium,
     color: "#F8FAFC", // White/Slate-50 (Contrast ratio > 14:1)
+  },
+  backendUnavailableBanner: {
+    backgroundColor: "#1E293B", // Slate 800
+    borderBottomWidth: 1,
+    borderBottomColor: "#475569",
+    gap: 8,
+  },
+  backendUnavailableText: {
+    fontSize: 12,
+    fontFamily: FONTS.medium,
+    color: "#F8FAFC",
+  },
+  retryButton: {
+    backgroundColor: "#334155",
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 4,
+    marginLeft: 4,
+  },
+  retryButtonText: {
+    fontSize: 11,
+    fontFamily: FONTS.semiBold,
+    color: "#38BDF8", // Sky 400
   },
   reconnectingBanner: {
     backgroundColor: "#0D9488", // Teal 600

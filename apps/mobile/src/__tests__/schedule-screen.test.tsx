@@ -70,11 +70,20 @@ function isoInDays(offset: number): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
+let activeTree: renderer.ReactTestRenderer | null = null;
+
 function render() {
+  if (activeTree) {
+    try {
+      activeTree.unmount();
+    } catch {}
+    activeTree = null;
+  }
   let tree!: renderer.ReactTestRenderer;
   act(() => {
     tree = renderer.create(<CheckoutScheduleScreen />);
   });
+  activeTree = tree;
   return tree;
 }
 
@@ -91,6 +100,15 @@ function press(tree: renderer.ReactTestRenderer, testID: string) {
 }
 
 describe("Checkout schedule screen", () => {
+  afterEach(() => {
+    if (activeTree) {
+      try {
+        activeTree.unmount();
+      } catch {}
+      activeTree = null;
+    }
+  });
+
   beforeEach(() => {
     mockSetSlot.mockClear();
     mockCheckout.slot = null;
@@ -147,5 +165,35 @@ describe("Checkout schedule screen", () => {
     const tree = render();
     press(tree, `schedule-day-${isoInDays(3)}`);
     expect(mockSetSlot).toHaveBeenCalledWith(null);
+  });
+
+  it("displays cached availability warning and changes button to 'Connect to verify availability' when offline", () => {
+    const { offlineManager } = require("@/lib/offline-manager");
+    act(() => {
+      offlineManager.setNetworkStatus("OFFLINE");
+    });
+
+    const tree = render();
+    const t = texts(tree);
+
+    expect(t.some((x: string) => x.includes("Viewing cached availability"))).toBe(true);
+    expect(t).toContain("Connect to verify availability");
+
+    act(() => {
+      offlineManager.setNetworkStatus("ONLINE");
+    });
+  });
+
+  it("does not show cached availability warning and shows 'Review order' when online", () => {
+    const { offlineManager } = require("@/lib/offline-manager");
+    act(() => {
+      offlineManager.setNetworkStatus("ONLINE");
+    });
+
+    const tree = render();
+    const t = texts(tree);
+
+    expect(t.some((x: string) => x.includes("Viewing cached availability"))).toBe(false);
+    expect(t).toContain("Review order");
   });
 });
