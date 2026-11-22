@@ -66,8 +66,9 @@ const lifecycleRecoveryTaskSchema = new Schema<ILifecycleRecoveryTask>(
 // Compound index for polling eligible pending tasks
 lifecycleRecoveryTaskSchema.index({ status: 1, nextRunAt: 1 });
 
-// Compound index for entity task deduplication
+// Compound index for entity task deduplication and active status checks
 lifecycleRecoveryTaskSchema.index({ entityId: 1, taskType: 1 });
+lifecycleRecoveryTaskSchema.index({ entityId: 1, taskType: 1, status: 1 });
 
 export const LifecycleRecoveryTask: Model<ILifecycleRecoveryTask> =
   (mongoose.models?.LifecycleRecoveryTask as Model<ILifecycleRecoveryTask>) ||

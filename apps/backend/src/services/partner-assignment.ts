@@ -13,6 +13,7 @@ import { restorePassVisitOnce } from "./pass-restoration.js";
 import { createOrUpdateSocietyPass } from "./society-pass.js";
 import { settleCapturedPayment } from "./payment-settlement.js";
 import { reconcileMarketplaceLifecycle } from "./lifecycle-reconciliation.js";
+import { isRazorpayConfigured, fetchRazorpayOrderPayments } from "../lib/razorpay.js";
 
 /**
  * Haversine formula to compute great-circle distance between two coordinates in kilometers.
@@ -637,20 +638,57 @@ export async function sweepExpiredPendingBookings(maxAgeMs?: number): Promise<nu
 
   let sweptCount = 0;
   for (const b of expiredBookings) {
-    // Sentry: If a payment was actually captured or authorized for this booking (e.g. client disconnect
+    // Sentry: If a payment was actually captured for this booking (e.g. client disconnect
     // or delayed webhook), NEVER cancel the booking! Auto-settle and confirm the booking instead.
+    // Note: Do NOT auto-settle on AUTHORIZED — authorization is not captured money and will expire
+    // unless captured on the gateway.
     const capturedPayment = await Payment.findOne({
       bookingId: b.bookingId,
-      status: { $in: ["CAPTURED", "AUTHORIZED"] },
+      status: "CAPTURED",
     }).lean();
 
     if (capturedPayment?.providerOrderId && capturedPayment?.providerPaymentId) {
-      await settleCapturedPayment({
+      const settleResult = await settleCapturedPayment({
         providerOrderId: capturedPayment.providerOrderId,
         providerPaymentId: capturedPayment.providerPaymentId,
+        gatewayAmountPaise: capturedPayment.amountPaise,
+        gatewayCurrency: capturedPayment.currency,
         source: "reconcile",
-      }).catch(() => {});
-      continue;
+      }).catch(() => null);
+      if (settleResult?.ok) {
+        continue;
+      }
+    }
+
+    // Gateway verification check: If Razorpay is configured and this booking has a payment record
+    // with providerOrderId, poll the gateway before cancelling to check if payment was captured on Razorpay
+    const orderPayment = await Payment.findOne({
+      bookingId: b.bookingId,
+      providerOrderId: { $ne: null },
+    }).lean();
+
+    if (isRazorpayConfigured() && orderPayment?.providerOrderId) {
+      try {
+        const rzpPayments = await fetchRazorpayOrderPayments(orderPayment.providerOrderId);
+        const capturedItem = rzpPayments?.items?.find((p: any) => p.status === "captured");
+        if (capturedItem) {
+          const settleResult = await settleCapturedPayment({
+            providerOrderId: orderPayment.providerOrderId,
+            providerPaymentId: capturedItem.id,
+            gatewayAmountPaise: capturedItem.amount,
+            gatewayCurrency: capturedItem.currency,
+            method: capturedItem.method,
+            source: "reconcile",
+          });
+          if (settleResult.ok) {
+            continue;
+          }
+        }
+      } catch (err) {
+        // If gateway poll threw an error (network blip, gateway timeout), do NOT cancel
+        // the booking while status is uncertain. Skip this cycle.
+        continue;
+      }
     }
 
     // Compare-and-set: a payment confirmed after the find above must win. Never overwrite a
@@ -737,6 +775,19 @@ export async function reconcileCancelledBookingAssignments(): Promise<number> {
 }
 
 let sweeperInterval: NodeJS.Timeout | null = null;
+let isReconciling = false;
+
+async function triggerReconcileSafely(): Promise<void> {
+  if (isReconciling) return;
+  isReconciling = true;
+  try {
+    await reconcileMarketplaceLifecycle();
+  } catch {
+    // Suppress background cycle error
+  } finally {
+    isReconciling = false;
+  }
+}
 
 /**
  * Starts the persistent background dispatch sweeper daemon.
@@ -748,13 +799,13 @@ export function startAssignmentSweeper(intervalMs = 10000): void {
   sweepExpiredPendingBookings().catch(() => {});
   sweepExpiredHeldSlots().catch(() => {});
   reconcileCancelledBookingAssignments().catch(() => {});
-  reconcileMarketplaceLifecycle().catch(() => {});
+  triggerReconcileSafely().catch(() => {});
   sweeperInterval = setInterval(() => {
     sweepExpiredOffers().catch(() => {});
     sweepExpiredPendingBookings().catch(() => {});
     sweepExpiredHeldSlots().catch(() => {});
     reconcileCancelledBookingAssignments().catch(() => {});
-    reconcileMarketplaceLifecycle().catch(() => {});
+    triggerReconcileSafely().catch(() => {});
   }, intervalMs);
   if (sweeperInterval.unref) {
     sweeperInterval.unref();

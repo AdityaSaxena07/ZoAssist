@@ -1169,31 +1169,30 @@ router.post("/:bookingId/cancel", requireAuth, async (req: AuthRequest, res: Res
     return;
   }
 
-  // Durable recovery outbox journal: Enqueue compensating operations immediately
+  // Durable recovery outbox journal: Persist compensating operations immediately
   // upon atomic cancellation CAS transition so that even if the server crashes mid-flight,
   // background reconciliation guarantees complete cleanup and asset restoration.
-  enqueueRecoveryTask({
-    taskType: "SLOT_RELEASE",
-    entityId: booking.bookingId,
-    payload: { availabilitySlotId: booking.availabilitySlotId },
-  }).catch(() => {});
-
-  if (booking.appliedUserPassId) {
+  await Promise.allSettled([
     enqueueRecoveryTask({
-      taskType: "PASS_RESTORATION",
+      taskType: "SLOT_RELEASE",
       entityId: booking.bookingId,
-    }).catch(() => {});
-  }
-
-  enqueueRecoveryTask({
-    taskType: "SOCIETY_PASS_SYNC",
-    entityId: booking.bookingId,
-  }).catch(() => {});
-
-  enqueueRecoveryTask({
-    taskType: "COUPON_REVERT",
-    entityId: booking.bookingId,
-  }).catch(() => {});
+      payload: { availabilitySlotId: booking.availabilitySlotId },
+    }),
+    booking.appliedUserPassId
+      ? enqueueRecoveryTask({
+          taskType: "PASS_RESTORATION",
+          entityId: booking.bookingId,
+        })
+      : Promise.resolve(),
+    enqueueRecoveryTask({
+      taskType: "SOCIETY_PASS_SYNC",
+      entityId: booking.bookingId,
+    }),
+    enqueueRecoveryTask({
+      taskType: "COUPON_REVERT",
+      entityId: booking.bookingId,
+    }),
+  ]);
 
   // Expire society gate pass if present
   await expireSocietyPass(booking.bookingId);

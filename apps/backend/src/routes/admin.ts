@@ -35,7 +35,11 @@ import { PartnerPayout } from "../models/Payout.js";
 import { UserProfile } from "../models/UserProfile.js";
 import { SafetyIncident } from "../models/SafetyIncident.js";
 import { LifecycleRecoveryTask } from "../models/LifecycleRecoveryTask.js";
-import { reconcileMarketplaceLifecycle } from "../services/lifecycle-reconciliation.js";
+import { reconcileMarketplaceLifecycle, enqueueRecoveryTask } from "../services/lifecycle-reconciliation.js";
+import { releaseSlotReservation } from "../services/worker-slots.js";
+import { expireSocietyPass } from "../services/society-pass.js";
+import { restorePassVisitOnce, releaseAvailabilitySlotCapacity } from "../services/pass-restoration.js";
+import { revertCouponRedemption } from "../services/coupon-engine.js";
 import { autoAssignPartner, getDispatchMetrics, isPaymentSettled } from "../services/partner-assignment.js";
 import {
   SETTINGS_REGISTRY,
@@ -2733,6 +2737,40 @@ router.post("/bookings/:bookingId/status", requireAdminPermission("dispatch:writ
     }
   }
 
+  if (status === "CANCELLED") {
+    // 1. Enqueue durable recovery outbox tasks for crash-resilience
+    await Promise.allSettled([
+      enqueueRecoveryTask({
+        taskType: "SLOT_RELEASE",
+        entityId: bookingId,
+        payload: { availabilitySlotId: (updated as any).availabilitySlotId },
+      }),
+      (updated as any).appliedUserPassId
+        ? enqueueRecoveryTask({
+            taskType: "PASS_RESTORATION",
+            entityId: bookingId,
+          })
+        : Promise.resolve(),
+      enqueueRecoveryTask({
+        taskType: "SOCIETY_PASS_SYNC",
+        entityId: bookingId,
+      }),
+      enqueueRecoveryTask({
+        taskType: "COUPON_REVERT",
+        entityId: bookingId,
+      }),
+    ]);
+
+    // 2. Fast-path execution
+    await releaseSlotReservation(bookingId, "ADMIN_STATUS_CANCELLED").catch(() => {});
+    if ((updated as any).availabilitySlotId) {
+      await releaseAvailabilitySlotCapacity((updated as any).availabilitySlotId).catch(() => {});
+    }
+    await restorePassVisitOnce(bookingId).catch(() => {});
+    await expireSocietyPass(bookingId).catch(() => {});
+    await revertCouponRedemption(bookingId).catch(() => {});
+  }
+
   await AuditLog.create({
     adminUid: req.adminUser?.uid ?? "unknown",
     adminEmail: req.adminUser?.email ?? null,
@@ -2850,8 +2888,33 @@ router.post(
     await connectMongo();
     const taskId = getParam(req, "taskId");
 
+    const existing = await LifecycleRecoveryTask.findOne({ taskId }).lean();
+    if (!existing) {
+      res.status(404).json({
+        error: "Recovery task not found.",
+        code: "RECOVERY_TASK_NOT_FOUND",
+      });
+      return;
+    }
+
+    if (existing.status === "PROCESSING") {
+      res.status(409).json({
+        error: "Task is currently being processed by an active worker.",
+        code: "TASK_CURRENTLY_PROCESSING",
+      });
+      return;
+    }
+
+    if (existing.status === "COMPLETED") {
+      res.status(409).json({
+        error: "Task has already completed successfully and cannot be retried.",
+        code: "TASK_ALREADY_COMPLETED",
+      });
+      return;
+    }
+
     const task = await LifecycleRecoveryTask.findOneAndUpdate(
-      { taskId },
+      { taskId, status: { $in: ["DEAD_LETTER", "PENDING"] } },
       {
         $set: {
           status: "PENDING",
@@ -2859,15 +2922,16 @@ router.post(
           nextRunAt: new Date(),
           lockedAt: null,
           lockedBy: null,
+          lastError: null,
         },
       },
       { returnDocument: "after" },
     ).lean();
 
     if (!task) {
-      res.status(404).json({
-        error: "Recovery task not found.",
-        code: "RECOVERY_TASK_NOT_FOUND",
+      res.status(409).json({
+        error: "Task status changed concurrently. Please reload.",
+        code: "TASK_STATE_CONFLICT",
       });
       return;
     }
@@ -4166,6 +4230,31 @@ router.post(
           bookingId,
           amount: claimed.amountPaise,
         });
+
+        // 1. Enqueue durable recovery outbox tasks for crash-resilience
+        await Promise.allSettled([
+          enqueueRecoveryTask({
+            taskType: "SLOT_RELEASE",
+            entityId: bookingId,
+            payload: { availabilitySlotId: booking.availabilitySlotId },
+          }),
+          enqueueRecoveryTask({
+            taskType: "SOCIETY_PASS_SYNC",
+            entityId: bookingId,
+          }),
+          enqueueRecoveryTask({
+            taskType: "COUPON_REVERT",
+            entityId: bookingId,
+          }),
+        ]);
+
+        // 2. Fast-path compensations
+        await releaseSlotReservation(bookingId, "ADMIN_PAYMENT_REFUNDED").catch(() => {});
+        if (booking.availabilitySlotId) {
+          await releaseAvailabilitySlotCapacity(booking.availabilitySlotId).catch(() => {});
+        }
+        await expireSocietyPass(bookingId).catch(() => {});
+        await revertCouponRedemption(bookingId).catch(() => {});
       }
 
       // The refunded booking no longer has live work: close assignments and free the partner.

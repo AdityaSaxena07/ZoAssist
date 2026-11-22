@@ -29,47 +29,92 @@ export function redactSensitiveData(text: string): string {
 
 /**
  * Idempotently enqueues a lifecycle recovery task in the durable outbox journal.
+ * - If operationId is provided: deterministic taskId REC-${taskType}-${entityId}-${operationId} with atomic upsert.
+ * - If operationId is omitted: checks for an active task (PENDING or PROCESSING) for { entityId, taskType }.
+ *   If an active task exists, reuses it to prevent duplicate execution.
+ *   If only terminal tasks exist (COMPLETED or DEAD_LETTER) or none exist, generates a new unique generation
+ *   taskId so that subsequent legitimate lifecycle compensations are never suppressed.
  */
 export async function enqueueRecoveryTask(params: {
   taskType: RecoveryTaskType;
   entityId: string;
   payload?: Record<string, any>;
   maxAttempts?: number;
+  operationId?: string;
 }): Promise<ILifecycleRecoveryTask> {
-  const { taskType, entityId, payload = {}, maxAttempts = 5 } = params;
-  const taskId = `REC-${taskType}-${entityId}`;
+  const { taskType, entityId, payload = {}, maxAttempts = 5, operationId } = params;
 
-  // Atomic upsert: If an active/completed task already exists for this entity & type, reuse it
-  const task = await LifecycleRecoveryTask.findOneAndUpdate(
-    { taskId },
-    {
-      $setOnInsert: {
-        taskId,
-        taskType,
-        entityId,
-        payload,
-        status: "PENDING",
-        attempts: 0,
-        maxAttempts,
-        nextRunAt: new Date(),
-        lockedAt: null,
-        lockedBy: null,
-        lastError: null,
+  if (operationId) {
+    const taskId = `REC-${taskType}-${entityId}-${operationId}`;
+    const task = await LifecycleRecoveryTask.findOneAndUpdate(
+      { taskId },
+      {
+        $setOnInsert: {
+          taskId,
+          taskType,
+          entityId,
+          payload,
+          status: "PENDING",
+          attempts: 0,
+          maxAttempts,
+          nextRunAt: new Date(),
+          lockedAt: null,
+          lockedBy: null,
+          lastError: null,
+        },
       },
-    },
-    { upsert: true, returnDocument: "after" },
-  );
+      { upsert: true, returnDocument: "after" },
+    );
+    return task!;
+  }
 
-  return task!;
+  // Check if an active (PENDING or PROCESSING) task already exists for this entity & type
+  const existingActive = await LifecycleRecoveryTask.findOne({
+    entityId,
+    taskType,
+    status: { $in: ["PENDING", "PROCESSING"] },
+  });
+
+  if (existingActive) {
+    return existingActive;
+  }
+
+  // No active task: create a new generation task
+  const generation = `${Date.now().toString(36)}-${randomBytes(2).toString("hex")}`;
+  const taskId = `REC-${taskType}-${entityId}-${generation}`;
+
+  try {
+    const task = await LifecycleRecoveryTask.create({
+      taskId,
+      taskType,
+      entityId,
+      payload,
+      status: "PENDING",
+      attempts: 0,
+      maxAttempts,
+      nextRunAt: new Date(),
+      lockedAt: null,
+      lockedBy: null,
+      lastError: null,
+    });
+    return task;
+  } catch (err: any) {
+    // If unique key collided on race, fetch existing
+    const fallback = await LifecycleRecoveryTask.findOne({ taskId });
+    if (fallback) return fallback;
+    throw err;
+  }
 }
 
 /**
  * Reconciles lingering WorkerSlotReservations linked to cancelled/refunded bookings.
  */
-export async function reconcileOrphanedSlotReservations(): Promise<number> {
+export async function reconcileOrphanedSlotReservations(batchSize = 50): Promise<number> {
   const activeReservations = await WorkerSlotReservation.find({
     status: { $in: ["HELD", "CONFIRMED"] },
-  }).lean();
+  })
+    .limit(batchSize)
+    .lean();
 
   if (activeReservations.length === 0) return 0;
 
@@ -112,12 +157,14 @@ export async function reconcileOrphanedSlotReservations(): Promise<number> {
 /**
  * Reconciles cancelled bookings that have an unrestored pass visit credit.
  */
-export async function reconcileUnrestoredPassCredits(): Promise<number> {
+export async function reconcileUnrestoredPassCredits(batchSize = 50): Promise<number> {
   const unRestoredBookings = await Booking.find({
     status: { $in: ["CANCELLED", "REFUNDED"] },
     appliedUserPassId: { $ne: null },
     isPassRestored: { $ne: true },
-  }).lean();
+  })
+    .limit(batchSize)
+    .lean();
 
   let restoredCount = 0;
   for (const b of unRestoredBookings) {
@@ -133,10 +180,13 @@ export async function reconcileUnrestoredPassCredits(): Promise<number> {
 /**
  * Reconciles society visitor passes that remain active on cancelled/refunded bookings.
  */
-export async function reconcileStaleSocietyPasses(): Promise<number> {
+export async function reconcileStaleSocietyPasses(batchSize = 500): Promise<number> {
   const activePasses = await SocietyPass.find({
     status: { $in: ["PRE_APPROVED", "GATE_CLEARED"] },
-  }).lean();
+  })
+    .sort({ updatedAt: -1 })
+    .limit(batchSize)
+    .lean();
 
   if (activePasses.length === 0) return 0;
 
@@ -165,9 +215,25 @@ export async function reconcileStaleSocietyPasses(): Promise<number> {
 
 /**
  * Reconciles confirmed bookings whose WorkerSlotReservation is erroneously stuck in HELD status.
+ * Inverts query to scan HELD reservations first instead of scanning all historical confirmed bookings.
  */
-export async function reconcileConfirmedBookingSlotHolds(): Promise<number> {
+export async function reconcileConfirmedBookingSlotHolds(batchSize = 50): Promise<number> {
+  const heldReservations = await WorkerSlotReservation.find({
+    status: "HELD",
+  })
+    .limit(batchSize)
+    .lean();
+
+  if (heldReservations.length === 0) return 0;
+
+  const bookingIds = heldReservations
+    .map((r) => r.bookingId)
+    .filter((id): id is string => Boolean(id));
+
+  if (bookingIds.length === 0) return 0;
+
   const confirmedBookings = await Booking.find({
+    bookingId: { $in: bookingIds },
     status: { $in: ["CONFIRMED", "PARTNER_ASSIGNED"] },
   })
     .select("bookingId")
@@ -175,18 +241,14 @@ export async function reconcileConfirmedBookingSlotHolds(): Promise<number> {
 
   if (confirmedBookings.length === 0) return 0;
 
-  const bookingIds = confirmedBookings.map((b) => b.bookingId);
-  const heldReservations = await WorkerSlotReservation.find({
-    bookingId: { $in: bookingIds },
-    status: "HELD",
-  }).lean();
-
+  const confirmedBookingIds = new Set(confirmedBookings.map((b) => b.bookingId));
   let confirmedCount = 0;
   for (const res of heldReservations) {
-    if (!res.bookingId) continue;
-    const result = await confirmSlotReservation(res.bookingId);
-    if (result.success) {
-      confirmedCount++;
+    if (res.bookingId && confirmedBookingIds.has(res.bookingId)) {
+      const result = await confirmSlotReservation(res.bookingId);
+      if (result.success) {
+        confirmedCount++;
+      }
     }
   }
 
@@ -196,24 +258,27 @@ export async function reconcileConfirmedBookingSlotHolds(): Promise<number> {
 /**
  * Re-engages dispatch for confirmed bookings left without active specialist offers.
  */
-export async function reconcileUnassignedConfirmedBookings(): Promise<number> {
+export async function reconcileUnassignedConfirmedBookings(batchSize = 50): Promise<number> {
+  const now = new Date();
+  const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+
   const unassignedBookings = await Booking.find({
     status: "CONFIRMED",
     assignedPartner: null,
-  }).lean();
+    $or: [
+      { scheduledDate: { $gte: todayStr } },
+      { scheduledDate: null },
+      { scheduledDate: { $exists: false } },
+    ],
+  })
+    .limit(batchSize)
+    .lean();
 
   if (unassignedBookings.length === 0) return 0;
 
   let reengagedCount = 0;
-  const now = new Date();
-  const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
 
   for (const booking of unassignedBookings) {
-    // Only dispatch if scheduled date is today or future
-    if (booking.scheduledDate && booking.scheduledDate < todayStr) {
-      continue;
-    }
-
     // Check if an offer is already actively in-flight
     const activeOffer = await Assignment.findOne({
       bookingId: booking.bookingId,
@@ -250,6 +315,7 @@ export async function processRecoveryTasks(batchSize = 25): Promise<{
     nextRunAt: { $lte: now },
     $or: [{ lockedAt: null }, { lockedAt: { $lt: leaseCutoff } }],
   })
+    .sort({ nextRunAt: 1 })
     .limit(batchSize)
     .lean();
 
@@ -283,35 +349,65 @@ export async function processRecoveryTasks(batchSize = 25): Promise<{
       // Execute the task based on taskType
       await executeRecoveryHandler(claimedTask);
 
-      // Successfully processed
-      claimedTask.status = "COMPLETED";
-      claimedTask.completedAt = new Date();
-      claimedTask.lockedAt = null;
-      claimedTask.lockedBy = null;
-      claimedTask.lastError = null;
-      await claimedTask.save();
-      completed++;
+      // Successfully processed - fence against lease theft by checking lockedBy
+      const completedDoc = await LifecycleRecoveryTask.findOneAndUpdate(
+        {
+          _id: claimedTask._id,
+          lockedBy: workerId,
+          status: "PROCESSING",
+        },
+        {
+          $set: {
+            status: "COMPLETED",
+            completedAt: new Date(),
+            lockedAt: null,
+            lockedBy: null,
+            lastError: null,
+          },
+        },
+        { returnDocument: "after" },
+      );
+
+      if (completedDoc) {
+        completed++;
+      }
     } catch (err: any) {
       failed++;
       const currentAttempts = claimedTask.attempts + 1;
-      claimedTask.attempts = currentAttempts;
-      claimedTask.lockedAt = null;
-      claimedTask.lockedBy = null;
-      claimedTask.lastError = redactSensitiveData(err?.message || "Unknown execution failure");
+      const isDeadLetter = currentAttempts >= claimedTask.maxAttempts;
+      const updateFields: any = {
+        attempts: currentAttempts,
+        lockedAt: null,
+        lockedBy: null,
+        lastError: redactSensitiveData(err?.message || "Unknown execution failure"),
+      };
 
-      if (currentAttempts >= claimedTask.maxAttempts) {
-        claimedTask.status = "DEAD_LETTER";
-        deadLettered++;
+      if (isDeadLetter) {
+        updateFields.status = "DEAD_LETTER";
       } else {
         // Exponential backoff with jitter: 2s, 4s, 8s, 16s... capped at 5 mins
         const baseDelay = Math.min(300_000, 1000 * Math.pow(2, currentAttempts));
         const jitter = 0.8 + 0.4 * Math.random();
         const nextDelay = Math.floor(baseDelay * jitter);
-        claimedTask.status = "PENDING";
-        claimedTask.nextRunAt = new Date(Date.now() + nextDelay);
+        updateFields.status = "PENDING";
+        updateFields.nextRunAt = new Date(Date.now() + nextDelay);
       }
 
-      await claimedTask.save();
+      const failedDoc = await LifecycleRecoveryTask.findOneAndUpdate(
+        {
+          _id: claimedTask._id,
+          lockedBy: workerId,
+          status: "PROCESSING",
+        },
+        {
+          $set: updateFields,
+        },
+        { returnDocument: "after" },
+      );
+
+      if (failedDoc && isDeadLetter) {
+        deadLettered++;
+      }
     }
   }
 
@@ -331,8 +427,15 @@ async function executeRecoveryHandler(task: ILifecycleRecoveryTask): Promise<voi
   switch (taskType) {
     case "SLOT_RELEASE": {
       await releaseSlotReservation(entityId, "DURABLE_RECOVERY_OUTBOX");
-      if (payload?.availabilitySlotId) {
-        await releaseAvailabilitySlotCapacity(payload.availabilitySlotId);
+      let slotId = payload?.availabilitySlotId;
+      if (!slotId) {
+        const b = await Booking.findOne({ bookingId: entityId }).select("availabilitySlotId").lean();
+        if (b?.availabilitySlotId) {
+          slotId = b.availabilitySlotId;
+        }
+      }
+      if (slotId) {
+        await releaseAvailabilitySlotCapacity(slotId).catch(() => {});
       }
       break;
     }
@@ -354,11 +457,17 @@ async function executeRecoveryHandler(task: ILifecycleRecoveryTask): Promise<voi
     }
     case "SETTLEMENT_REPAIR": {
       if (payload?.providerOrderId && payload?.providerPaymentId) {
-        await settleCapturedPayment({
+        const result = await settleCapturedPayment({
           providerOrderId: payload.providerOrderId,
           providerPaymentId: payload.providerPaymentId,
+          gatewayAmountPaise: payload.gatewayAmountPaise,
+          gatewayCurrency: payload.gatewayCurrency,
+          method: payload.method,
           source: "reconcile",
         });
+        if (!result.ok) {
+          throw new Error(result.error || `SETTLEMENT_REPAIR_FAILED_${result.code}`);
+        }
       }
       break;
     }
