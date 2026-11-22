@@ -566,3 +566,40 @@ One writer per area. Subagents edit only their listed files, do **not** commit, 
   - Full Mobile Suite: **53/53 test suites PASS, 458/458 tests PASS (100%)** in 3.12s.
   - Monorepo Total: **1,469/1,469 tests PASS** across backend and mobile.
   - Monorepo TypeScript: **0 errors** across `@zoassist/backend`, `@zoassist/mobile`, and `@zoassist/shared` (`npm run typecheck`).
+
+---
+
+## 13. Orchestrator Acceptance Decision: TSK-CHECKOUT-REVIEW-REMEDIATION-001 (CHK-02 through CHK-09) (2026-11-23, Antigravity)
+
+- **Authority:** Chief Orchestrator (Antigravity).
+- **Task ID:** `TSK-CHECKOUT-REVIEW-REMEDIATION-001`
+- **Title:** Independent Checkout Review Findings Closure (CHK-02 through CHK-09)
+- **Primary Owner:** Antigravity (Chief Orchestrator)
+- **Scope & Objectives:**
+  - **CHK-02 (Speculative Capacity Hold Leak):** Compensated speculative catalogue slot capacity holds and pass visits on duplicate key collision in `routes/bookings.ts`, preventing leaked capacity holds.
+  - **CHK-03 (Idempotency Key Alignment & Normalized Intent Defense):** Aligned body and header idempotency keys in `apps/mobile/src/lib/api.ts`; added deep intent check (`isBookingIntentMatch`) rejecting modified payloads with 422 `IDEMPOTENCY_KEY_PAYLOAD_MISMATCH` at route and middleware levels; persisted compact customer-scoped attempt key in `useCheckoutStore` with mount recovery in `apps/mobile/app/checkout/review.tsx`.
+  - **CHK-04 (Authoritative Gateway Readiness Check):** Enforced server-side gateway check before claiming catalogue slot capacity; allowed pass-covered bookings (`totalPaise: 0`) to confirm directly; differentiated transient 502/504 errors from unconfigured gateway in `apps/mobile/src/lib/checkout-payment.ts`.
+  - **CHK-05 (Hold Deadline Fence & Late-Capture Auto-Refund):** Fenced `POST /v1/payments/orders` against hold expiry (409 `BOOKING_HOLD_EXPIRED`); executed automatic provider refund (`executeGatewayRefund`) for late captures on inactive/cancelled bookings in `settleCapturedPayment`.
+  - **CHK-06 (Durable Status & Payment Verification):** Enforced strict paid verification and attempt state across routes/remount.
+  - **CHK-07 & CHK-08 (Web Alert & Dialog Anti-Inversion Hardening):** Formatted browser `confirm()` prompts with explicit action/cancel label guides (`[OK = Action, Cancel = Dismiss]`) in `apps/mobile/src/lib/web-alert.ts`, eliminating browser button label inversion ambiguity; added `options.onDismiss` support and full environment restoration in `apps/mobile/src/__tests__/checkout-payment-failure-loop.test.ts`.
+  - **CHK-09 (Authoritative Provider Capture Contract):** Added `fetchRazorpayPayment` to `lib/razorpay.ts` and enforced provider capture verification in `/verify`, confirming only when provider reports `status: "captured"`, currency: `INR`, matching order ID, and matching booking `totalPaise`; added `GET /v1/payments/:id` to `stub-gateway.mjs`.
+- **Status:** COMPLETED & CERTIFIED
+- **Deliverables:**
+  1. `apps/backend/src/lib/razorpay.ts`: Added `fetchRazorpayPayment` and `RazorpayPaymentDetails`.
+  2. `apps/backend/src/routes/payments.ts`: Enforced provider capture verification and hold deadline fence.
+  3. `apps/backend/src/routes/bookings.ts`: Enforced deep intent verification and capacity compensation on duplicate key collisions.
+  4. `apps/backend/src/middleware/idempotency.ts`: Aligned canonical body idempotency key.
+  5. `apps/backend/src/services/payment-settlement.ts`: Added automated late-capture refund execution.
+  6. `apps/mobile/app/checkout/review.tsx`: Compact attempt key and mount recovery.
+  7. `apps/mobile/src/lib/api.ts`: Canonical header/body idempotency key parity.
+  8. `apps/mobile/src/lib/checkout-payment.ts`: Gateway configuration error vs transient 502/504 handling.
+  9. `apps/mobile/src/lib/web-alert.ts`: Explicit browser prompt label mapping and `options.onDismiss`.
+  10. `apps/mobile/src/store/index.ts`: Persistent checkout attempt key state.
+  11. `apps/backend/src/tests/checkout-independent-review-remediation.test.ts`: 11 targeted verification scenarios.
+  12. `apps/mobile/src/__tests__/checkout-payment-failure-loop.test.ts`: 14 targeted mobile scenarios.
+  13. `docs/engineering/evidence/checkout-independent-review/results.md`: Full closure status recorded.
+- **Verification Evidence:**
+  - Full Backend Suite: **90/90 test files PASS, 1,023/1,023 tests PASS (100%)** in 66.94s.
+  - Full Mobile Suite: **53/53 test suites PASS, 471/471 tests PASS (100%)** in 2.68s.
+  - Monorepo Total: **1,494/1,494 tests PASS** across backend and mobile.
+  - Monorepo TypeScript: **0 errors** across `@zoassist/backend`, `@zoassist/mobile`, and `@zoassist/shared` (`npm run typecheck`).
