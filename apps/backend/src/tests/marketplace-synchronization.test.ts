@@ -177,6 +177,7 @@ describe("TSK-066: Priority Three — Complete Marketplace Synchronization Workf
         state: "Uttar Pradesh",
         region: "NCR",
         isActive: true,
+        serviceIds: [SERVICE_SLUG, "cleaning", "general-housekeeping", "home-cook-service"],
         boundingBox: {
           swLat: 28.43,
           swLng: 77.48,

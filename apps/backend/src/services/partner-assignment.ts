@@ -235,21 +235,42 @@ export async function autoAssignPartner(
     return { success: false, reason: "No eligible approved partners available for dispatch." };
   }
 
-  // Check which partners are already booked for this time window
-  const busyPartnerUids = await Booking.find({
+  // Check which partners are already booked for an overlapping time window on this date
+  const bookingStartMin = timeStringToMinutes(booking.scheduledWindowStart || "10:00");
+  const rawBookingEnd = booking.scheduledWindowEnd
+    ? timeStringToMinutes(booking.scheduledWindowEnd)
+    : (bookingStartMin + ((booking as any).durationMinutes || 120));
+  const bookingExtension = (booking as any).totalExtensionMinutes || 0;
+  const bookingEndMin = rawBookingEnd + (bookingExtension > 0 ? bookingExtension : 0);
+
+  // Check active bookings on the same date with assigned partner for time window overlap (+/- 15 min buffer)
+  const candidateBookings = await Booking.find({
     status: { $in: ["CONFIRMED", "PARTNER_ASSIGNED", "PARTNER_EN_ROUTE", "PARTNER_ARRIVED", "IN_PROGRESS"] },
     scheduledDate: booking.scheduledDate,
-    scheduledWindowStart: booking.scheduledWindowStart,
     bookingId: { $ne: booking.bookingId },
+    "assignedPartner.partnerUid": { $exists: true, $ne: null },
   })
-    .distinct("assignedPartner.partnerUid")
+    .select("scheduledWindowStart scheduledWindowEnd totalExtensionMinutes assignedPartner.partnerUid")
     .lean();
 
-  // Unified Commitment: Check active WorkerSlotReservation overlaps for this booking's scheduled window
-  const bookingDuration = (booking as any).durationMinutes || 120;
-  const bookingStartMin = timeStringToMinutes(booking.scheduledWindowStart || "10:00");
-  const bookingEndMin = bookingStartMin + bookingDuration;
+  const busyBookingPartnerUids: string[] = [];
+  for (const cb of candidateBookings) {
+    const cbStart = timeStringToMinutes(cb.scheduledWindowStart || "10:00");
+    const rawCbEnd = cb.scheduledWindowEnd
+      ? timeStringToMinutes(cb.scheduledWindowEnd)
+      : (cbStart + 120);
+    const cbExtension = cb.totalExtensionMinutes || 0;
+    const cbEnd = rawCbEnd + (cbExtension > 0 ? cbExtension : 0);
 
+    // Conflict condition: interval overlap considering 15-minute between-job buffer (CDE-008 Finding 13)
+    if (cbStart - 15 < bookingEndMin + 15 && cbEnd + 15 > bookingStartMin - 15) {
+      if (cb.assignedPartner?.partnerUid) {
+        busyBookingPartnerUids.push(cb.assignedPartner.partnerUid);
+      }
+    }
+  }
+
+  // Unified Commitment: Check active WorkerSlotReservation overlaps for this booking's scheduled window
   const reservedPartnerUids = await WorkerSlotReservation.find({
     date: booking.scheduledDate,
     status: { $in: ["HELD", "CONFIRMED"] },
@@ -263,7 +284,7 @@ export async function autoAssignPartner(
   }).distinct("partnerUid");
 
   const busySet = new Set([
-    ...busyPartnerUids.map(String),
+    ...busyBookingPartnerUids.map(String),
     ...reservedPartnerUids.map(String),
   ]);
 
