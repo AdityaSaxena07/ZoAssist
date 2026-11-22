@@ -2,7 +2,7 @@ import { Router, type Request, type Response, type NextFunction } from "express"
 import { timingSafeEqual, createHash } from "node:crypto";
 import { isProduction, isExplicitDevOrTest, isTestModeEnabled } from "../lib/env-validator.js";
 import { isRazorpayConfigured } from "../lib/razorpay.js";
-import { executeGatewayRefund } from "../services/refund-execution.js";
+import { executeGatewayRefund, recordGatewayRefund } from "../services/refund-execution.js";
 import { connectMongo } from "../lib/mongodb.js";
 import { getParam } from "../lib/params.js";
 import {
@@ -4153,13 +4153,15 @@ router.post(
       }
 
       const claimed = await Payment.findOneAndUpdate(
-        { bookingId, status: "CAPTURED", refundStatus: { $nin: ["PROCESSING", "COMPLETED"] } },
-        { $set: { refundStatus: "PROCESSING", refundReason } },
+        // Same claim rules as the customer route (CDE-011): only NONE/FAILED can be claimed, as REQUESTED.
+        // REQUESTED = another refund in flight or in doubt; it is never claimed a second time.
+        { bookingId, status: "CAPTURED", refundStatus: { $in: ["NONE", "FAILED"] } },
+        { $set: { refundStatus: "REQUESTED", refundReason } },
         { returnDocument: "after" },
       );
       if (!claimed) {
         const existing = await Payment.findOne({ bookingId }).lean();
-        const inFlight = Boolean(existing && existing.status === "CAPTURED" && existing.refundStatus === "PROCESSING");
+        const inFlight = Boolean(existing && existing.status === "CAPTURED" && ["REQUESTED", "PROCESSING"].includes(String(existing.refundStatus)));
         const alreadyRefunded = Boolean(existing && existing.status === "REFUNDED");
         res.status(409).json({
           error: inFlight
@@ -4180,18 +4182,28 @@ router.post(
       const simulate = isExplicitDevOrTest() && (isTestModeEnabled() || !isRazorpayConfigured());
       const liveGateway = !simulate && isRazorpayConfigured();
       if (!simulate && !liveGateway) {
-        await Payment.updateOne({ _id: claimed._id }, { $set: { refundStatus: "NONE" } });
+        await Payment.updateOne({ _id: claimed._id, refundStatus: "REQUESTED" }, { $set: { refundStatus: "NONE" } });
         res.status(503).json({ error: "The payment gateway is not configured, so no refund can be issued.", code: "PAYMENT_GATEWAY_NOT_CONFIGURED" });
         return;
       }
       let refundId = `rfnd_sim_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
       let gatewayStatus: string = "simulated";
+      let settledRefund: any = null;
+      const priorBookingStatus = booking.status;
 
       if (liveGateway) {
         const pId = claimed.providerPaymentId || claimed.gatewayPaymentId;
         if (!pId) {
-          await Payment.updateOne({ _id: claimed._id }, { $set: { refundStatus: "FAILED" } });
+          await Payment.updateOne({ _id: claimed._id, refundStatus: "REQUESTED" }, { $set: { refundStatus: "FAILED" } });
           res.status(409).json({ error: "Payment has no gateway payment id; refund cannot be executed.", code: "NO_GATEWAY_PAYMENT_ID" });
+          return;
+        }
+        // Serialise with other booking changes (CDE-011, review #2): leave the booking's current state with a
+        // compare-and-set before calling the gateway, so a concurrent recovery reschedule cannot also land.
+        const movedBooking = await Booking.updateOne({ bookingId, status: priorBookingStatus }, { $set: { status: "REFUND_PENDING" } });
+        if (movedBooking.matchedCount !== 1) {
+          await Payment.updateOne({ _id: claimed._id, refundStatus: "REQUESTED" }, { $set: { refundStatus: "NONE" } });
+          res.status(409).json({ error: "The booking changed while the refund was starting. Reload and try again.", code: "BOOKING_CHANGED" });
           return;
         }
         // Provider-verified (CDE-009): adopts an existing refund; an unknown outcome is never recorded as failed.
@@ -4202,13 +4214,16 @@ router.post(
         });
         if (outcome.kind === "REJECTED") {
           console.error("[ADMIN-FINANCE] Razorpay refund rejected:", outcome.message);
-          await Payment.updateOne({ _id: claimed._id }, { $set: { refundStatus: "FAILED" } });
+          await Payment.updateOne({ _id: claimed._id, refundStatus: "REQUESTED" }, { $set: { refundStatus: "FAILED" } });
+          if (priorBookingStatus !== "REFUND_PENDING") {
+            await Booking.updateOne({ bookingId, status: "REFUND_PENDING" }, { $set: { status: priorBookingStatus } });
+          }
           res.status(502).json({ error: "The payment gateway did not accept the refund. No refund was recorded; you can retry.", code: "GATEWAY_REFUND_FAILED" });
           return;
         }
         if (outcome.kind === "IN_DOUBT") {
           console.error("[ADMIN-FINANCE] Razorpay refund outcome unknown:", outcome.message);
-          await Payment.updateOne({ _id: claimed._id }, { $set: { refundStatus: "REQUESTED" } });
+          // The claim stays REQUESTED and the booking REFUND_PENDING until the reconciler reads provider truth.
           res.status(202).json({
             error: "The gateway did not confirm whether the refund was created. It is being verified automatically; do not issue it again.",
             code: "REFUND_VERIFYING",
@@ -4218,22 +4233,23 @@ router.post(
         }
         refundId = outcome.refund.id;
         gatewayStatus = String(outcome.refund.status || "pending");
+        settledRefund = outcome.refund;
       }
 
-      const completed = !liveGateway || gatewayStatus === "processed";
       const now = new Date();
-      await Payment.updateOne(
-        { _id: claimed._id },
-        {
-          $set: completed
-            ? { status: "REFUNDED", refundStatus: "COMPLETED", refundId, refundAmountPaise: claimed.amountPaise, refundedAt: now }
-            : { refundStatus: "PROCESSING", refundId, refundAmountPaise: claimed.amountPaise },
-        },
-      );
-      await Booking.updateOne(
-        { bookingId },
-        { $set: completed ? { status: "REFUNDED", paymentStatus: "REFUNDED" } : { status: "REFUND_PENDING" } },
-      );
+      let completed: boolean;
+      if (settledRefund) {
+        // Conditional writes: never regress a COMPLETED refund recorded meanwhile by the webhook/reconciler.
+        completed = (await recordGatewayRefund(claimed._id, bookingId, settledRefund)) === "COMPLETED";
+      } else {
+        // Local-development simulation only (see above).
+        completed = gatewayStatus === "simulated";
+        await Payment.updateOne(
+          { _id: claimed._id, refundStatus: { $ne: "COMPLETED" } },
+          { $set: { status: "REFUNDED", refundStatus: "COMPLETED", refundId, refundAmountPaise: claimed.amountPaise, refundedAt: now } },
+        );
+        await Booking.updateOne({ bookingId }, { $set: { status: "REFUNDED", paymentStatus: "REFUNDED" } });
+      }
       if (completed) {
         dispatchLifecycleNotification({
           type: "REFUND_PROCESSED",

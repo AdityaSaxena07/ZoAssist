@@ -75,7 +75,19 @@ export async function executeGatewayRefund(input: {
     });
     return { kind: "SETTLED", refund, adopted: false };
   } catch (err) {
-    if (err instanceof RazorpayRequestError && !err.ambiguous) return { kind: "REJECTED", message: err.message };
+    if (err instanceof RazorpayRequestError && !err.ambiguous) {
+      // A 4xx can also be Razorpay refusing an over-refund because an earlier, unrecorded refund exists
+      // (its list was momentarily stale). Re-read provider truth before calling this a failure.
+      try {
+        const after = await fetchRazorpayRefunds(input.gatewayPaymentId);
+        const found = coveringRefund(after, input.amountPaise);
+        if (found) return { kind: "SETTLED", refund: found, adopted: true };
+        if (liveRefunds(after).length > 0) return { kind: "IN_DOUBT", message: "A partial refund exists at the gateway; requires admin triage." };
+      } catch {
+        return { kind: "IN_DOUBT", message: `${err.message} (and the provider could not be re-checked)` };
+      }
+      return { kind: "REJECTED", message: err.message };
+    }
     return { kind: "IN_DOUBT", message: (err as Error)?.message ?? "gateway outcome unknown" };
   }
 }
@@ -142,9 +154,34 @@ export async function reconcileInDoubtRefunds(now = new Date()): Promise<{ settl
       settled += 1;
       continue;
     }
-    if (p.refundStatus === "REQUESTED" && liveRefunds(list).length === 0) {
-      const r = await Payment.updateOne({ _id: p._id, refundStatus: "REQUESTED" }, { $set: { refundStatus: "FAILED" } });
-      failed += r.modifiedCount;
+    // No refund exists at the provider: a REQUESTED claim (in doubt) or a PROCESSING claim that never got a
+    // refund id (legacy admin claim, crash before the gateway call) did not move money. Mark it FAILED so it
+    // can be retried, and tell both the customer and the admin queue (never a silent dead end).
+    const neverSent = p.refundStatus === "REQUESTED" || (p.refundStatus === "PROCESSING" && !p.refundId);
+    if (neverSent && liveRefunds(list).length === 0) {
+      const r = await Payment.updateOne(
+        { _id: p._id, refundStatus: p.refundStatus, ...(p.refundStatus === "PROCESSING" ? { refundId: null } : {}) },
+        {
+          $set: {
+            refundStatus: "FAILED",
+            isOrphanReconciled: true,
+            reconciledAt: now,
+            reconciliationNotes: `Refund for booking ${p.bookingId} was not created at the gateway. Customer told to retry; requires admin triage if it fails again.`,
+          },
+        },
+      );
+      if (r.modifiedCount === 1) {
+        failed += 1;
+        await dispatchLifecycleNotification({
+          type: "SYSTEM",
+          recipientUid: p.customerUid,
+          bookingId: p.bookingId,
+          idSuffix: `refund-not-created-${new Date(p.updatedAt).getTime()}`,
+          customTitle: "Your refund didn't go through",
+          customBody: "The bank didn't confirm your refund, so no money has been returned yet. Please request it again from your booking, or contact support.",
+          data: { kind: "REFUND_NOT_CREATED" },
+        });
+      }
       continue;
     }
     if (liveRefunds(list).length > 0 && !covering) {

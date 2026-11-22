@@ -478,18 +478,15 @@ router.post("/webhook", async (req: Request, res: Response): Promise<void> => {
     const orConditions: any[] = [];
     if (rPaymentId) orConditions.push({ providerPaymentId: rPaymentId }, { gatewayPaymentId: rPaymentId });
     if (orderId) orConditions.push({ providerOrderId: orderId });
-    const payment = orConditions.length > 0 ? await Payment.findOne({ $or: orConditions }) : null;
-
-    if (payment) {
-      // Webhooks can arrive out of order: refund.created after refund.processed must not regress it.
-      if (payment.refundStatus !== "COMPLETED") payment.refundStatus = "PROCESSING";
-      payment.refundId = rId || payment.refundId || null;
-      payment.refundAmountPaise = rAmount || payment.amountPaise;
-      if (!payment.eventIds.includes(rawEventId)) {
-        payment.eventIds.push(rawEventId);
-      }
-      await payment.save();
-      // Notice: payment.status remains untouched and booking.status remains untouched
+    // Conditional update (CDE-011): never regress a COMPLETED refund, even if one is recorded concurrently.
+    if (orConditions.length > 0) {
+      await Payment.updateOne(
+        { $or: orConditions, refundStatus: { $ne: "COMPLETED" } },
+        {
+          $set: { refundStatus: "PROCESSING", ...(rId ? { refundId: rId } : {}), ...(rAmount ? { refundAmountPaise: rAmount } : {}) },
+          $addToSet: { eventIds: rawEventId },
+        },
+      );
     }
     res.json({ received: true, status: "PROCESSING" });
     return;
@@ -511,6 +508,23 @@ router.post("/webhook", async (req: Request, res: Response): Promise<void> => {
     if (orderId) orConditions.push({ providerOrderId: orderId });
     const payment = orConditions.length > 0 ? await Payment.findOne({ $or: orConditions }) : null;
 
+    if (payment && typeof rAmount === "number" && rAmount < payment.amountPaise) {
+      // A partial refund (e.g. issued from the gateway dashboard) is not a full refund: never mark the
+      // payment REFUNDED or the booking refunded for it (CDE-011, review #5). Flag it for admin triage.
+      await Payment.updateOne(
+        { _id: payment._id },
+        {
+          $set: {
+            isOrphanReconciled: true,
+            reconciledAt: new Date(),
+            reconciliationNotes: `Partial refund ${rId ?? ""} of ${rAmount} paise processed for a ${payment.amountPaise} paise payment (booking ${payment.bookingId}); requires admin triage.`,
+          },
+          $addToSet: { eventIds: rawEventId },
+        },
+      );
+      res.json({ received: true, status: "PARTIAL_REFUND_FLAGGED" });
+      return;
+    }
     if (payment) {
       payment.status = "REFUNDED";
       payment.refundStatus = "COMPLETED";
@@ -696,15 +710,13 @@ router.post("/:bookingId/refund", requireAuth, async (req: AuthRequest, res: Res
 
     // Serialise against other changes to the booking (CDE-010, review #2): a customer refund first moves
     // the booking out of its refundable state with a compare-and-set, so a concurrent recovery reschedule
-    // (which requires ASSIGNMENT_FAILED) cannot also succeed. Admin refunds keep their existing behaviour.
+    // (which requires ASSIGNMENT_FAILED) cannot also succeed. Applies to admin-role callers too (CDE-011).
     const priorStatus = booking.status;
-    if (!isAdmin) {
-      const moved = await Booking.updateOne({ bookingId: booking.bookingId, status: priorStatus }, { $set: { status: "REFUND_PENDING" } });
-      if (moved.matchedCount !== 1) {
-        await Payment.updateOne({ _id: payment._id, refundStatus: "REQUESTED" }, { $set: { refundStatus: payment.refundStatus } });
-        res.status(409).json({ error: "Your booking changed while we were starting the refund. Please check its status.", code: "BOOKING_CHANGED" });
-        return;
-      }
+    const moved = await Booking.updateOne({ bookingId: booking.bookingId, status: priorStatus }, { $set: { status: "REFUND_PENDING" } });
+    if (moved.matchedCount !== 1) {
+      await Payment.updateOne({ _id: payment._id, refundStatus: "REQUESTED" }, { $set: { refundStatus: payment.refundStatus } });
+      res.status(409).json({ error: "Your booking changed while we were starting the refund. Please check its status.", code: "BOOKING_CHANGED" });
+      return;
     }
 
     // Provider-verified execution (CDE-009): adopts a refund that already exists, distinguishes a definite
@@ -716,7 +728,7 @@ router.post("/:bookingId/refund", requireAuth, async (req: AuthRequest, res: Res
     });
     if (outcome.kind === "REJECTED") {
       await Payment.updateOne({ _id: payment._id, refundStatus: "REQUESTED" }, { $set: { refundStatus: "FAILED" } });
-      if (!isAdmin && priorStatus !== "REFUND_PENDING") {
+      if (priorStatus !== "REFUND_PENDING") {
         await Booking.updateOne({ bookingId: booking.bookingId, status: "REFUND_PENDING" }, { $set: { status: priorStatus } });
       }
       console.error("[PAYMENTS-REFUND] Gateway refund rejected:", outcome.message);

@@ -251,6 +251,9 @@ export class RazorpayRequestError extends Error {
   }
 }
 
+/** Gateway calls must finish well inside the 2-minute in-doubt grace period (CDE-011). */
+const RAZORPAY_REFUND_TIMEOUT_MS = 20_000;
+
 function isAmbiguousStatus(status: number): boolean {
   return status >= 500 || status === 408 || status === 429;
 }
@@ -265,6 +268,7 @@ export async function createRazorpayRefund(input: {
   try {
     response = await fetch(`${getRazorpayApiBase()}/v1/payments/${input.paymentId}/refund`, {
       method: "POST",
+      signal: AbortSignal.timeout(RAZORPAY_REFUND_TIMEOUT_MS),
       headers: {
         authorization: `Basic ${Buffer.from(`${keyId}:${keySecret}`).toString("base64")}`,
         "content-type": "application/json",
@@ -295,6 +299,7 @@ export async function fetchRazorpayRefunds(paymentId: string): Promise<RazorpayR
   try {
     response = await fetch(`${getRazorpayApiBase()}/v1/payments/${paymentId}/refunds`, {
       method: "GET",
+      signal: AbortSignal.timeout(RAZORPAY_REFUND_TIMEOUT_MS),
       headers: { authorization: `Basic ${Buffer.from(`${keyId}:${keySecret}`).toString("base64")}` },
     });
   } catch (err) {

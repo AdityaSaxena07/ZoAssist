@@ -193,7 +193,7 @@ describe("CDE-009 · refund execution integrity", () => {
     expect((await Booking.findOne({ bookingId }).lean())!.status).toBe("REFUNDED");
   });
 
-  it("R7. the admin refund path is provider-verified too: in doubt → 202, a retry adopts instead of re-creating", async () => {
+  it("R7. the admin refund path is provider-verified too: in doubt → 202, no second claim, the reconciler adopts", async () => {
     process.env["ADMIN_API_KEY"] = "zoassist-super-admin-api-key-rfx-32chars!";
     process.env["ZOASSIST_TEST_MODE"] = "false"; // live (fake) gateway, not the local simulation
     const { bookingId } = await paidUnfulfillable();
@@ -204,8 +204,12 @@ describe("CDE-009 · refund execution integrity", () => {
     expect(first.status).toBe(202);
     expect((await Payment.findOne({ bookingId }).lean())!.refundStatus).toBe("REQUESTED");
     mode = "ok-processed";
+    // CDE-011 (review #1a): an in-doubt refund is never claimed a second time, not even by an admin;
+    // the reconciler settles it from provider truth.
     const second = await admin();
-    expect(second.status).toBe(200);
+    expect(second.status).toBe(409);
+    expect(creates).toBe(1);
+    await reconcile();
     expect(creates).toBe(1);
     expect((await Payment.findOne({ bookingId }).lean())!.refundStatus).toBe("COMPLETED");
   });

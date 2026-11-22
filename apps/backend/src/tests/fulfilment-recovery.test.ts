@@ -203,7 +203,10 @@ describe("CDE-007 · paid-booking fulfilment recovery", () => {
     const spy = vi.spyOn(AvailabilitySlot, "findOneAndUpdate").mockImplementation(((...args: any[]) => {
       const q = (original as any)(...args);
       return q.then(async (doc: any) => {
-        await Booking.updateOne({ bookingId }, { $set: { status: "REFUND_PENDING" } }); // existing refund route ran
+        // The existing refund route ran and the gateway accepted the refund (CDE-011: a case closes as
+        // refunded only once the refund is real, not merely requested).
+        await Booking.updateOne({ bookingId }, { $set: { status: "REFUND_PENDING" } });
+        await Payment.updateOne({ bookingId }, { $set: { refundStatus: "PROCESSING", refundId: "rfnd_fx7" } });
         return doc;
       });
     }) as any);
@@ -225,13 +228,14 @@ describe("CDE-007 · paid-booking fulfilment recovery", () => {
   it("8. a reschedule interrupted by a crash is rolled back by the sweeper", async () => {
     const { bookingId } = await lostSlotCase();
     const fx: any = await FulfilmentException.findOne({ bookingId }).lean();
+    const startedAt = new Date(); // the real flow records the intent (lock) before claiming
     await AvailabilitySlot.updateOne({ _id: slots["D-13"]._id }, { $inc: { bookedCount: 1 } });
     const held = await claimSlotReservation({ bookingId, serviceAreaId: AREA, date: D, windowStart: "13:00", windowEnd: "15:00" });
     await confirmSlotReservation(held.reservation.reservationId);
     await FulfilmentException.updateOne({ _id: fx._id }, {
       $set: {
         status: "RESCHEDULING", lockedUntil: new Date(Date.now() - 1000),
-        pendingReschedule: { date: D, windowStart: "13:00", windowEnd: "15:00", catalogSlotId: String(slots["D-13"]._id), catalogIncremented: true, oldCatalogSlotId: String(slots["D-09"]._id), oldCatalogReleased: false, resumeStatus: "OPEN", startedAt: new Date() },
+        pendingReschedule: { date: D, windowStart: "13:00", windowEnd: "15:00", catalogSlotId: String(slots["D-13"]._id), catalogIncremented: true, newReservationId: held.reservation.reservationId, oldCatalogSlotId: String(slots["D-09"]._id), oldCatalogReleased: false, resumeStatus: "OPEN", startedAt },
       },
     });
     await reconcileFulfilmentException(await FulfilmentException.findOne({ bookingId }).lean());

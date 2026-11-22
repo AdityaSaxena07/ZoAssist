@@ -706,35 +706,37 @@ export async function confirmSlotReservation(
   };
   if (before.status === "CONFIRMED") return { success: true, reservation }; // idempotent re-confirm
 
-  const ledgerId = workerDayLedgerKey(before.partnerUid, before.date);
-  for (let attempt = 0; attempt < MAX_CLAIM_ATTEMPTS; attempt++) {
-    const seq = await readDayLedgerSeq(before.partnerUid, before.date);
-    const rival: any = await WorkerSlotReservation.findOne({
-      partnerUid: before.partnerUid,
-      date: before.date,
-      reservationId: { $ne: before.reservationId },
-      ...(before.bookingId ? { bookingId: { $ne: before.bookingId } } : {}), // a booking's own reschedule may overlap itself
-      $or: [{ status: "CONFIRMED" }, { status: "HELD", heldUntil: { $gt: new Date() } }],
-      bufferStartMinutes: { $lt: before.bufferEndMinutes },
-      bufferEndMinutes: { $gt: before.bufferStartMinutes },
-    }).lean();
-    if (rival) {
-      await WorkerSlotReservation.updateOne(
-        { reservationId: before.reservationId, status: "CONFIRMED" },
-        { $set: { status: "EXPIRED", releasedAt: new Date(), releaseReason: `CONFIRM_LOST_TO_${rival.reservationId}` } },
-      );
-      return { success: false, reason: "HOLD_EXPIRED_OR_NOT_FOUND" };
-    }
-    const committed = await WorkerDayLedger.updateOne({ _id: ledgerId, seq }, { $inc: { seq: 1 } });
-    if (committed.modifiedCount === 1) return { success: true, reservation };
+  // 1. Our CONFIRMED write is done. 2. Bump the worker-day ledger unconditionally: any claim that read the
+  // old seq can no longer commit without re-checking (and it will then see us). 3. Any claim that already
+  // committed is visible now. If it overlaps us, the NEWER hold wins (a newer overlapping hold can only
+  // exist because ours had expired when it was claimed), so the stale confirm yields; never both.
+  await readDayLedgerSeq(before.partnerUid, before.date); // ensures the ledger document exists
+  await WorkerDayLedger.updateOne({ _id: workerDayLedgerKey(before.partnerUid, before.date) }, { $inc: { seq: 1 } });
+  const rivals: any[] = await WorkerSlotReservation.find({
+    partnerUid: before.partnerUid,
+    date: before.date,
+    reservationId: { $ne: before.reservationId },
+    ...(before.bookingId ? { bookingId: { $ne: before.bookingId } } : {}), // a booking's own reschedule may overlap itself
+    $or: [{ status: "CONFIRMED" }, { status: "HELD", heldUntil: { $gt: new Date() } }],
+    bufferStartMinutes: { $lt: before.bufferEndMinutes },
+    bufferEndMinutes: { $gt: before.bufferStartMinutes },
+  }).lean();
+  const newer = rivals.find((r) => isNewerHold(r, before));
+  if (newer) {
+    await WorkerSlotReservation.updateOne(
+      { reservationId: before.reservationId, status: "CONFIRMED" },
+      { $set: { status: "EXPIRED", releasedAt: new Date(), releaseReason: `CONFIRM_LOST_TO_${newer.reservationId}` } },
+    );
+    return { success: false, reason: "HOLD_EXPIRED_OR_NOT_FOUND" };
   }
-  // Could not serialise under extreme contention: fail safe (the caller re-claims through the ledger).
-  console.warn(`[worker-slots] confirm of ${before.reservationId} gave up after ${MAX_CLAIM_ATTEMPTS} contended attempts`);
-  await WorkerSlotReservation.updateOne(
-    { reservationId: before.reservationId, status: "CONFIRMED" },
-    { $set: { status: "EXPIRED", releasedAt: new Date(), releaseReason: "CONFIRM_CONTENDED" } },
-  );
-  return { success: false, reason: "HOLD_EXPIRED_OR_NOT_FOUND" };
+  return { success: true, reservation };
+}
+
+/** Ordering of two holds for the same worker window: the later-created one wins a conflict. */
+function isNewerHold(a: any, b: any): boolean {
+  const ta = new Date(a.createdAt ?? 0).getTime();
+  const tb = new Date(b.createdAt ?? 0).getTime();
+  return ta !== tb ? ta > tb : String(a.reservationId) > String(b.reservationId);
 }
 
 export type ConfirmOrReclaimOutcome = "CONFIRMED" | "RECLAIMED" | "NO_RESERVATION" | "SLOT_LOST";
@@ -877,8 +879,11 @@ export async function rescheduleSlotReservation(
     return newClaim;
   }
 
-  // Successfully claimed new slot; immediately confirm it and release old reservation
-  await confirmSlotReservation(newClaim.reservation.reservationId);
+  // Successfully claimed new slot; confirm it (it may lose to a newer overlapping hold) before releasing the old one
+  const confirmedNew = await confirmSlotReservation(newClaim.reservation.reservationId);
+  if (!confirmedNew.success) {
+    return { success: false, reason: "SLOT_UNAVAILABLE", conflict: true };
+  }
 
   if (existing) {
     await WorkerSlotReservation.updateOne(

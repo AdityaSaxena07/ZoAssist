@@ -32,6 +32,8 @@ const pendingRescheduleSchema = new Schema(
     windowEnd: { type: String, required: true },
     catalogSlotId: { type: String, default: null },
     catalogIncremented: { type: Boolean, default: false },
+    /** The worker hold this reschedule created (so a rollback releases exactly it, nothing else). */
+    newReservationId: { type: String, default: null },
     /** The catalogue seat the booking held before; given back exactly once when the move lands. */
     oldCatalogSlotId: { type: String, default: null },
     oldCatalogReleased: { type: Boolean, default: false },

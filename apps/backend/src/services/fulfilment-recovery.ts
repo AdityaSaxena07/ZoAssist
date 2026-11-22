@@ -35,7 +35,6 @@ import { getSetting } from "./platform-settings.js";
 import { dispatchLifecycleNotification } from "../lib/notification-service.js";
 
 const FULFILLED_STATUSES = ["PARTNER_ASSIGNED", "PARTNER_EN_ROUTE", "PARTNER_ARRIVED", "IN_PROGRESS", "COMPLETED"];
-const REFUND_STATUSES = ["REFUND_PENDING", "REFUNDED"];
 const ACTIVE_CASE_STATUSES: ("OPEN" | "RESCHEDULING" | "ESCALATED")[] = ["OPEN", "RESCHEDULING", "ESCALATED"];
 const RESCHEDULE_LEASE_MS = 2 * 60 * 1000;
 /** Paid bookings younger than this are left to settlement itself (it may still be running). */
@@ -346,6 +345,7 @@ export async function rescheduleFromException(args: {
     return { ok: false, code: "OPTION_UNAVAILABLE", options: await getRecoveryOptions(args.bookingId) };
   }
   const newReservationId: string = claim.reservation.reservationId;
+  await FulfilmentException.updateOne({ _id: fx._id, leaseToken: token }, { $set: { "pendingReschedule.newReservationId": newReservationId } });
 
   // Fence: renew the lease right before touching the booking. If the sweeper took over (this request
   // stalled past its lease and was rolled back), stop here; the booking is never moved without a hold.
@@ -361,7 +361,9 @@ export async function rescheduleFromException(args: {
 
   // 3. The booking itself, only from the state the customer saw.
   const updated: any = await Booking.findOneAndUpdate(
-    { bookingId: args.bookingId, customerUid: args.customerUid, status: "ASSIGNMENT_FAILED" },
+    // Version fence (CDE-011, review #3): the booking must be exactly as read at the start. A sweeper that
+    // takes this reschedule over bumps the booking's version first, so a stalled request can never land.
+    { bookingId: args.bookingId, customerUid: args.customerUid, status: "ASSIGNMENT_FAILED", updatedAt: booking.updatedAt },
     {
       $set: {
         status: "CONFIRMED",
@@ -463,6 +465,8 @@ async function recoverInterruptedReschedule(staleFx: any, booking: any): Promise
     { returnDocument: "after" },
   ).lean();
   if (!fx) return; // the request renewed its lease in time, or another sweeper took over
+  // Fence the stalled request out: bump the booking's version (its write requires the version it read).
+  await Booking.updateOne({ bookingId: fx.bookingId, status: "ASSIGNMENT_FAILED" }, { $set: { status: "ASSIGNMENT_FAILED" } });
   booking = (await Booking.findOne({ bookingId: fx.bookingId }).lean()) ?? booking;
   const pr = fx.pendingReschedule;
   if (!pr) {
@@ -476,7 +480,10 @@ async function recoverInterruptedReschedule(staleFx: any, booking: any): Promise
   }
   // Never reached the booking: give back the new worker hold and catalogue seat, reopen the case.
   await WorkerSlotReservation.updateMany(
-    { bookingId: fx.bookingId, date: pr.date, windowStart: pr.windowStart, status: { $in: ["HELD", "CONFIRMED"] } },
+    pr.newReservationId
+      ? { reservationId: pr.newReservationId, status: { $in: ["HELD", "CONFIRMED"] } }
+      : // crashed before recording it: only holds of this booking/window created by this attempt
+        { bookingId: fx.bookingId, date: pr.date, windowStart: pr.windowStart, status: { $in: ["HELD", "CONFIRMED"] }, createdAt: { $gte: pr.startedAt } },
     { $set: { status: "RELEASED", releasedAt: new Date(), releaseReason: "RECOVERY_RESCHEDULE_INTERRUPTED" } },
   );
   await abortReschedule(fx, "interrupted; rolled back by sweeper");
@@ -494,7 +501,15 @@ export async function reconcileFulfilmentException(fx: any, now = new Date()): P
   }
 
   if (FULFILLED_STATUSES.includes(booking.status)) return resolveCase(fx, "FULFILLED", "system", `booking ${booking.status}`);
-  if (REFUND_STATUSES.includes(booking.status)) return resolveCase(fx, "REFUNDED", "system", `booking ${booking.status}`);
+  if (booking.status === "REFUNDED") return resolveCase(fx, "REFUNDED", "system", "booking REFUNDED");
+  if (booking.status === "REFUND_PENDING") {
+    // Close only once the gateway has accepted the refund; a REQUESTED/FAILED refund can still fail, and the
+    // customer must keep their options (and the escalation clock) until it is real (CDE-011, review #7).
+    const pay: any = await Payment.findOne({ bookingId: fx.bookingId, status: { $in: ["CAPTURED", "REFUNDED"] } }).select("refundStatus refundId").lean();
+    if (pay && (pay.refundStatus === "COMPLETED" || (pay.refundStatus === "PROCESSING" && pay.refundId))) {
+      return resolveCase(fx, "REFUNDED", "system", `refund ${pay.refundStatus}`);
+    }
+  }
   if (booking.status === "CANCELLED") return resolveCase(fx, "CANCELLED", "system", "booking cancelled");
 
   if (booking.status === "CONFIRMED") {
@@ -555,7 +570,7 @@ export async function detectLapsedPaidHolds(now = new Date(), maxPages = 20): Pr
   for (let page = 0; page < maxPages; page++) {
     const candidates: any[] = await Booking.find({
       status: "CONFIRMED",
-      paymentStatus: "PAID",
+      paymentStatus: { $in: ["PAID", "PASS_COVERED", "WAIVED"] },
       "assignedPartner.partnerUid": null,
       scheduledDate: { $gte: earliestDate },
       updatedAt: { $lt: new Date(now.getTime() - LAPSE_DETECTION_GRACE_MS) },
@@ -669,6 +684,7 @@ export async function getRecoveryView(bookingId: string) {
   const booking: any = await Booking.findOne({ bookingId }).select("status paymentStatus").lean();
   const payment: any = await Payment.findOne({ bookingId, status: "CAPTURED" }).select("refundStatus amountPaise").lean();
   const recoverable = fx.isActive && booking?.status === "ASSIGNMENT_FAILED";
+  const refundRetryable = fx.isActive && ["ASSIGNMENT_FAILED", "REFUND_PENDING"].includes(booking?.status);
   return {
     exceptionId: fx.exceptionId,
     bookingId,
@@ -682,7 +698,7 @@ export async function getRecoveryView(bookingId: string) {
     actions: {
       reschedule: recoverable && fx.status !== "RESCHEDULING" && ["NONE", "FAILED", undefined, null].includes(payment?.refundStatus),
       // The existing refund route decides eligibility; this only mirrors its preconditions.
-      refund: recoverable && Boolean(payment) && ["NONE", "FAILED", undefined, null].includes(payment?.refundStatus),
+      refund: refundRetryable && Boolean(payment) && ["NONE", "FAILED", undefined, null].includes(payment?.refundStatus),
       refundAmountPaise: payment?.amountPaise ?? null,
       retryDispatch: recoverable,
     },
