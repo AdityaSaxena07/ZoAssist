@@ -23,27 +23,49 @@ The CDE-002 independent review could not run: the reviewer agent was rate-limite
 **Request:** Antigravity, please record status in `TASK_REGISTER.md` / `PROJECT_STATE.md` and not in this file, and do not commit files listed under "Files owned" below.
 
 ## Active Task
-- **ID:** CDE-006
-- **Title:** Paid bookings must keep their worker capacity (hold expiry vs payment window)
-- **Priority:** P0 class (money captured with no capacity behind it)
-- **Status:** COMPLETED (independent review pending: the reviewer agent is rate-limited until about 07:40 IST)
+- **ID:** CDE-007
+- **Title:** Paid-but-unfulfillable booking recovery (owner decision 2026-11-22: automated customer recovery, no permanent manual triage)
+- **Priority:** P0 class (customer money held with no service)
+- **Status:** COMPLETED (independent review pending: reviewer rate-limited)
 - **Started:** 2026-11-22
-- **Files owned:**
-  - `apps/backend/src/services/worker-slots.ts`
-  - `apps/backend/src/services/payment-settlement.ts` (settlement call site only)
-  - new tests `tests/paid-slot-hold-integrity.test.ts`
-- **Defects:**
-  1. The worker hold is hardcoded at 10 min, but an unpaid booking stays payable for the admin-configured `checkout.paymentHoldMinutes` (5–30). With 30, the worker is re-sellable from minute 10 to minute 30 while the first customer can still pay.
-  2. A capture after hold expiry calls `confirmSlotReservation`, which refuses expired holds. Its `{success:false}` is discarded, so the booking becomes CONFIRMED and PAID with no worker reserved; the window may already be sold to someone else. The `reconcileConfirmedBookingSlotHolds` job cannot recover it, because it only confirms unexpired holds.
+- **Files owned (new):**
+  - `models/FulfilmentException.ts`
+  - `services/fulfilment-recovery.ts`
+  - `routes/fulfilment-recovery.ts`
+  - `tests/fulfilment-recovery.test.ts`
+- **Files owned (existing, mine):**
+  - `services/payment-settlement.ts`
+  - `services/worker-slots.ts`
+  - `services/platform-settings.ts` (one new setting)
+- **Shared one-line integration points (cross-ownership, owner-directed, documented here):**
+  - `app.ts`: mount `/v1/fulfilment-recovery`.
+  - `index.ts`: start the recovery sweeper next to `startAssignmentSweeper()`.
 - **Design:**
-  - Default hold = payment hold + 5 min grace (the sweep releases abandoned holds).
-  - At settlement, `confirmOrReclaimSlotReservation`: confirm, else re-claim the same window through the ledger CAS (same worker preferred). If no worker is free, keep the money and the booking (no auto-refund: that is policy) and flag the payment for admin triage with an explicit SLOT_LOST note.
-- **Acceptance:** red→green tests for the hold length, re-claim after expiry, lost window → no double booking plus triage flag, and no reservation invented for bookings that never had one.
+  - Reuse the existing "cannot fulfil" lifecycle state, `ASSIGNMENT_FAILED`, rather than adding a new booking state. In that state:
+    - the customer app already offers Retry, Reschedule and Refund;
+    - the approved refund route already allows a customer full refund (existing policy, unchanged);
+    - dispatch treats it as dispatchable.
+  - A durable `FulfilmentException` record is the recovery case: at most one active per booking (unique partial index).
+  - Flow:
+    1. Settlement: confirm or re-claim the original window (CDE-006).
+    2. If the window is lost: open the case, compare-and-set the booking CONFIRMED → ASSIGNMENT_FAILED, and notify the customer honestly with the genuinely available options. Never silently move the booking.
+    3. The customer chooses: a gated reschedule (catalog slot plus worker ledger claim, all-or-nothing, with a durable intent record for crash rollback), the existing refund, or the existing retry-dispatch.
+    4. The sweeper resolves cases from booking truth (FULFILLED / RESCHEDULED / REFUNDED / CANCELLED), recovers interrupted reschedules, detects paid bookings whose hold silently lapsed (covers finding 9 without touching `lifecycle-reconciliation.ts`), and escalates after a deadline.
+- **Policy gates (no invented policy):**
+  - Refund eligibility, amount and timing follow the existing refund route unchanged.
+  - No auto-refund on timeout.
+  - The escalation deadline (`recovery.escalateAfterHours`, provisional default 12 h, capped at the original window start) is an owner-confirmable setting. Escalation only alerts admin and re-notifies the customer.
+- **Coordination:** Antigravity committed its recovery-outbox work in `40eb8c2`, which touched none of Claude's files. Finding 9 is still open: `reconcileConfirmedBookingSlotHolds` uses plain confirm. CDE-007's lapse detector covers the gap independently, and the two do not conflict.
 - **Verification:**
-  - `paid-slot-hold-integrity` 5/5, stable across 3 runs; red on `1e5739c`: 3 failed / 2 passed (the 2 are guard rails).
-  - `scheduling-integrity` 10/10.
-  - Full backend suite: 891/891; typecheck clean.
-  - Triage visibility: the note contains "requires admin triage", so the admin payments view shows the "Needs triage" badge (`admin.js` around line 776).
+  - `fulfilment-recovery` 16/16, stable across 3 runs.
+  - Red on `b4e2b72`: settlement left the booking `CONFIRMED` with no worker.
+  - Two self-review bugs fixed red→green:
+    - 9b: re-claim targeted the old window;
+    - 9c: a stale hold at the old time was kept.
+  - Mobile `checkout-payment-flow`: 2 red on HEAD's client, green after.
+  - Full backend suite 926/926; mobile 438/438; typecheck clean.
+- **Deploy guard:** the lapse detector only scans visits from 2 days ago onward, so the first sweep after deploy cannot mass-notify customers about historical bookings.
+- **Runtime note:** the dev server on :4000 (DB `zoassist`) restarted at 12:33 and runs the working tree. A read-only check found 0 recovery cases opened there.
 
 ## Deep Engineering Backlog (ranked)
 | ID | Title | Rationale | Impact | Risk | Status |
@@ -53,11 +75,15 @@ The CDE-002 independent review could not run: the reviewer agent was rate-limite
 | CDE-003 | Authorization/IDOR sweep across every route (customer↔worker↔admin isolation) | Comprehensive adversarial test suite with 39 attack vectors | High (P0 class) | Med | COMPLETED (Stage 53) |
 | CDE-004 | Dispatch matching audit (skills fallback, 15 km radius, fairness, starvation) | Dispatch falls back to "all eligible" when no skill matches; no fairness | Med | High (Antigravity in `partner-assignment.ts`) | COMPLETED (Stage 55) |
 | CDE-006 | Paid bookings keep worker capacity (hold expiry vs payment window) | Capture after 10-min hold expiry leaves a paid booking with no worker | High (P0 class) | Med | COMPLETED (review pending) |
+| CDE-007 | Paid-but-unfulfillable booking recovery workflow | Owner decision: no permanent manual triage | High (P0 class) | Med | COMPLETED (review pending) |
+| CDE-008 | Buffer semantics investigation (no behaviour change) | Owner decision: document + test + recommend | Med | Low | COMPLETED: `docs/engineering/deep-engineering/CDE-008-buffer-semantics.md`; owner decisions pending |
 | CDE-005 | Quote engine pass coverage for mixed carts | One pass makes the whole cart free (`quotes.ts`) | Med (revenue) | Policy | BLOCKED (owner decision) |
 
 ## Completed Tasks
 | ID | Description | Commit | Verification | Reviewer | Limitations |
 |---|---|---|---|---|---|
+| CDE-008 | Buffer investigation: 4 inconsistent rules traced; double count has no capacity effect on sold windows; adjacent windows exclude each other under any buffer; extensions can overrun held jobs; `maxDailyBookings` unenforced | (this session) | `buffer-semantics` S1–S8 characterisation | self | behaviour unchanged by decision |
+| CDE-007 | Paid-booking recovery: durable case, ASSIGNMENT_FAILED reuse, honest notice, genuinely-available options, gated all-or-nothing reschedule, existing refund route, retry, crash recovery, lapse detection, deadline escalation, admin queue | (this session) | 16/16 + red on `b4e2b72`; full 926/926; mobile 438/438 | self; independent review pending | admin console panel not built (API only); confirmation copy handoff |
 | CDE-006 | Hold lasts payment window + 5 min grace; settlement confirms, or re-claims via ledger CAS (same worker preferred); lost window flagged `SLOT_LOST` for triage, never double-booked, never auto-refunded | (this commit) | 5/5 red→green; full 891/891 | self; independent review pending | `reconcileConfirmedBookingSlotHolds` (Antigravity) still uses plain confirm, see finding 9 |
 | CDE-002 | Scheduling engine: ledger-CAS claims (P0 double-booking), IST cutoff, all active bookings, reschedule exclusions, no cross-area fallback, no worker UIDs on public API, batched search | `e82588f` (committed by Antigravity's session) | 10/10 red→green; full 886/886 at `1e5739c` | independent review pending (rate-limited) | double-buffer policy question open |
 | CDE-004 | Dispatch matching audit: strict skill taxonomy for housekeeping/cooking, eliminated unqualified relaxation fallback (fails closed), and fixed cold-start starvation with fair 4.85 baseline for unrated specialists | Stage 55 | `dispatch-skills-fairness-starvation.test.ts` 8/8; `geospatial-and-ranking-validation.test.ts` 9/9; full backend 869/869; mobile 433/433 | Agent 5 (approved) | none |
@@ -84,3 +110,13 @@ The CDE-002 independent review could not run: the reviewer agent was rate-limite
 8. **(Resolved by Antigravity in Stage 56 / TSK-BOOKING-SCHEDULE-AND-PASS-INTEGRITY-001.)** Date-bound tests across `worker-slots-and-reservations.test.ts`, `scheduled-booking-integrity.test.ts`, `marketplace-synchronization.test.ts`, `marketplace-lifecycle-recovery.test.ts`, `security-r5-r6-refund-webhook.test.ts`, and `customer-booking-flow.test.ts` shifted from near-term fixed dates (Nov 2026) to far-future dates (Nov 2030), eliminating clock-drift time bombs and same-day cutoff collisions.
 9. **Handoff (CDE-006).** In `services/lifecycle-reconciliation.ts`, `reconcileConfirmedBookingSlotHolds` calls `confirmSlotReservation`, which can only confirm unexpired holds. Switch it to `confirmOrReclaimSlotReservation(bookingId)` from `services/worker-slots.ts`, and flag `SLOT_LOST` the same way settlement does. Also, `routes/bookings.ts` line 1049 discards the result of `confirmSlotReservation(...)`; that is harmless today because it runs right after the claim.
 10. **Policy (owner).** When a paid booking's window is lost (`SLOT_LOST`), the payment is flagged for triage only. Whether to auto-offer a reschedule or auto-refund is a commercial decision; no automatic action was taken.
+11. **`routes/bookings.ts` customer reschedule (Antigravity).** It calls `await rescheduleSlotReservation(...)` and ignores the result, so a booking can move to a time with no worker; the old hold also stays at the old time. Fix: check `.success`, and 409 with rollback on failure, as `POST /v1/fulfilment-recovery/:id/reschedule` does. Duration is also hardcoded to 120; use the window length. CDE-007 heals this after the fact for recovery bookings only (tests 9b/9c).
+12. **Extensions can overrun the worker's next held job (Antigravity, `checkPartnerAvailability`).** It checks only assigned bookings, not holds (CDE-008 S7). This is a real conflict, independent of the buffer policy.
+13. **Dispatch busy check (Antigravity, `partner-assignment.ts`).** It treats a partner as busy only for bookings with the *same* start time, and uses a fixed 120-min duration (CDE-008, rule 3).
+14. **Checkout confirmation copy (Antigravity, `app/checkout/confirmation.tsx`).** For `ASSIGNMENT_FAILED` with `paymentStatus` PAID, suggested text: "Payment received – please choose a new time". The current "No Specialist Found" is honest but does not mention the payment. The booking screen's Reschedule should call `GET/POST /v1/fulfilment-recovery/:id` (genuinely available options, gated) when a case is open.
+15. **The refund route does not return the catalogue seat** (`AvailabilitySlot.bookedCount`) for `ASSIGNMENT_FAILED` refunds. This predates CDE-007 and is minor (the catalogue is not the capacity guard).
+16. **Historical paid-but-unserved bookings** (visit more than 2 days ago, still CONFIRMED and PAID, hold lapsed) are deliberately not auto-notified. They need a one-off admin report before the first production deploy.
+17. **Policy gates (owner):**
+    - `recovery.escalateAfterHours` uses a provisional default of 12 h.
+    - Refunds stay on the existing route: a customer gets a full self-service refund in `ASSIGNMENT_FAILED`. Confirm this policy applies to lost-slot cases.
+    - CDE-008 decisions: the single-counted buffer rule; arrival window vs job length; `maxDailyBookings`.

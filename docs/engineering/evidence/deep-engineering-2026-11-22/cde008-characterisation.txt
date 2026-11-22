@@ -1,0 +1,8 @@
+  ✓ S1. between two holds the required gap is the SUM of both buffers (15 + 15 = 30 min)
+  ✓ S2. each hold keeps the buffer it was created with; the new window adds the worker's current one
+  ✓ S3. against an assigned booking without a hold, the gap is 2 × the worker's buffer
+  ✓ S4. on the standard 2-hour grid, adjacent slots exclude each other under ANY positive buffer (single or double)
+  ✓ S5. with the seeded 3-hour catalogue windows (09–12, 12–15, 15–18) one worker can serve at most 2 of 3
+  ✓ S6. the extension check uses a SINGLE 15-min gap against assigned bookings only; the engine requires 30
+  ✓ S7. the extension check ignores the worker's holds for not-yet-assigned bookings
+  ✓ S8. maxDailyBookings is stored and editable but NOT enforced
