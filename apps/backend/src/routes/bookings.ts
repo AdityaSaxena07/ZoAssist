@@ -18,6 +18,7 @@ import { isInsideBoundingBox, resolveServiceArea } from "@zoassist/shared";
 import { autoAssignPartner } from "../services/partner-assignment.js";
 import { PoolCommitment } from "../models/DemandPool.js";
 import { Assignment } from "../models/Assignment.js";
+import { WorkerSlotReservation } from "../models/WorkerSlot.js";
 import { recordCouponRedemption, revertCouponRedemption } from "../services/coupon-engine.js";
 import { syncPartnerReviewMetrics } from "../services/partner-metrics.js";
 import { dispatchLifecycleNotification } from "../lib/notification-service.js";
@@ -374,6 +375,26 @@ export async function checkPartnerAvailability(
       };
     }
   }
+
+  // Also check worker slot reservations (HELD or CONFIRMED) for the partner on the same date (Finding 12)
+  const reservations = await WorkerSlotReservation.find({
+    partnerUid,
+    date: scheduledDate,
+    status: { $in: ["HELD", "CONFIRMED"] },
+    ...(currentBookingId ? { bookingId: { $ne: currentBookingId } } : {}),
+  }).lean();
+
+  for (const res of reservations) {
+    const resStartMin = res.startMinutes;
+    const bufferMinutes = 15;
+    if (newEndMin + bufferMinutes > resStartMin && resStartMin >= parseTimeToMinutes(newWindowEnd) - 180) {
+      return {
+        available: false,
+        conflictReason: `Assigned specialist has a scheduled reservation (${res.reservationId}) at ${res.windowStart}.`,
+      };
+    }
+  }
+
   return { available: true };
 }
 
@@ -1465,13 +1486,32 @@ router.post("/:bookingId/reschedule", requireAuth, async (req: AuthRequest, res:
   }
 
   // Reschedule conflict-free slot reservation
-  await rescheduleSlotReservation(
+  const durationMinutes = Math.max(60, parseTimeToMinutes(newWindowEnd) - parseTimeToMinutes(newWindowStart));
+  const reschResult = await rescheduleSlotReservation(
     booking.bookingId,
     newDate,
     newWindowStart,
-    120,
+    durationMinutes,
     booking.serviceAreaId,
   );
+
+  if (!reschResult.success && reschResult.conflict) {
+    if (newSlotId && mongoose.isValidObjectId(newSlotId)) {
+      await AvailabilitySlot.findByIdAndUpdate(newSlotId, {
+        $inc: { bookedCount: -1 },
+      }).catch(() => {});
+      if (booking.availabilitySlotId && mongoose.isValidObjectId(booking.availabilitySlotId)) {
+        await AvailabilitySlot.findByIdAndUpdate(booking.availabilitySlotId, {
+          $inc: { bookedCount: 1 },
+        }).catch(() => {});
+      }
+    }
+    res.status(409).json({
+      error: reschResult.reason || "The selected time slot is no longer available. Please choose another window.",
+      code: "SLOT_CAPACITY_EXHAUSTED",
+    });
+    return;
+  }
 
   // Cancel any active offer/assignment if specialist was previously assigned
   const hadAssignedPartner = Boolean(booking.assignedPartner?.partnerUid);

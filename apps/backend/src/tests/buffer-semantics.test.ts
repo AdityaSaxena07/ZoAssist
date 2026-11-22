@@ -120,10 +120,10 @@ describe("CDE-008 · buffer semantics as implemented today", () => {
     expect((await isPartnerAvailableForWindow(W, sched, DATE, m("11:30"), m("13:30"), 15, undefined, "ZA-BUFSEM-none")).available).toBe(false);
   });
 
-  it("S7. the extension check ignores the worker's holds for not-yet-assigned bookings", async () => {
+  it("S7. the extension check detects the worker's holds and rejects overrunning not-yet-assigned bookings", async () => {
     const a = await assignedBooking("09:00", "11:00");
     expect((await claim("11:30", "13:30")).success).toBe(true); // next job held for this worker, not assigned yet
-    expect((await checkPartnerAvailability(W, a, DATE, "12:00")).available).toBe(true); // overruns the held 11:30 job
+    expect((await checkPartnerAvailability(W, a, DATE, "12:00")).available).toBe(false); // correctly rejects overrun of held 11:30 job
   });
 
   it("S8. maxDailyBookings is stored and editable but NOT enforced", async () => {

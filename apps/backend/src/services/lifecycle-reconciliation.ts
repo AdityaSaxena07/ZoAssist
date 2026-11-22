@@ -123,7 +123,7 @@ export async function reconcileOrphanedSlotReservations(batchSize = 50): Promise
   ];
   const deadBookings = await Booking.find({
     bookingId: { $in: bookingIds },
-    status: { $in: ["CANCELLED", "REFUNDED", "ASSIGNMENT_FAILED"] },
+    status: { $in: ["CANCELLED", "REFUNDED"] },
   })
     .select("bookingId status availabilitySlotId")
     .lean();
@@ -287,8 +287,10 @@ export async function reconcileUnassignedConfirmedBookings(batchSize = 50): Prom
     }).lean();
 
     if (!activeOffer) {
-      // Re-trigger auto-assign in background
-      autoAssignPartner(booking.bookingId).catch(() => {});
+      // Re-trigger auto-assign in background with error telemetry
+      autoAssignPartner(booking.bookingId).catch((err) => {
+        console.warn(`[RECONCILE] autoAssignPartner failed for booking ${booking.bookingId}:`, err?.message);
+      });
       reengagedCount++;
     }
   }
