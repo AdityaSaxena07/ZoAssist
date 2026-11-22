@@ -300,6 +300,7 @@ export default function CheckoutReviewScreen() {
     if (!trimmed) return;
     lastQuoteRequestKeyRef.current = "";
     setCouponError(null);
+    createdBookingIdRef.current = null;
     setCreatedBookingId(null);
     setAppliedCoupon(trimmed);
   }
@@ -308,6 +309,7 @@ export default function CheckoutReviewScreen() {
     lastQuoteRequestKeyRef.current = "";
     setAppliedCoupon(null);
     setCouponError(null);
+    createdBookingIdRef.current = null;
     setCreatedBookingId(null);
     setCouponInput("");
   }
@@ -463,8 +465,8 @@ export default function CheckoutReviewScreen() {
 
     if (new Date(quote.expiresAt) <= new Date()) {
       setIsSubmitting(false);
+      setQuoteError("Pricing quote expired. Refreshing prices now...");
       setRetryCount((c) => c + 1);
-      Alert.alert("Quote Refreshing", "Pricing quote expired. Refreshing prices now...");
       return;
     }
 
@@ -473,7 +475,30 @@ export default function CheckoutReviewScreen() {
       let bookingId = createdBookingIdRef.current ?? createdBookingId;
 
       if (!bookingId) {
-        // 1. Create booking on backend (deduplicated on retries)
+        // Upfront gateway check: If payment is required and gateway is known to be unavailable,
+        // do not create an unpaid pending booking.
+        let currentConfig = paymentConfig;
+        if (paymentRequired && currentConfig === null) {
+          try {
+            const cfg = await paymentApi.config();
+            currentConfig = cfg.data;
+            setPaymentConfig(cfg.data);
+          } catch {
+            // ignore network blip; continue
+          }
+        }
+        if (paymentRequired && currentConfig && !currentConfig.enabled) {
+          setPaymentNotice({
+            tone: "error",
+            title: "Online payment isn't available",
+            message: "We can't take payments on this server right now, so this booking can't be placed. You won't be charged.",
+            bookingId: null,
+            canRetry: false,
+          });
+          return;
+        }
+
+        // 1. Create booking on backend (deduplicated on retries with idempotency key)
         const bookingPayload = {
           serviceAreaId: quote.serviceAreaId || serviceAreaId || "greater-noida",
           items: quote.items.map((i) => ({
@@ -498,6 +523,9 @@ export default function CheckoutReviewScreen() {
           quoteId: quote.quoteId,
           quoteToken: quote.quoteToken,
           quoteExpiresAt: quote.expiresAt,
+          idempotencyKey: quote.quoteToken
+            ? `chk_${quote.quoteToken}`
+            : `chk_${slot?.id || "slot"}_${slot?.date || "date"}_${items.map((i) => `${i.serviceId}:${i.qty}`).join("_")}`,
           ...(appliedCoupon || (quote as any).appliedCoupon?.code ? { couponCode: appliedCoupon || (quote as any).appliedCoupon?.code } : {}),
           ...(selectedPassId ? { appliedUserPassId: selectedPassId } : {}),
           specialInstructions: specialInstructions ?? "",
@@ -539,7 +567,7 @@ export default function CheckoutReviewScreen() {
           setPaymentNotice({
             tone: "error",
             title: "Online payment isn't available",
-            message: "We couldn't start a secure payment on this server. You haven't been charged. Please try again later.",
+            message: "We couldn't start a secure payment on this server. You haven't been charged. Your booking has been saved as Payment Pending in My Bookings.",
             bookingId,
             canRetry: false,
           });
@@ -548,7 +576,7 @@ export default function CheckoutReviewScreen() {
         setPaymentNotice({
           tone: "error",
           title: "Payment didn't start",
-          message: `${errorMessage(payErr, "We couldn't start the payment.")} You haven't been charged.`,
+          message: `${errorMessage(payErr, "We couldn't start the payment.")} You haven't been charged. Your booking has been saved as Payment Pending in My Bookings.`,
           bookingId,
           canRetry: true,
         });
@@ -623,10 +651,13 @@ export default function CheckoutReviewScreen() {
         navigateToSignIn();
         return;
       } else {
-        Alert.alert(
-          "Booking Failed",
-          errorMessage(err, "We couldn't confirm your booking. Please try again."),
-        );
+        setPaymentNotice({
+          tone: "error",
+          title: "Booking could not be placed",
+          message: errorMessage(err, "We couldn't confirm your booking. Please try again."),
+          bookingId: null,
+          canRetry: true,
+        });
       }
     } finally {
       setIsSubmitting(false);

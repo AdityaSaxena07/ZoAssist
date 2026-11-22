@@ -88,6 +88,7 @@ const bookingCreateSchema = z.object({
   poolCommitmentId: z.string().optional(),
   appliedPool: z.any().optional(),
   appliedUserPassId: z.string().optional(),
+  passDiscountPaise: z.number().int().min(0).optional(),
   specialInstructions: z.string().max(500).default(""),
   idempotencyKey: z.string().optional(),
   bookingType: z.enum(["INSTANT", "SCHEDULED"]).default("SCHEDULED"),
@@ -746,13 +747,22 @@ router.post("/", requireAuth, async (req: AuthRequest, res: Response): Promise<v
   await connectMongo();
 
   // 1. Idempotency check (strictly scoped to caller customer UID)
-  if (body.idempotencyKey) {
+  const idempotencyKey = body.idempotencyKey || (req.headers["x-idempotency-key"] as string | undefined);
+  if (idempotencyKey) {
     const existing = await Booking.findOne({
-      idempotencyKey: body.idempotencyKey,
+      idempotencyKey,
       customerUid: req.user!.uid,
     }).lean();
     if (existing) {
-      res.json({ data: { id: existing.bookingId, status: existing.status } });
+      res.json({
+        data: {
+          id: existing.bookingId,
+          bookingId: existing.bookingId,
+          status: existing.status,
+          paymentStatus: existing.paymentStatus,
+          totalPaise: existing.totalPaise,
+        },
+      });
       return;
     }
   }
@@ -1008,6 +1018,9 @@ router.post("/", requireAuth, async (req: AuthRequest, res: Response): Promise<v
     } else {
       status = "PENDING_PAYMENT";
       paymentStatus = "PENDING";
+      if (body.appliedUserPassId && redeemedUserPass) {
+        passAmountRedeemedPaise = body.passDiscountPaise ?? body.discountPaise ?? 0;
+      }
     }
 
     booking = await Booking.create({
@@ -1043,11 +1056,11 @@ router.post("/", requireAuth, async (req: AuthRequest, res: Response): Promise<v
       estimatedArrivalMinutes: 15,
       quoteId: body.quoteId,
       couponCode: effectiveCouponCode,
-      ...(body.appliedUserPassId ? { appliedUserPassId: body.appliedUserPassId, passDiscountPaise: body.discountPaise } : {}),
+      ...(body.appliedUserPassId ? { appliedUserPassId: body.appliedUserPassId, passDiscountPaise: body.passDiscountPaise ?? body.discountPaise } : {}),
       ...(body.poolCommitmentId ? { poolCommitmentId: body.poolCommitmentId } : {}),
       ...(body.appliedPool ? { appliedPool: body.appliedPool } : {}),
       ...(body.specialInstructions ? { specialInstructions: body.specialInstructions } : {}),
-      ...(body.idempotencyKey ? { idempotencyKey: body.idempotencyKey } : {}),
+      ...(idempotencyKey ? { idempotencyKey } : {}),
     });
 
     // Claim conflict-free worker slot reservation for scheduled capacity (TSK-WORKER-SLOTS-001 / CDE-002)
@@ -1132,7 +1145,22 @@ router.post("/", requireAuth, async (req: AuthRequest, res: Response): Promise<v
         serviceName: booking.items?.[0]?.serviceName,
       });
     }
-  } catch (err) {
+  } catch (err: any) {
+    if (err?.code === 11000 && idempotencyKey) {
+      const winner = await Booking.findOne({ idempotencyKey, customerUid: req.user!.uid }).lean();
+      if (winner) {
+        res.status(200).json({
+          data: {
+            id: winner.bookingId,
+            bookingId: winner.bookingId,
+            status: winner.status,
+            paymentStatus: winner.paymentStatus,
+            totalPaise: winner.totalPaise,
+          },
+        });
+        return;
+      }
+    }
     if (slotReservation?.reservationId) {
       await releaseSlotReservation(slotReservation.reservationId, "BOOKING_CREATION_FAILED").catch(() => {});
     }
