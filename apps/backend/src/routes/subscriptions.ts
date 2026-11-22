@@ -96,12 +96,12 @@ router.get("/partners", async (req: Request, res: Response): Promise<void> => {
         name: p.fullName,
         fullName: p.fullName,
         phone: maskPartnerPhone(p.phone),
-        gender: p.gender || (p.fullName.includes("Rajesh") || p.fullName.includes("Vikram") ? "MALE" : "FEMALE"),
+        gender: p.gender || "OTHER",
         primaryService: p.primaryService,
-        rating: p.rating ?? 4.9,
-        reviewCount: p.reviewCount ?? 50,
-        experienceYears: p.experienceYears ?? 3,
-        completedBookings: p.completedBookings ?? 100,
+        rating: typeof p.rating === "number" ? p.rating : null,
+        reviewCount: typeof p.reviewCount === "number" ? p.reviewCount : 0,
+        experienceYears: typeof p.experienceYears === "number" ? p.experienceYears : 0,
+        completedBookings: typeof p.completedBookings === "number" ? p.completedBookings : 0,
         hourlyRatePaise: p.hourlyRatePaise ?? 14900,
         monthlyRatePaise: p.monthlyRatePaise ?? 349900,
         bio: p.bio ?? "",
@@ -125,6 +125,7 @@ const createSubscriptionSchema = z.object({
   serviceAreaId: z.string().min(1),
   preferredPartnerUid: z.string().optional(),
   preferredGender: z.enum(["ANY", "FEMALE", "MALE"]).default("ANY").optional(),
+  cookPersons: z.number().int().min(1).max(10).optional(),
   address: z.object({
     flatOrHouse: z.string().min(1),
     societyOrBuilding: z.string().default(""),
@@ -191,8 +192,11 @@ router.post("/", requireAuth, async (req: AuthRequest, res: Response): Promise<v
           partnerUid: pt.uid,
           name: pt.fullName,
           phone: pt.phone,
-          gender: (pt as any).gender ?? "FEMALE",
-          rating: (pt as any).rating ?? 4.9,
+          gender: pt.gender || "OTHER",
+          rating: typeof (pt as any).rating === "number" ? (pt as any).rating : null,
+          reviewCount: typeof (pt as any).reviewCount === "number" ? (pt as any).reviewCount : 0,
+          experienceYears: typeof (pt as any).experienceYears === "number" ? (pt as any).experienceYears : 0,
+          completedBookings: typeof (pt as any).completedBookings === "number" ? (pt as any).completedBookings : 0,
           hourlyRatePaise: (pt as any).hourlyRatePaise ?? 14900,
           monthlyRatePaise: (pt as any).monthlyRatePaise ?? 349900,
           bio: (pt as any).bio ?? "",
@@ -217,8 +221,11 @@ router.post("/", requireAuth, async (req: AuthRequest, res: Response): Promise<v
           partnerUid: pt.uid,
           name: pt.fullName,
           phone: pt.phone,
-          gender: (pt as any).gender ?? "FEMALE",
-          rating: (pt as any).rating ?? 4.9,
+          gender: pt.gender || "OTHER",
+          rating: typeof (pt as any).rating === "number" ? (pt as any).rating : null,
+          reviewCount: typeof (pt as any).reviewCount === "number" ? (pt as any).reviewCount : 0,
+          experienceYears: typeof (pt as any).experienceYears === "number" ? (pt as any).experienceYears : 0,
+          completedBookings: typeof (pt as any).completedBookings === "number" ? (pt as any).completedBookings : 0,
           hourlyRatePaise: (pt as any).hourlyRatePaise ?? 14900,
           monthlyRatePaise: (pt as any).monthlyRatePaise ?? 349900,
           bio: (pt as any).bio ?? "",
@@ -226,9 +233,20 @@ router.post("/", requireAuth, async (req: AuthRequest, res: Response): Promise<v
       }
     }
 
-    // Determine final price: Monthly plans depend upon chosen partner's monthly rate!
+    // Determine final price:
+    // For cooking plans, price scales dynamically per-person based on specialist verified monthly rate (or plan base)
+    // For other monthly plans, price matches chosen partner's monthly rate.
+    const isCookPlan =
+      plan.serviceId === "home-cook-service" ||
+      (plan.name || "").toLowerCase().includes("cook");
+
     let finalPricePaise = plan.pricePaise;
-    if (plan.billingFrequency === "MONTHLY" && assignedPartnerData?.monthlyRatePaise) {
+    if (isCookPlan) {
+      const count = parsed.data.cookPersons && parsed.data.cookPersons >= 1 ? parsed.data.cookPersons : 2;
+      const baseForTwo = assignedPartnerData?.monthlyRatePaise || plan.pricePaise || 260000;
+      const perPersonRate = Math.round(baseForTwo / 2);
+      finalPricePaise = perPersonRate * count;
+    } else if (plan.billingFrequency === "MONTHLY" && assignedPartnerData?.monthlyRatePaise) {
       finalPricePaise = assignedPartnerData.monthlyRatePaise;
     }
 
@@ -258,6 +276,7 @@ router.post("/", requireAuth, async (req: AuthRequest, res: Response): Promise<v
       endDate: endDateStr,
       preferredSlot,
       preferredGender: preferredGender ?? "ANY",
+      cookPersons: isCookPlan ? (parsed.data.cookPersons ?? 2) : undefined,
       assignedPartner: assignedPartnerData,
       visitsTotal: plan.totalVisits,
       visitsCompleted: 0,

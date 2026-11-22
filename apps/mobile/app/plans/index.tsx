@@ -26,7 +26,7 @@ interface Specialist {
   name: string;
   phone: string;
   gender: "FEMALE" | "MALE" | "OTHER";
-  rating: number;
+  rating: number | null;
   reviewCount: number;
   experienceYears: number;
   completedBookings: number;
@@ -297,6 +297,7 @@ export default function PlansScreen() {
           serviceAreaId: activeServiceArea?.id || "greater-noida-central",
           ...(selectedPartnerUid ? { preferredPartnerUid: selectedPartnerUid } : {}),
           preferredGender: candidateGender === "ALL" ? "ANY" : candidateGender,
+          ...(isCookPlan ? { cookPersons } : {}),
           address: addressToUse,
         },
         firebaseToken,
@@ -307,13 +308,18 @@ export default function PlansScreen() {
       void refetchMySubscriptions();
 
       const isActive = (created as any)?.data?.subscription?.status === "ACTIVE";
+      const specialistGenderLabel =
+        chosenSpecialist?.gender === "FEMALE" ? "Female" : chosenSpecialist?.gender === "MALE" ? "Male" : "Specialist";
+      const specialistRatingLabel =
+        chosenSpecialist?.rating != null ? `, ${chosenSpecialist.rating.toFixed(1)} ★` : "";
+
       Alert.alert(
         isActive ? "Subscription confirmed" : "Subscription requested",
         isActive
           ? `Your subscription to "${activePlan.name}" is active.`
           : `We've saved your request for "${activePlan.name}". It starts once payment is confirmed; our team will contact you to complete it.\n\n${
           chosenSpecialist
-            ? `Dedicated Specialist: ${chosenSpecialist.name} (${chosenSpecialist.gender === "FEMALE" ? "Female" : "Male"}, ${chosenSpecialist.rating} ★)\nDirect support will contact you for slot schedule.`
+            ? `Dedicated Specialist: ${chosenSpecialist.name} (${specialistGenderLabel}${specialistRatingLabel})\nDirect support will contact you for slot schedule.`
             : "A verified specialist closest to your area is being assigned for your trial visits."
         }`,
         [{ text: "View Bookings", onPress: () => router.push("/(tabs)/bookings") }],
@@ -813,21 +819,35 @@ export default function PlansScreen() {
                             <Ionicons name="checkmark-circle" size={15} color={BRAND} />
                             <View style={styles.genderTag}>
                               <Text style={styles.genderTagText}>
-                                {partner.gender === "FEMALE" ? "Female" : "Male"}
+                                {partner.gender === "FEMALE" ? "Female" : partner.gender === "MALE" ? "Male" : "Specialist"}
                               </Text>
                             </View>
                           </View>
 
                           <View style={styles.metaRow}>
-                            <View style={styles.ratingBadge}>
-                              <Ionicons name="star" size={12} color="#f59e0b" />
-                              <Text style={styles.ratingNum}>{partner.rating}</Text>
-                              <Text style={styles.ratingCount}>({partner.reviewCount})</Text>
-                            </View>
-                            <Text style={styles.metaDot}>•</Text>
-                            <Text style={styles.metaText}>{partner.experienceYears}y exp</Text>
-                            <Text style={styles.metaDot}>•</Text>
-                            <Text style={styles.metaText}>{partner.completedBookings}+ tasks</Text>
+                            {partner.rating != null && partner.reviewCount > 0 ? (
+                              <View style={styles.ratingBadge}>
+                                <Ionicons name="star" size={12} color="#f59e0b" />
+                                <Text style={styles.ratingNum}>{partner.rating.toFixed(1)}</Text>
+                                <Text style={styles.ratingCount}>({partner.reviewCount})</Text>
+                              </View>
+                            ) : (
+                              <View style={[styles.ratingBadge, { backgroundColor: "#F1F5F9" }]}>
+                                <Text style={[styles.ratingNum, { color: MUTED, fontSize: 11 }]}>New Specialist</Text>
+                              </View>
+                            )}
+                            {partner.experienceYears > 0 ? (
+                              <>
+                                <Text style={styles.metaDot}>•</Text>
+                                <Text style={styles.metaText}>{partner.experienceYears}y exp</Text>
+                              </>
+                            ) : null}
+                            {partner.completedBookings > 0 ? (
+                              <>
+                                <Text style={styles.metaDot}>•</Text>
+                                <Text style={styles.metaText}>{partner.completedBookings}+ tasks</Text>
+                              </>
+                            ) : null}
                           </View>
                         </View>
                         <View style={styles.radio}>

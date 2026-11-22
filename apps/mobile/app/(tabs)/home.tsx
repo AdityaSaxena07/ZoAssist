@@ -119,11 +119,6 @@ export default function HomeScreen() {
   const publicConfig = usePublicConfig();
   const bannerScrollRef = useRef<ScrollView>(null);
 
-  // Without login, home screen will not open!
-  if (!isAuthLoading && !uid) {
-    return <Redirect href="/(auth)/sign-in" />;
-  }
-
   const handleCopyCoupon = (code: string) => {
     triggerHaptic("medium");
     setCopiedCoupon(code);
@@ -325,6 +320,12 @@ export default function HomeScreen() {
     }
   }
 
+  // Without login, home screen will not open!
+  // Placed after all hook invocations to preserve stable hooks execution order.
+  if (!isAuthLoading && !uid) {
+    return <Redirect href="/(auth)/sign-in" />;
+  }
+
   return (
     <SafeAreaView style={styles.container} edges={["top"]}>
       {/* ── App Header ── */}
@@ -396,7 +397,7 @@ export default function HomeScreen() {
           )
         }
       >
-        {publicConfig.announcement.enabled ? (
+        {publicConfig?.announcement?.enabled ? (
           <StatusCard
             tone={publicConfig.announcement.tone}
             title={publicConfig.announcement.tone === "warning" ? "Service update" : "Good to know"}

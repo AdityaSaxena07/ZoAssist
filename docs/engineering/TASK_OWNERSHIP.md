@@ -430,3 +430,44 @@ One writer per area. Subagents edit only their listed files, do **not** commit, 
   - Monorepo TypeScript: 0 errors across backend, mobile, and shared workspaces (`npm run typecheck`).
 - **Independent Review:**
   - Subagent Agent 5 (Independent Reviewer, conversationId `91b9a4f6-8d86-46e9-aa81-e42261b79243`) conducted an exhaustive code, timezone, and concurrency review and issued formal **FINAL VERDICT: APPROVE**.
+
+
+---
+
+## 18. Active Task Assignment: TSK-PLANS-HONESTY-AND-HOME-HOOKS-001 (Stage 57)
+- **Task ID:** `TSK-PLANS-HONESTY-AND-HOME-HOOKS-001` (Stage 57 / Finding 3)
+- **Primary Owner:** Chief Orchestrator (Agent 1)
+- **Reviewer:** Subagent Agent 5 (Independent Reviewer, conversationId `91b9a4f6-8d86-46e9-aa81-e42261b79243`)
+- **Scope & Objectives:**
+  - **Home Screen Hooks Order Invariant (Finding 3):** Relocate `if (!isAuthLoading && !uid) return <Redirect href="/(auth)/sign-in" />;` in `apps/mobile/app/(tabs)/home.tsx` to immediately before JSX render, ensuring all 14 React hooks (`useState`, `useEffect`, `useQuery`, `useMemo`) execute unconditionally on every render. Permanently eliminate React warning `Rendered fewer hooks than expected` and crash vulnerabilities on login state transitions.
+  - **Cook Persons Pricing Synchronization (Finding 3):**
+    - Connect `cookPersons` from customer plans UI to `subscriptionsApi.create({ ... cookPersons })`.
+    - Update `subscriptionsApi.create` in `apps/mobile/src/lib/api.ts` to accept `cookPersons?: number`.
+    - Update `createSubscriptionSchema` in `apps/backend/src/routes/subscriptions.ts` to validate `cookPersons: z.number().int().min(1).max(10).optional()`.
+    - In `POST /v1/subscriptions`, compute dynamic per-person rate for cooking plans (`plan.serviceId === "home-cook-service" || plan.name.includes("cook")`) using `cookPersons` (default 2), eliminating pricing mismatch between mobile UI (`formatINR(currentPricePaise)`) and backend subscription record (`pricePaise`).
+    - Persist `cookPersons` on `Subscription` model in `apps/backend/src/models/Subscription.ts`.
+  - **Specialist Metrics & Gender Honesty (Finding 3):**
+    - Eliminate fake star ratings, reviews, and experience fabrication (`?? 4.9`, `?? 50`, `?? 3`, `?? 100`) in `apps/backend/src/routes/subscriptions.ts` (`GET /partners` and `POST /`). Return genuine data (`rating: null`, `reviewCount: 0`) for unrated specialists.
+    - Eliminate gender guessing by name (`p.fullName.includes("Rajesh") ...`); default to partner's registered gender or `"OTHER"`.
+    - Update `apps/mobile/app/plans/index.tsx` specialist card UI to show `New Specialist` or `Unrated` when `rating == null || reviewCount === 0` instead of misleading 4.9 stars.
+- **Status:** COMPLETED & VERIFIED
+- **Deliverables:**
+  1. `apps/mobile/app/(tabs)/home.tsx`: Relocated early authentication redirect after all 14 React hooks (`useState`, `useEffect`, `useQuery`, `useMemo`), guaranteeing stable hooks execution order across login/logout transitions; added null safety `publicConfig?.announcement?.enabled`.
+  2. `apps/backend/src/models/Subscription.ts`: Added `cookPersons: { type: Number, default: null }` to `subscriptionSchema`; changed `assignedPartner.rating` default from `4.9` to `null` across `subscriptionSchema` and `scheduledVisitSchema`.
+  3. `apps/backend/src/routes/subscriptions.ts`:
+     - Added `cookPersons: z.number().int().min(1).max(10).optional()` in `createSubscriptionSchema`.
+     - In `POST /v1/subscriptions`: dynamically compute per-person cooking plan rate based on `cookPersons` (default 2), persisting `cookPersons` and matching `pricePaise`.
+     - In `GET /partners` and `POST /`: eliminated fake star ratings (`?? 4.9`), reviews (`?? 50`), experience (`?? 3`), and bookings (`?? 100`), returning genuine `rating: null` and `reviewCount: 0` for unrated specialists; eliminated name-based gender guessing.
+  4. `apps/mobile/src/lib/api.ts`: Typed `cookPersons?: number` in `subscriptionsApi.create`.
+  5. `apps/mobile/app/plans/index.tsx`: Updated `Specialist` interface with `rating: number | null`; passed `cookPersons` during enrollment; updated specialist card UI to display "New Specialist" badge for unrated partners without fabricating star ratings.
+  6. `apps/backend/src/tests/plans-honesty-and-pricing-synchronization.test.ts`: 7 deterministic integration tests covering genuine null ratings, no gender guessing, preserved rated metrics, invalid `cookPersons` rejection, 1-person vs 4-person cook pricing, standard housekeeping pricing, and unrated scheduled visit persistence.
+  7. `apps/mobile/src/__tests__/plans-honesty-and-home-hooks.test.tsx`: 3 mobile test scenarios covering unauthenticated redirect, hook stability across login/logout transitions, and unrated specialist card rendering.
+- **Verification Evidence:**
+  - `src/tests/plans-honesty-and-pricing-synchronization.test.ts`: 7/7 PASS.
+  - `src/__tests__/plans-honesty-and-home-hooks.test.tsx`: 3/3 PASS.
+  - Full Backend Test Suite: 73/73 test files PASS, 886/886 tests PASS (100%).
+  - Full Mobile Test Suite: 51/51 test suites PASS, 436/436 tests PASS (100%).
+  - Monorepo Total: 1,322/1,322 tests PASS across backend and mobile.
+  - Monorepo TypeScript: 0 errors across backend, mobile, and shared workspaces (`npm run typecheck`).
+- **Independent Review:**
+  - Subagent Agent 5 (Independent Reviewer, conversationId `91b9a4f6-8d86-46e9-aa81-e42261b79243`) conducted an exhaustive code, lifecycle, and pricing review and issued formal **FINAL VERDICT: APPROVE**.

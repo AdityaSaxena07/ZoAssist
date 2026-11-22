@@ -656,8 +656,21 @@ export const subscriptionsApi = {
       return { data: [] };
     }
   },
-  create: (body: unknown, token: string) =>
-    api.post<{ data: import("@zoassist/shared").Subscription }>("/subscriptions", body, token),
+  create: (
+    body:
+      | {
+          planId: string;
+          startDate: string;
+          preferredSlot: string;
+          serviceAreaId: string;
+          preferredPartnerUid?: string;
+          preferredGender?: string;
+          cookPersons?: number;
+          address: Record<string, unknown>;
+        }
+      | unknown,
+    token: string,
+  ) => api.post<{ data: import("@zoassist/shared").Subscription }>("/subscriptions", body, token),
   getMySubscriptions: (token: string) =>
     api.get<{ data: import("@zoassist/shared").Subscription[] }>("/subscriptions/my", token),
   // Lifecycle (TSK-SUBSCRIPTION-EXTENSION-LIFECYCLE-001): server enforces ownership and allowed transitions.
