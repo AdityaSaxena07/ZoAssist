@@ -6,6 +6,7 @@ import { connectMongo } from "./lib/mongodb.js";
 import { getPaymentGatewayStatus } from "./lib/razorpay.js";
 import { startAssignmentSweeper, stopAssignmentSweeper } from "./services/partner-assignment.js";
 import { startFulfilmentRecoverySweeper, stopFulfilmentRecoverySweeper } from "./services/fulfilment-recovery.js"; // CDE-007
+import { startRefundReconciler, stopRefundReconciler } from "./services/refund-execution.js"; // CDE-009
 
 validateBootEnvironment();
 
@@ -20,6 +21,7 @@ async function start() {
       logger.info("MongoDB connected.");
       startAssignmentSweeper();
       startFulfilmentRecoverySweeper();
+      startRefundReconciler();
     } else {
       logger.warn("MONGODB_URI not set — database features will error at runtime.");
     }
@@ -41,6 +43,7 @@ async function start() {
       logger.info("Graceful shutdown initiated...");
       stopAssignmentSweeper();
       stopFulfilmentRecoverySweeper();
+      stopRefundReconciler();
       server.close(() => {
         logger.info("Server closed.");
         process.exit(0);

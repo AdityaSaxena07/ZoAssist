@@ -1,7 +1,8 @@
 import { Router, type Request, type Response, type NextFunction } from "express";
 import { timingSafeEqual, createHash } from "node:crypto";
 import { isProduction, isExplicitDevOrTest, isTestModeEnabled } from "../lib/env-validator.js";
-import { isRazorpayConfigured, createRazorpayRefund } from "../lib/razorpay.js";
+import { isRazorpayConfigured } from "../lib/razorpay.js";
+import { executeGatewayRefund } from "../services/refund-execution.js";
 import { connectMongo } from "../lib/mongodb.js";
 import { getParam } from "../lib/params.js";
 import {
@@ -4193,20 +4194,30 @@ router.post(
           res.status(409).json({ error: "Payment has no gateway payment id; refund cannot be executed.", code: "NO_GATEWAY_PAYMENT_ID" });
           return;
         }
-        try {
-          const rfnd = await createRazorpayRefund({
-            paymentId: pId,
-            amountPaise: claimed.amountPaise,
-            notes: { bookingId, reason: refundReason },
-          });
-          refundId = rfnd.id;
-          gatewayStatus = String(rfnd.status || "pending");
-        } catch (err) {
-          console.error("[ADMIN-FINANCE] Razorpay refund API failed:", (err as Error)?.message);
+        // Provider-verified (CDE-009): adopts an existing refund; an unknown outcome is never recorded as failed.
+        const outcome = await executeGatewayRefund({
+          gatewayPaymentId: pId,
+          amountPaise: claimed.amountPaise,
+          notes: { bookingId, reason: refundReason },
+        });
+        if (outcome.kind === "REJECTED") {
+          console.error("[ADMIN-FINANCE] Razorpay refund rejected:", outcome.message);
           await Payment.updateOne({ _id: claimed._id }, { $set: { refundStatus: "FAILED" } });
           res.status(502).json({ error: "The payment gateway did not accept the refund. No refund was recorded; you can retry.", code: "GATEWAY_REFUND_FAILED" });
           return;
         }
+        if (outcome.kind === "IN_DOUBT") {
+          console.error("[ADMIN-FINANCE] Razorpay refund outcome unknown:", outcome.message);
+          await Payment.updateOne({ _id: claimed._id }, { $set: { refundStatus: "REQUESTED" } });
+          res.status(202).json({
+            error: "The gateway did not confirm whether the refund was created. It is being verified automatically; do not issue it again.",
+            code: "REFUND_VERIFYING",
+            detail: outcome.message,
+          });
+          return;
+        }
+        refundId = outcome.refund.id;
+        gatewayStatus = String(outcome.refund.status || "pending");
       }
 
       const completed = !liveGateway || gatewayStatus === "processed";

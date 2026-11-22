@@ -19,6 +19,7 @@ import {
 import { requireAuth, requireRole, type AuthRequest } from "../middleware/auth.js";
 import { dispatchLifecycleNotification } from "../lib/notification-service.js";
 import { PAID_ACTIVE_BOOKING_STATUSES, settleCapturedPayment } from "../services/payment-settlement.js";
+import { executeGatewayRefund, recordGatewayRefund } from "../services/refund-execution.js";
 
 const router = Router();
 
@@ -480,7 +481,8 @@ router.post("/webhook", async (req: Request, res: Response): Promise<void> => {
     const payment = orConditions.length > 0 ? await Payment.findOne({ $or: orConditions }) : null;
 
     if (payment) {
-      payment.refundStatus = "PROCESSING";
+      // Webhooks can arrive out of order: refund.created after refund.processed must not regress it.
+      if (payment.refundStatus !== "COMPLETED") payment.refundStatus = "PROCESSING";
       payment.refundId = rId || payment.refundId || null;
       payment.refundAmountPaise = rAmount || payment.amountPaise;
       if (!payment.eventIds.includes(rawEventId)) {
@@ -690,33 +692,35 @@ router.post("/:bookingId/refund", requireAuth, async (req: AuthRequest, res: Res
       return;
     }
 
-    let rfnd;
-    try {
-      rfnd = await createRazorpayRefund({
-        paymentId: gatewayPaymentId,
-        amountPaise: payment.amountPaise,
-        notes: { bookingId: booking.bookingId },
-      });
-    } catch (err) {
-      await Payment.updateOne({ _id: payment._id }, { $set: { refundStatus: "FAILED" } });
-      console.error("[PAYMENTS-REFUND] Gateway refund failed:", (err as Error)?.message);
+    // Provider-verified execution (CDE-009): adopts a refund that already exists, distinguishes a definite
+    // rejection (retry allowed) from an unknown outcome (in doubt: no retry until reconciled).
+    const outcome = await executeGatewayRefund({
+      gatewayPaymentId,
+      amountPaise: payment.amountPaise,
+      notes: { bookingId: booking.bookingId },
+    });
+    if (outcome.kind === "REJECTED") {
+      await Payment.updateOne({ _id: payment._id, refundStatus: "REQUESTED" }, { $set: { refundStatus: "FAILED" } });
+      console.error("[PAYMENTS-REFUND] Gateway refund rejected:", outcome.message);
       res.status(502).json({ error: "The refund could not be started. Please try again.", code: "GATEWAY_REFUND_FAILED" });
       return;
     }
+    if (outcome.kind === "IN_DOUBT") {
+      // The claim stays REQUESTED: a second tap gets 409, and the reconciler settles it from provider state.
+      console.error("[PAYMENTS-REFUND] Gateway refund outcome unknown:", outcome.message);
+      res.status(202).json({
+        success: true,
+        bookingId: booking.bookingId,
+        refundStatus: "PROCESSING",
+        code: "REFUND_VERIFYING",
+        message: "We're confirming your refund with the bank. Please don't request it again; we'll update you shortly.",
+      });
+      return;
+    }
 
-    const processed = String(rfnd.status || "").toLowerCase() === "processed";
-    await Payment.updateOne(
-      { _id: payment._id },
-      {
-        $set: processed
-          ? { status: "REFUNDED", refundStatus: "COMPLETED", refundId: rfnd.id, refundAmountPaise: rfnd.amount, refundedAt: new Date() }
-          : { refundStatus: "PROCESSING", refundId: rfnd.id, refundAmountPaise: rfnd.amount },
-      },
-    );
-    await Booking.updateOne(
-      { bookingId: booking.bookingId },
-      { $set: processed ? { status: "REFUNDED", paymentStatus: "REFUNDED" } : { status: "REFUND_PENDING" } },
-    );
+    const rfnd = outcome.refund;
+    const recorded = await recordGatewayRefund(payment._id, booking.bookingId, rfnd);
+    const processed = recorded === "COMPLETED";
 
     res.json({
       success: true,

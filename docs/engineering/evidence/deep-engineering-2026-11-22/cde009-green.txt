@@ -1,0 +1,8 @@
+  ✓ R0. the normal path still refunds once (unchanged policy)
+  ✓ R1. a lost gateway response is in doubt, never FAILED: no second refund, the reconciler adopts the provider's
+  ✓ R2. a definite gateway rejection is FAILED and may be retried (after a provider check)
+  ✓ R3. a refund that already exists at the provider is adopted, never created twice
+  ✓ R4. refund.created arriving after refund.processed does not downgrade the refund
+  ✓ R5. a PROCESSING refund whose refund.processed webhook never arrives completes from provider state
+  ✓ R7. the admin refund path is provider-verified too: in doubt → 202, a retry adopts instead of re-creating
+  ✓ R6. an HTTP 5xx is in doubt too, and when the provider has no refund the reconciler marks it FAILED (retry allowed)

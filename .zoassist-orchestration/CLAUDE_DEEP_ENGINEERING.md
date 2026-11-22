@@ -23,49 +23,32 @@ The CDE-002 independent review could not run: the reviewer agent was rate-limite
 **Request:** Antigravity, please record status in `TASK_REGISTER.md` / `PROJECT_STATE.md` and not in this file, and do not commit files listed under "Files owned" below.
 
 ## Active Task
-- **ID:** CDE-007
-- **Title:** Paid-but-unfulfillable booking recovery (owner decision 2026-11-22: automated customer recovery, no permanent manual triage)
-- **Priority:** P0 class (customer money held with no service)
-- **Status:** COMPLETED (independent review pending: reviewer rate-limited)
+- **ID:** CDE-009
+- **Title:** Refund execution integrity (ambiguous gateway outcomes, out-of-order webhooks, in-doubt reconciliation)
+- **Priority:** P0 class (customer money; "never retry irreversible operations without provider-state verification")
+- **Status:** COMPLETED (independent review pending)
 - **Started:** 2026-11-22
-- **Files owned (new):**
-  - `models/FulfilmentException.ts`
-  - `services/fulfilment-recovery.ts`
-  - `routes/fulfilment-recovery.ts`
-  - `tests/fulfilment-recovery.test.ts`
-- **Files owned (existing, mine):**
-  - `services/payment-settlement.ts`
-  - `services/worker-slots.ts`
-  - `services/platform-settings.ts` (one new setting)
-- **Shared one-line integration points (cross-ownership, owner-directed, documented here):**
-  - `app.ts`: mount `/v1/fulfilment-recovery`.
-  - `index.ts`: start the recovery sweeper next to `startAssignmentSweeper()`.
+- **Files owned:**
+  - new `services/refund-execution.ts`
+  - new `tests/refund-execution-integrity.test.ts`
+  - `lib/razorpay.ts` (Claude's since the payment brief)
+- **Cross-ownership (payments domain, PO-directed in the payment brief; file clean at claim time):**
+  - `routes/payments.ts`: the refund route delegates gateway execution to the service, and the `refund.created` webhook no longer downgrades COMPLETED.
+  - `index.ts`: one line starting the in-doubt refund reconciler.
+- **Defects:**
+  1. A gateway timeout, network error or 5xx after Razorpay created the refund is recorded as FAILED and can be retried with no provider check. Our record then says "not refunded" while the money was returned, and a full-refund retry is rejected by Razorpay, so the record stays stuck.
+  2. A `refund.created` webhook arriving after `refund.processed` downgrades COMPLETED to PROCESSING.
+  3. Nothing reconciles refunds left in doubt, or PROCESSING refunds whose `refund.processed` webhook never arrives.
 - **Design:**
-  - Reuse the existing "cannot fulfil" lifecycle state, `ASSIGNMENT_FAILED`, rather than adding a new booking state. In that state:
-    - the customer app already offers Retry, Reschedule and Refund;
-    - the approved refund route already allows a customer full refund (existing policy, unchanged);
-    - dispatch treats it as dispatchable.
-  - A durable `FulfilmentException` record is the recovery case: at most one active per booking (unique partial index).
-  - Flow:
-    1. Settlement: confirm or re-claim the original window (CDE-006).
-    2. If the window is lost: open the case, compare-and-set the booking CONFIRMED → ASSIGNMENT_FAILED, and notify the customer honestly with the genuinely available options. Never silently move the booking.
-    3. The customer chooses: a gated reschedule (catalog slot plus worker ledger claim, all-or-nothing, with a durable intent record for crash rollback), the existing refund, or the existing retry-dispatch.
-    4. The sweeper resolves cases from booking truth (FULFILLED / RESCHEDULED / REFUNDED / CANCELLED), recovers interrupted reschedules, detects paid bookings whose hold silently lapsed (covers finding 9 without touching `lifecycle-reconciliation.ts`), and escalates after a deadline.
-- **Policy gates (no invented policy):**
-  - Refund eligibility, amount and timing follow the existing refund route unchanged.
-  - No auto-refund on timeout.
-  - The escalation deadline (`recovery.escalateAfterHours`, provisional default 12 h, capped at the original window start) is an owner-confirmable setting. Escalation only alerts admin and re-notifies the customer.
-- **Coordination:** Antigravity committed its recovery-outbox work in `40eb8c2`, which touched none of Claude's files. Finding 9 is still open: `reconcileConfirmedBookingSlotHolds` uses plain confirm. CDE-007's lapse detector covers the gap independently, and the two do not conflict.
+  - Check the provider before creating a refund: adopt an existing refund instead of creating another.
+  - Classify gateway errors as definite (4xx other than 408/429 → FAILED, safe to retry) or ambiguous (anything else → stays REQUESTED, which blocks retries).
+  - A reconciler resolves REQUESTED refunds older than 2 min, and PROCESSING refunds, from the provider's refund list.
+  - Refund policy (who is eligible, how much) is unchanged.
+- **Also covered:** the admin refund route (`routes/admin.ts`; Claude is the temporary admin owner) uses the same executor, so an in-doubt admin refund answers 202, and a retry adopts the provider's refund rather than creating another.
 - **Verification:**
-  - `fulfilment-recovery` 16/16, stable across 3 runs.
-  - Red on `b4e2b72`: settlement left the booking `CONFIRMED` with no worker.
-  - Two self-review bugs fixed red→green:
-    - 9b: re-claim targeted the old window;
-    - 9c: a stale hold at the old time was kept.
-  - Mobile `checkout-payment-flow`: 2 red on HEAD's client, green after.
-  - Full backend suite 926/926; mobile 438/438; typecheck clean.
-- **Deploy guard:** the lapse detector only scans visits from 2 days ago onward, so the first sweep after deploy cannot mass-notify customers about historical bookings.
-- **Runtime note:** the dev server on :4000 (DB `zoassist`) restarted at 12:33 and runs the working tree. A read-only check found 0 recovery cases opened there.
+  - `refund-execution-integrity` 8/8, stable across 3 runs; red on `0707b4f`: R1, R3, R4, R5, R6 and R7 fail.
+  - Neighbouring payment suites (admin finance, gateway integrity, refund webhooks) pass; 62/62 together, 3 runs.
+  - Full backend suite 934/934, excluding Antigravity's in-flight `lifecycle-chaos-convergence.test.ts`, which does not compile yet.
 
 ## Deep Engineering Backlog (ranked)
 | ID | Title | Rationale | Impact | Risk | Status |
@@ -77,6 +60,8 @@ The CDE-002 independent review could not run: the reviewer agent was rate-limite
 | CDE-006 | Paid bookings keep worker capacity (hold expiry vs payment window) | Capture after 10-min hold expiry leaves a paid booking with no worker | High (P0 class) | Med | COMPLETED (review pending) |
 | CDE-007 | Paid-but-unfulfillable booking recovery workflow | Owner decision: no permanent manual triage | High (P0 class) | Med | COMPLETED (review pending) |
 | CDE-008 | Buffer semantics investigation (no behaviour change) | Owner decision: document + test + recommend | Med | Low | COMPLETED: `docs/engineering/deep-engineering/CDE-008-buffer-semantics.md`; owner decisions pending |
+| CDE-009 | Refund execution integrity | Ambiguous gateway outcome → FAILED + blind retry; out-of-order webhook downgrade; no in-doubt reconciliation | High (P0 class) | Med | COMPLETED (review pending) |
+| CDE-010 | Remediate independent review of CDE-002/006/007 (2 High, 5 Medium, 3 Low) | Reviewer found refund-vs-reschedule race, reconciler releasing ASSIGNMENT_FAILED holds, unfenced lease, starvation, confirm-vs-expiry race | High | Med | AVAILABLE |
 | CDE-005 | Quote engine pass coverage for mixed carts | One pass makes the whole cart free (`quotes.ts`) | Med (revenue) | Policy | BLOCKED (owner decision) |
 
 ## Completed Tasks
@@ -120,3 +105,12 @@ The CDE-002 independent review could not run: the reviewer agent was rate-limite
     - `recovery.escalateAfterHours` uses a provisional default of 12 h.
     - Refunds stay on the existing route: a customer gets a full self-service refund in `ASSIGNMENT_FAILED`. Confirm this policy applies to lost-slot cases.
     - CDE-008 decisions: the single-counted buffer rule; arrival window vs job length; `maxDailyBookings`.
+18. **`routes/support-agent.ts` refunds (Antigravity), High.**
+    - No claim: two concurrent support actions can issue two gateway refunds.
+    - A pending gateway refund is recorded as COMPLETED.
+    - Any gateway error is recorded as no refund, with no provider check.
+    - Fix: claim `refundStatus` with a compare-and-set (as the customer and admin routes do), then use `executeGatewayRefund` + `recordGatewayRefund` from `services/refund-execution.ts`.
+19. **`services/lifecycle-reconciliation.ts` `reconcileOrphanedSlotReservations` (Antigravity), High** (independent review #1). It treats ASSIGNMENT_FAILED as dead and releases that booking's holds and catalogue seat. ASSIGNMENT_FAILED is recoverable: retry dispatch, reschedule, or a CDE-007 recovery case.
+    - Mid-reschedule, it releases the new hold.
+    - Afterwards, the old seat is released twice.
+    - Fix: do not release holds or seats for ASSIGNMENT_FAILED bookings, or at least not while a fulfilment case is active. Claude will not edit this file; Antigravity has it in flight.

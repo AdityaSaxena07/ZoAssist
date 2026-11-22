@@ -1,0 +1,18 @@
+   × R1. a lost gateway response is in doubt, never FAILED: no second refund, the reconciler adopts the provider's 20ms
+     → expected 'FAILED' not to be 'FAILED' // Object.is equality
+   × R3. a refund that already exists at the provider is adopted, never created twice 12ms
+     → expected 1 to be +0 // Object.is equality
+   × R4. refund.created arriving after refund.processed does not downgrade the refund 20ms
+     → expected [ 'PROCESSING', 'REFUNDED' ] to deeply equal [ 'COMPLETED', 'REFUNDED' ]
+   × R5. a PROCESSING refund whose refund.processed webhook never arrives completes from provider state 20ms
+     → no in-doubt refund reconciler exists
+   × R6. an HTTP 5xx is in doubt too, and when the provider has no refund the reconciler marks it FAILED (retry allowed) 11ms
+     → expected 'FAILED' to be 'REQUESTED' // Object.is equality
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 5 ⎯⎯⎯⎯⎯⎯⎯
+      Tests  5 failed | 2 passed (7)
+stderr | src/tests/refund-execution-integrity.test.ts > R7. the admin refund path is provider-verified too: in doubt → 202, a retry adopts instead of re-creating
+   × R7. the admin refund path is provider-verified too: in doubt → 202, a retry adopts instead of re-creating 78ms
+     → expected 502 to be 202 // Object.is equality
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+ FAIL  src/tests/refund-execution-integrity.test.ts > R7. the admin refund path is provider-verified too: in doubt → 202, a retry adopts instead of re-creating
+      Tests  1 failed | 7 skipped (8)

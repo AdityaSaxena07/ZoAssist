@@ -235,27 +235,76 @@ export async function fetchRazorpayOrderPayments(orderId: string): Promise<{ ite
 /**
  * Issues a refund for a payment via the Razorpay REST API.
  */
+/**
+ * A gateway call that failed. `ambiguous` = we cannot know whether Razorpay acted on it (network error,
+ * timeout, 408/429/5xx): the operation may have happened and must be verified against provider state
+ * before anything is retried. A definite rejection (other 4xx) did not happen.
+ */
+export class RazorpayRequestError extends Error {
+  constructor(
+    message: string,
+    readonly httpStatus: number | null,
+    readonly ambiguous: boolean,
+  ) {
+    super(message);
+    this.name = "RazorpayRequestError";
+  }
+}
+
+function isAmbiguousStatus(status: number): boolean {
+  return status >= 500 || status === 408 || status === 429;
+}
+
 export async function createRazorpayRefund(input: {
   paymentId: string;
   amountPaise?: number;
   notes?: Record<string, string>;
 }): Promise<RazorpayRefund> {
   const { keyId, keySecret } = getRazorpayCredentials();
-  const response = await fetch(`${getRazorpayApiBase()}/v1/payments/${input.paymentId}/refund`, {
-    method: "POST",
-    headers: {
-      authorization: `Basic ${Buffer.from(`${keyId}:${keySecret}`).toString("base64")}`,
-      "content-type": "application/json",
-    },
-    body: JSON.stringify({
-      ...(input.amountPaise ? { amount: input.amountPaise } : {}),
-      ...(input.notes ? { notes: input.notes } : {}),
-    }),
-  });
-  if (!response.ok) {
-    throw new Error(`Razorpay refund failed with HTTP ${response.status}.`);
+  let response: Response;
+  try {
+    response = await fetch(`${getRazorpayApiBase()}/v1/payments/${input.paymentId}/refund`, {
+      method: "POST",
+      headers: {
+        authorization: `Basic ${Buffer.from(`${keyId}:${keySecret}`).toString("base64")}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        ...(input.amountPaise ? { amount: input.amountPaise } : {}),
+        ...(input.notes ? { notes: input.notes } : {}),
+      }),
+    });
+  } catch (err) {
+    throw new RazorpayRequestError(`Razorpay refund request did not complete: ${(err as Error)?.message}`, null, true);
   }
-  return response.json() as Promise<RazorpayRefund>;
+  if (!response.ok) {
+    throw new RazorpayRequestError(`Razorpay refund failed with HTTP ${response.status}.`, response.status, isAmbiguousStatus(response.status));
+  }
+  try {
+    return (await response.json()) as RazorpayRefund;
+  } catch (err) {
+    // Accepted (2xx) but unreadable: the refund exists, its details must be read back from the provider.
+    throw new RazorpayRequestError(`Razorpay refund response unreadable: ${(err as Error)?.message}`, response.status, true);
+  }
+}
+
+/** Every refund Razorpay holds for a payment (provider truth for reconciliation). */
+export async function fetchRazorpayRefunds(paymentId: string): Promise<RazorpayRefund[]> {
+  const { keyId, keySecret } = getRazorpayCredentials();
+  let response: Response;
+  try {
+    response = await fetch(`${getRazorpayApiBase()}/v1/payments/${paymentId}/refunds`, {
+      method: "GET",
+      headers: { authorization: `Basic ${Buffer.from(`${keyId}:${keySecret}`).toString("base64")}` },
+    });
+  } catch (err) {
+    throw new RazorpayRequestError(`Razorpay refund lookup did not complete: ${(err as Error)?.message}`, null, true);
+  }
+  if (!response.ok) {
+    throw new RazorpayRequestError(`Razorpay refund lookup failed with HTTP ${response.status}.`, response.status, isAmbiguousStatus(response.status));
+  }
+  const body = (await response.json()) as { items?: RazorpayRefund[] };
+  return Array.isArray(body.items) ? body.items : [];
 }
 
 /**
