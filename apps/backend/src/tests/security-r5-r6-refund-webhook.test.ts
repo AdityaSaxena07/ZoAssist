@@ -1,5 +1,5 @@
 import "dotenv/config";
-import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from "vitest";
 import request from "supertest";
 import mongoose from "mongoose";
 import { createHmac } from "node:crypto";
@@ -12,6 +12,7 @@ import { SupportTicket } from "../models/SupportTicket.js";
 import { AvailabilitySlot } from "../models/Catalogue.js";
 import { signSessionToken } from "../lib/jwt-session.js";
 import { RAZORPAY_WEBHOOK_EVENT } from "../lib/razorpay.js";
+import * as refundExecution from "../services/refund-execution.js";
 
 describe("Remediation Wave 1 (R5 & R6): Durable Webhook Processing, Payment & Refund Integrity, and Truthful Cancellation (TSK-054)", () => {
   const originalEnv = { ...process.env };
@@ -565,6 +566,17 @@ describe("Remediation Wave 1 (R5 & R6): Durable Webhook Processing, Payment & Re
         status: "CAPTURED",
         refundStatus: "NONE",
         eventIds: [],
+      });
+
+      vi.spyOn(refundExecution, "executeGatewayRefund").mockResolvedValueOnce({
+        kind: "SETTLED",
+        refund: {
+          id: "rfnd_test_r5r6_01",
+          amount: 19800,
+          status: "processed",
+          payment_id: "pay_r5r6_paid_01",
+        } as any,
+        adopted: false,
       });
 
       const res = await request(app)

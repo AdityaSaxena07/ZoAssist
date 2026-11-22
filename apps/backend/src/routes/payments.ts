@@ -20,6 +20,8 @@ import { requireAuth, requireRole, type AuthRequest } from "../middleware/auth.j
 import { dispatchLifecycleNotification } from "../lib/notification-service.js";
 import { PAID_ACTIVE_BOOKING_STATUSES, settleCapturedPayment } from "../services/payment-settlement.js";
 import { executeGatewayRefund, recordGatewayRefund } from "../services/refund-execution.js";
+import { releaseAvailabilitySlotCapacity } from "../services/pass-restoration.js";
+import { releaseSlotReservation } from "../services/worker-slots.js";
 
 const router = Router();
 
@@ -562,6 +564,8 @@ router.post("/webhook", async (req: Request, res: Response): Promise<void> => {
         { returnDocument: "after" },
       );
       if (refundedBooking) {
+        await releaseAvailabilitySlotCapacity(refundedBooking.availabilitySlotId).catch(() => {});
+        await releaseSlotReservation(refundedBooking.bookingId, "BOOKING_REFUNDED").catch(() => {});
         dispatchLifecycleNotification({
           type: "REFUND_PROCESSED",
           recipientUid: refundedBooking.customerUid,
@@ -787,6 +791,12 @@ router.post("/:bookingId/refund", requireAuth, async (req: AuthRequest, res: Res
     const rfnd = outcome.refund;
     const recorded = await recordGatewayRefund(payment._id, booking.bookingId, rfnd);
     const processed = recorded === "COMPLETED";
+
+    // Release catalogue seat and worker slot reservation on refund for unstaffed/cancelled bookings (Finding 15)
+    if (priorStatus === "ASSIGNMENT_FAILED" || priorStatus === "CANCELLED" || priorStatus === "REFUND_PENDING") {
+      await releaseAvailabilitySlotCapacity(booking.availabilitySlotId).catch(() => {});
+      await releaseSlotReservation(booking.bookingId, "BOOKING_REFUNDED").catch(() => {});
+    }
 
     res.json({
       success: true,
