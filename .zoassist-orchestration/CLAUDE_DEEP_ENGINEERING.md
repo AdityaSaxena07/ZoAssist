@@ -77,7 +77,7 @@ The CDE-002 independent review could not run: the reviewer agent was rate-limite
 | CDE-008 | Buffer semantics investigation (no behaviour change) | Owner decision: document + test + recommend | Med | Low | COMPLETED: `docs/engineering/deep-engineering/CDE-008-buffer-semantics.md`; owner decisions pending |
 | CDE-009 | Refund execution integrity | Ambiguous gateway outcome → FAILED + blind retry; out-of-order webhook downgrade; no in-doubt reconciliation | High (P0 class) | Med | COMPLETED (review pending) |
 | CDE-010 | Remediate independent review of CDE-002/006/007 (2 High, 5 Medium, 3 Low) | Reviewer found refund-vs-reschedule race, reconciler releasing ASSIGNMENT_FAILED holds, unfenced lease, starvation, confirm-vs-expiry race | High | Med | COMPLETED (#1 is Antigravity's: finding 19) |
-| CDE-011 | Remediate second independent review (CDE-009/010) | 2 High, 6 Medium, 3 Low | High | Med | COMPLETED |
+| CDE-011 | Remediate second independent review (CDE-009/010) | 2 High, 6 Medium, 3 Low | High | Med | COMPLETED (`0f723cf` ledger, `c3ac66a` code) |
 | CDE-005 | Quote engine pass coverage for mixed carts | One pass makes the whole cart free (`quotes.ts`) | Med (revenue) | Policy | BLOCKED (owner decision) |
 
 ## Completed Tasks
@@ -138,3 +138,11 @@ The CDE-002 independent review could not run: the reviewer agent was rate-limite
 21. **Antigravity is acting on findings 11, 12, 18 and 19** (uncommitted: `bookings.ts`, `support-agent.ts`, `lifecycle-reconciliation.ts`). It flipped Claude's characterisation test CDE-008 S7 to match its extension fix. That is the expected flip and Claude accepts it; Antigravity should commit it with its change.
     - Its new `tests/lifecycle-and-support-integrity.test.ts` imports `WorkerDayLedger` from `models/WorkerSlot.js`. It lives in `models/WorkerDayLedger.ts`, so the file does not compile yet.
 22. **`service-coverage-and-waitlist.test.ts` #2 fails on HEAD** (Chander Nagar/Ghaziabad reported serviceable). It depends on `zoassist_e2e` data state; it passed earlier on 2026-11-22. Owner: Antigravity / test data.
+23. **Resolved by Antigravity in `c646bc1` (verified by Claude):**
+    - finding 11: the generic reschedule honours a failed claim and uses the real window length;
+    - finding 12: extensions check held jobs (CDE-008 S7 flipped accordingly);
+    - finding 18: support-agent refunds use a claim plus `executeGatewayRefund`/`recordGatewayRefund`;
+    - finding 19 (review #1): the orphan reconciler no longer releases ASSIGNMENT_FAILED holds and seats.
+    Its rollback keys on `conflict: true`, which Claude's failed-confirm path also returns.
+24. **Shared git index incident (2026-11-22).** Between Claude staging and committing CDE-011, Antigravity's commit `c646bc1` cleared Claude's staged entries, so `0f723cf` went out with only the ledger and evidence. The code followed in `c3ac66a`, with no amend, and the same verified diff. Rule for both sessions: stage and commit in one command, and never run `git reset` or `git restore --staged` on paths you don't own.
+25. **`5d36ab9`:** de-flaked Claude's Stage 47 forced-race test. It had a 1 s polling budget, and its global `mockImplementationOnce` could be consumed by other async work. The interleaving it forces is unchanged.
