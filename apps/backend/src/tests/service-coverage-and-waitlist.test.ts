@@ -33,6 +33,14 @@ function customerAuth(uid: string = TEST_CUSTOMER_UID) {
 describe("TSK-SERVICE-AREA-UX-001: Service Coverage & Waitlist Flow Integration", () => {
   beforeAll(async () => {
     await connectMongo();
+    await ServiceArea.updateOne(
+      { cityId: "greater-noida" },
+      {
+        $set: {
+          boundingBox: { swLat: 28.43, swLng: 77.48, neLat: 28.65, neLng: 77.62 },
+        },
+      },
+    );
   });
 
   beforeEach(async () => {

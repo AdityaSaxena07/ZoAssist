@@ -170,6 +170,7 @@ describe("Remediation Wave 1 (R4): Quote Cryptographic Binding & Tamper Resistan
     process.env = { ...originalEnv };
     process.env["NODE_ENV"] = "development";
     process.env["ZOASSIST_TEST_MODE"] = "true";
+    process.env["QUOTE_SECRET"] = process.env["QUOTE_SECRET"] || "test-secret-0123456789abcdef0123456789abcdef";
     await Booking.deleteMany({ customerUid: { $in: [customerUidA, customerUidB] } });
   });
 

@@ -83,13 +83,22 @@ describe("TSK-LIFECYCLE-AND-SUPPORT-INTEGRITY-001: Support Agent CAS, Reschedule
     await WorkerSlotReservation.deleteMany({ serviceAreaId: ISOLATED_AREA_ID });
     await AvailabilitySlot.deleteMany({ serviceAreaId: ISOLATED_AREA_ID });
     await WorkerDayLedger.deleteMany({ partnerUid: PTR_UID });
+    await ServiceArea.deleteMany({ cityId: ISOLATED_AREA_ID });
+    await ServiceArea.updateOne(
+      { cityId: SERVICE_AREA_ID },
+      {
+        $set: {
+          boundingBox: { swLat: 28.43, swLng: 77.48, neLat: 28.65, neLng: 77.62 },
+        },
+      },
+    );
   }
 
   beforeAll(async () => {
     await connectMongo();
     await cleanup();
 
-    // Ensure default service area exists
+    // Ensure default service area exists with canonical bounds
     await ServiceArea.findOneAndUpdate(
       { cityId: SERVICE_AREA_ID },
       {
@@ -100,25 +109,25 @@ describe("TSK-LIFECYCLE-AND-SUPPORT-INTEGRITY-001: Support Agent CAS, Reschedule
           region: "NCR",
           isActive: true,
           isPaused: false,
-          boundingBox: { swLat: 28.0, swLng: 77.0, neLat: 29.0, neLng: 78.0 },
+          boundingBox: { swLat: 28.43, swLng: 77.48, neLat: 28.65, neLng: 77.62 },
           serviceIds: ["cleaning"],
         },
       },
       { upsert: true },
     );
 
-    // Ensure isolated test service area exists
+    // Ensure isolated test service area exists with disjoint non-NCR bounds
     await ServiceArea.findOneAndUpdate(
       { cityId: ISOLATED_AREA_ID },
       {
         $set: {
           cityId: ISOLATED_AREA_ID,
           displayName: "Isolated Capacity Test Area",
-          state: "Uttar Pradesh",
-          region: "NCR",
+          state: "Karnataka",
+          region: "South",
           isActive: true,
           isPaused: false,
-          boundingBox: { swLat: 28.1, swLng: 77.1, neLat: 28.9, neLng: 77.9 },
+          boundingBox: { swLat: 15.0, swLng: 75.0, neLat: 15.5, neLng: 75.5 },
           serviceIds: ["cleaning"],
         },
       },
