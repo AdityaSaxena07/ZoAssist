@@ -520,7 +520,7 @@ export interface PartnerProfileSummary {
   skills?: string[];
   verificationStatus: string;
   isOnline: boolean;
-  rating: number;
+  rating: number | null;
   reviewCount?: number;
   completedBookings: number;
   lastOnlineAt?: string;

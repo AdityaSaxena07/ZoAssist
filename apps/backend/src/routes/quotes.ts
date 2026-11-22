@@ -242,9 +242,17 @@ router.post("/", optionalAuth as any, async (req: AuthRequest, res: Response): P
     }).lean();
 
     if (pass) {
-      const isEligibleService = pass.serviceId === "all" || items.some((i) => i.serviceId === pass.serviceId);
-      if (isEligibleService) {
-        passDiscountPaise = Math.max(0, subtotalPaise - discountPaise);
+      // Pass coverage is restricted to matching service items (CDE-005).
+      // "all" covers any service; otherwise, only items matching pass.serviceId qualify.
+      const eligibleItems =
+        pass.serviceId === "all"
+          ? quoteItems
+          : quoteItems.filter((i) => i.serviceId === pass.serviceId);
+
+      if (eligibleItems.length > 0) {
+        const eligibleSubtotalPaise = eligibleItems.reduce((acc, i) => acc + i.subtotalPaise, 0);
+        // Pass discount cannot exceed the eligible items' subtotal, nor exceed remaining cart subtotal
+        passDiscountPaise = Math.min(eligibleSubtotalPaise, Math.max(0, subtotalPaise - discountPaise));
         discountPaise += passDiscountPaise;
         appliedUserPass = {
           userPassId: pass.userPassId,
@@ -258,9 +266,10 @@ router.post("/", optionalAuth as any, async (req: AuthRequest, res: Response): P
   }
 
   // 5. Add service fee + priority slot fee
-  // Note: baseServiceFeePaise = testMode || appliedUserPass ? 0 : SERVICE_FEE_PAISE
-  // Decoupled testMode so platform fee ₹19 is preserved while appliedUserPass waives fee:
-  const baseServiceFeePaise = appliedUserPass ? 0 : SERVICE_FEE_PAISE;
+  // Platform fee is waived only if the pass covers the entire cart subtotal (100% redemption).
+  // In a mixed cart with remaining payable services, the standard platform fee applies.
+  const isFullyCoveredByPass = Boolean(appliedUserPass && (subtotalPaise - discountPaise) <= 0);
+  const baseServiceFeePaise = isFullyCoveredByPass ? 0 : SERVICE_FEE_PAISE;
   const serviceFeePaise = baseServiceFeePaise + prioritySlotFeePaise;
   const totalPaise = Math.max(0, sumPaise([subtotalPaise, -discountPaise, serviceFeePaise]));
 

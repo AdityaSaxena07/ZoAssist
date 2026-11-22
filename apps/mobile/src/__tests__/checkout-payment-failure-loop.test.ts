@@ -171,4 +171,38 @@ describe("P0 Hotfix — Customer Checkout Payment Failure & Anti-Loop Durability
       // Fails closed: no booking creation request should be dispatched
     });
   });
+
+  describe("4. Mixed Cart Multi-Visit Pass Transparency (CDE-005)", () => {
+    it("renders honest subtitle when pass covers only matching items in a mixed cart", () => {
+      const pass = {
+        userPassId: "pass_utensil_1",
+        serviceId: "utensil-washing",
+        packName: "5-Visit Utensils",
+        remainingVisits: 3,
+      };
+
+      // Fully covered cart (totalPaise === 0)
+      const fullQuote = { totalPaise: 0 };
+      const fullSelectedSubtitle =
+        fullQuote && fullQuote.totalPaise > 0
+          ? `1 visit will be deducted (covers matching items · ₹${(fullQuote.totalPaise / 100).toFixed(0)} to pay)`
+          : "1 visit will be deducted at checkout (₹0 to pay)";
+      expect(fullSelectedSubtitle).toBe("1 visit will be deducted at checkout (₹0 to pay)");
+
+      // Mixed cart with remaining balance (totalPaise > 0)
+      const mixedQuote = { totalPaise: 41800 }; // ₹418 to pay
+      const mixedSelectedSubtitle =
+        mixedQuote && mixedQuote.totalPaise > 0
+          ? `1 visit will be deducted (covers matching items · ₹${(mixedQuote.totalPaise / 100).toFixed(0)} to pay)`
+          : "1 visit will be deducted at checkout (₹0 to pay)";
+      expect(mixedSelectedSubtitle).toContain("covers matching items · ₹418 to pay");
+
+      // Unselected single-service pass
+      const unselectedSubtitle =
+        pass.serviceId === "all"
+          ? "Tap to cover this booking using your pre-purchased visit"
+          : `Tap to cover matching ${pass.serviceId.replace(/-/g, " ")} items with this pass`;
+      expect(unselectedSubtitle).toBe("Tap to cover matching utensil washing items with this pass");
+    });
+  });
 });

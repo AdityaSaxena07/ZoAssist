@@ -881,8 +881,12 @@ export default function CheckoutReviewScreen() {
                           </View>
                           <Text style={styles.passSubtitle}>
                             {isSelected
-                              ? "1 visit will be deducted at checkout (₹0 to pay)"
-                              : "Tap to cover this booking using your pre-purchased visit"}
+                              ? quote && quote.totalPaise > 0
+                                ? `1 visit will be deducted (covers matching items · ${formatINR(quote.totalPaise)} to pay)`
+                                : "1 visit will be deducted at checkout (₹0 to pay)"
+                              : pass.serviceId === "all"
+                                ? "Tap to cover this booking using your pre-purchased visit"
+                                : `Tap to cover matching ${pass.serviceId.replace(/-/g, " ")} items with this pass`}
                           </Text>
                         </View>
                       </View>
@@ -1072,7 +1076,7 @@ export default function CheckoutReviewScreen() {
                     </Text>
                   </View>
                   <Text style={[styles.billValue, { color: "#065f46", fontWeight: "700" }]}>
-                    - {formatINR((quote as any).appliedUserPass.savingsPaise)}
+                    - {formatINR((quote as any).appliedUserPass.savingsPaise ?? (quote as any).passDiscountPaise ?? 0)}
                   </Text>
                 </View>
               )}
