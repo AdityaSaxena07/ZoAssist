@@ -10,6 +10,7 @@ import { PartnerKyc } from "../models/PartnerKyc.js";
 import { PartnerPayout } from "../models/Payout.js";
 import { DeviceSession } from "../models/DeviceSession.js";
 import { signSessionToken } from "../lib/jwt-session.js";
+import { indiaClock } from "../services/worker-slots.js";
 
 const app = createApp();
 
@@ -89,7 +90,7 @@ describe("TSK-065: Worker Application Transformation — Dashboard, Job Board, W
 
     // Seed 1 active job, 1 upcoming job, and 2 completed jobs
     const now = new Date();
-    const todayStr = now.toISOString().split("T")[0]!;
+    const todayStr = indiaClock().dateKey;
 
     // 1. In-progress job
     await Booking.create({
@@ -200,7 +201,7 @@ describe("TSK-065: Worker Application Transformation — Dashboard, Job Board, W
       serviceAreaId: "greater-noida",
       customerUid: "CUST-W-03",
       status: "COMPLETED",
-      completedAt: new Date(now.getTime() - 2 * 60 * 60 * 1000),
+      completedAt: now,
       scheduledDate: todayStr,
       scheduledWindowStart: "08:00",
       scheduledWindowEnd: "09:00",

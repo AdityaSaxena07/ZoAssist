@@ -409,10 +409,7 @@ Status: ${booking.status}`;
         Alert.alert(
           "Payment Pending",
           res.message || "No captured payment found on gateway. If amount was deducted, it will reconcile automatically or refund within 24-48 hours.",
-          [
-            { text: "Retry Payment", onPress: () => void handlePayNow() },
-            { text: "OK", style: "cancel" },
-          ],
+          [{ text: "OK" }],
         );
       }
     } catch (err: any) {

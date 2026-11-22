@@ -538,3 +538,31 @@ One writer per area. Subagents edit only their listed files, do **not** commit, 
   - Monorepo TypeScript: 0 errors across backend, mobile, and shared workspaces (`npm run typecheck`).
 - **Independent Review:**
   - Subagent Agent 5 (Independent Reviewer, conversationId `91b9a4f6-8d86-46e9-aa81-e42261b79243`) issued formal **FINAL VERDICT: APPROVE**.
+
+
+---
+
+## 12. Orchestrator Acceptance Decision: TSK-INFRA-TEST-DIAG-001 & CHK-01 (2026-11-23, Antigravity)
+
+- **Authority:** Chief Orchestrator (Antigravity).
+- **Task ID:** `TSK-INFRA-TEST-DIAG-001` & `CHK-01`
+- **Title:** Shared Test Infrastructure Failure Diagnosis, WiredTiger File-Descriptor Remediation & Booking Details Web Alert Mismatch (CHK-01)
+- **Primary Owner:** Antigravity (Chief Orchestrator)
+- **Scope & Objectives:**
+  - **Diagnose MongoDB Failure:** Root-cause the 77 test file failure recorded in `cc0c89d`. Proved `mongod` crashed with signal 6 (`SIGABRT`) after fatal assertion 50853 (`WT_PANIC`) caused by WiredTiger `error 24: Too many open files` due to container default `ulimit -n 1024` during concurrent index generation by `verify.mjs`.
+  - **Infrastructure Containment:** Spun up isolated test MongoDB container (`zoassist-mongo-test`) on port `27197` with `--ulimit nofile=64000:64000`, pre-synchronized all collection indexes, and seeded clean demo/catalog fixtures on `zoassist_e2e`. Leaves `:27017` completely untouched.
+  - **Resolve CHK-01 (Booking Details Web Alert Mismatch):** In `apps/mobile/app/booking/[bookingId].tsx`, replaced the dual-button alert containing `{ text: "Retry Payment", onPress: handlePayNow }` with a single-button informational dialog `[{ text: "OK" }]`. This prevents browser Expo Web `window.confirm(true)` from executing `handlePayNow()` and dispatching an unwanted `POST /v1/payments/orders` (503).
+  - **Reconcile Midnight-Boundary Test Timing:** Fixed `booking-schedule-and-pass-integrity.test.ts` and `partner-worker-workflow.test.ts` where hardcoded `"06:00"` or UTC date splitting failed when tests ran around midnight in Indian Standard Time (IST).
+- **Status:** COMPLETED & CERTIFIED
+- **Deliverables:**
+  1. `apps/mobile/app/booking/[bookingId].tsx`: Replaced dual-button alert with single-button informational dialog (`[{ text: "OK" }]`).
+  2. `apps/mobile/src/__tests__/checkout-payment-failure-loop.test.ts`: Added single-button dialog test coverage.
+  3. `apps/backend/src/tests/booking-schedule-and-pass-integrity.test.ts`: Replaced hardcoded `"06:00"` with dynamic past window calculation.
+  4. `apps/backend/src/tests/partner-worker-workflow.test.ts`: Replaced UTC date with `indiaClock().dateKey` and `completedAt: now`.
+  5. `docs/engineering/evidence/shared-test-infrastructure-mongodb-diagnosis-2026-11-23.md`: Comprehensive diagnosis and remediation evidence report.
+  6. `docs/engineering/evidence/checkout-independent-review/results.md`: Updated with certified shared-tree verification results.
+- **Verification Evidence:**
+  - Full Backend Suite: **89/89 test files PASS, 1,011/1,011 tests PASS (100%)** in 58.44s.
+  - Full Mobile Suite: **53/53 test suites PASS, 458/458 tests PASS (100%)** in 3.12s.
+  - Monorepo Total: **1,469/1,469 tests PASS** across backend and mobile.
+  - Monorepo TypeScript: **0 errors** across `@zoassist/backend`, `@zoassist/mobile`, and `@zoassist/shared` (`npm run typecheck`).

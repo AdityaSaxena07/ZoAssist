@@ -82,6 +82,17 @@ describe("P0 Hotfix — Customer Checkout Payment Failure & Anti-Loop Durability
       expect(retrySpy).not.toHaveBeenCalled();
     });
 
+    it("handles single-button informational dialogs with win.alert without invoking confirm or retry callbacks", async () => {
+      Alert.alert(
+        "Payment Pending",
+        "No captured payment found on gateway. If amount was deducted, it will reconcile automatically or refund within 24-48 hours.",
+        [{ text: "OK" }],
+      );
+
+      expect(mockAlert).toHaveBeenCalledTimes(1);
+      expect(mockConfirm).not.toHaveBeenCalled();
+    });
+
     it("executes button callback asynchronously rather than synchronously inside window modal", async () => {
       let synchronousExecution = false;
       const callback = jest.fn(() => {

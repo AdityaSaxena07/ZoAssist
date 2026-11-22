@@ -146,11 +146,20 @@ describe("TSK-BOOKING-SCHEDULE-AND-PASS-INTEGRITY-001: Date Integrity & Strict P
     futureSlotId = (fSlot._id as any).toString();
 
     const india = indiaClock();
+    const pastMin = Math.max(0, india.minutes - 45);
+    const pastH = String(Math.floor(pastMin / 60)).padStart(2, "0");
+    const pastM = String(pastMin % 60).padStart(2, "0");
+    const pastWindowStart = `${pastH}:${pastM}`;
+    const endMin = Math.min(1439, pastMin + 60);
+    const endH = String(Math.floor(endMin / 60)).padStart(2, "0");
+    const endM = String(endMin % 60).padStart(2, "0");
+    const pastWindowEnd = `${endH}:${endM}`;
+
     const tSlot = await AvailabilitySlot.create({
       serviceAreaId: TEST_AREA,
       date: india.dateKey,
-      windowStart: "06:00",
-      windowEnd: "07:00",
+      windowStart: pastWindowStart,
+      windowEnd: pastWindowEnd,
       capacity: 5,
       bookedCount: 0,
       isActive: true,
@@ -501,14 +510,23 @@ describe("TSK-BOOKING-SCHEDULE-AND-PASS-INTEGRITY-001: Date Integrity & Strict P
       quoteId: "q-resched-init-2",
     });
 
-    // Window at 06:00 AM (already in the past today)
+    // Window in the past or <30m notice today
+    const pastMin = Math.max(0, india.minutes - 45);
+    const pastH = String(Math.floor(pastMin / 60)).padStart(2, "0");
+    const pastM = String(pastMin % 60).padStart(2, "0");
+    const pastWindowStart = `${pastH}:${pastM}`;
+    const endMin = Math.min(1439, pastMin + 60);
+    const endH = String(Math.floor(endMin / 60)).padStart(2, "0");
+    const endM = String(endMin % 60).padStart(2, "0");
+    const pastWindowEnd = `${endH}:${endM}`;
+
     const res = await request(app)
       .post(`/v1/bookings/${bookingId}/reschedule`)
       .set("Authorization", customerToken())
       .send({
         newDate: india.dateKey,
-        newWindowStart: "06:00",
-        newWindowEnd: "08:00",
+        newWindowStart: pastWindowStart,
+        newWindowEnd: pastWindowEnd,
       });
 
     expect(res.status).toBe(400);

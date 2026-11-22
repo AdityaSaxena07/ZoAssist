@@ -15,7 +15,13 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Platform } from "react-native";
 
-export type NetworkStatus = "ONLINE" | "OFFLINE" | "RECONNECTING" | "DEGRADED";
+export type NetworkStatus =
+  | "ONLINE"
+  | "OFFLINE"
+  | "INTERNET_UNAVAILABLE"
+  | "BACKEND_UNAVAILABLE"
+  | "DEGRADED"
+  | "RECONNECTING";
 
 export type OperationSafetyCategory =
   | "SAFE_READ"                 // Idempotent GET reads (can serve cached stale data)
