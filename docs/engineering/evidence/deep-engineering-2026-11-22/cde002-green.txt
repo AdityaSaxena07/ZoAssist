@@ -1,0 +1,10 @@
+  ✓ 1. the same-day cutoff uses India time even on a UTC server
+  ✓ 2. every active booking of the worker that day is checked, not just one
+  ✓ 3. rescheduling within the same worker's day does not conflict with its own reservation
+  ✓ 4. an unknown service area returns no slots instead of another area's
+  ✓ 5. slot search does a constant number of reservation/booking queries, not one per worker
+  ✓ 6. ten concurrent claims for one worker's window produce exactly one live reservation
+  ✓ 7. two backend instances with skewed clocks cannot both claim the same worker window
+  ✓ 7b. stress: 3 rounds × 16 concurrent mixed-window claims never leave two overlapping holds on one worker
+  ✓ 8. the public slot endpoint does not expose worker identities
+  ✓ keeps the intended 'buffer before and after each booking' gap

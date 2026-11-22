@@ -3,6 +3,7 @@ import { WorkerSchedule, WorkerSlotReservation, type IWeeklyShift, type IDateOve
 import { PartnerProfile } from "../models/Other.js";
 import { Booking } from "../models/Booking.js";
 import { WorkerDayLedger, workerDayLedgerKey } from "../models/WorkerDayLedger.js";
+import { getSetting } from "./platform-settings.js";
 
 /** Bookings that occupy their assigned worker's time. */
 const ACTIVE_BOOKING_STATUSES = ["PARTNER_ASSIGNED", "PARTNER_EN_ROUTE", "PARTNER_ARRIVED", "IN_PROGRESS"];
@@ -12,6 +13,18 @@ const STANDARD_SLOT_STARTS = ["09:00", "11:00", "13:00", "15:00", "17:00"];
 /** Upper bound on optimistic retries for one worker's day under contention (each round commits ≥1 claim). */
 const MAX_CLAIM_ATTEMPTS = 12;
 const IST_OFFSET_MS = 330 * 60 * 1000; // India: UTC+05:30, no DST
+/** Extra hold beyond the payment window, covering the gap until the pending-payment sweep runs. */
+const HOLD_GRACE_MINUTES = 5;
+
+/**
+ * Default checkout hold: the admin-configured payment window (Settings → Bookings → Payment hold) plus
+ * grace, so a worker can never be re-sold while the customer may still legitimately pay (CDE-006).
+ * Abandoned checkouts are released by the pending-payment sweep, not by this expiry.
+ */
+async function defaultHoldMinutes(): Promise<number> {
+  const paymentHold = await getSetting<number>("checkout.paymentHoldMinutes");
+  return (Number.isFinite(paymentHold) && paymentHold > 0 ? paymentHold : 10) + HOLD_GRACE_MINUTES;
+}
 
 /** Today's calendar date and minute-of-day in India, independent of the server's TZ. */
 export function indiaClock(now: Date = new Date()): { dateKey: string; minutes: number } {
@@ -563,7 +576,7 @@ export async function claimSlotReservation(
   const { serviceAreaId, date, windowStart, preferredPartnerUid, bookingId } = params;
   const durationMinutes = params.durationMinutes || DEFAULT_WINDOW_MINUTES;
   const windowEnd = params.windowEnd || addMinutesToTime(windowStart, durationMinutes);
-  const holdMinutes = params.holdMinutes || 10;
+  const holdMinutes = params.holdMinutes || (await defaultHoldMinutes());
   const startMinutes = timeStringToMinutes(windowStart);
   const endMinutes = timeStringToMinutes(windowEnd);
   const exclude: OccupancyExclusions = {
@@ -661,6 +674,46 @@ export async function confirmSlotReservation(
   }
 
   return { success: true, reservation };
+}
+
+export type ConfirmOrReclaimOutcome = "CONFIRMED" | "RECLAIMED" | "NO_RESERVATION" | "SLOT_LOST";
+
+/**
+ * For a booking that has just been PAID: keep the worker capacity it was sold with (CDE-006).
+ * - Live hold (or already confirmed) → confirm it.
+ * - Hold expired before the capture → re-claim the same window through the ledger CAS, preferring the
+ *   same worker, and confirm it.
+ * - Never had a hold (instant / on-demand area) → nothing is invented.
+ * - Window taken meanwhile → SLOT_LOST: nothing is double-booked; the caller must surface it.
+ */
+export async function confirmOrReclaimSlotReservation(
+  bookingId: string,
+): Promise<{ outcome: ConfirmOrReclaimOutcome; reservation?: any; previous?: any }> {
+  const confirmed = await confirmSlotReservation(bookingId);
+  if (confirmed.success) return { outcome: "CONFIRMED", reservation: confirmed.reservation };
+
+  const previous: any = await WorkerSlotReservation.findOne({ bookingId }).sort({ createdAt: -1, _id: -1 }).lean();
+  if (!previous) return { outcome: "NO_RESERVATION" };
+
+  const claim = await claimSlotReservation({
+    bookingId,
+    serviceAreaId: previous.serviceAreaId,
+    date: previous.date,
+    windowStart: previous.windowStart,
+    windowEnd: previous.windowEnd,
+    preferredPartnerUid: previous.partnerUid,
+  });
+  if (!claim.success) return { outcome: "SLOT_LOST", previous };
+
+  const reconfirmed = await confirmSlotReservation(claim.reservation.reservationId);
+  if (!reconfirmed.success) return { outcome: "SLOT_LOST", previous };
+
+  // Tidy the stale hold (the expiry sweep would mark it EXPIRED anyway).
+  await WorkerSlotReservation.updateOne(
+    { reservationId: previous.reservationId, status: "HELD" },
+    { $set: { status: "EXPIRED", releasedAt: new Date(), releaseReason: `RECLAIMED_AS_${claim.reservation.reservationId}` } },
+  );
+  return { outcome: "RECLAIMED", reservation: reconfirmed.reservation, previous };
 }
 
 /**

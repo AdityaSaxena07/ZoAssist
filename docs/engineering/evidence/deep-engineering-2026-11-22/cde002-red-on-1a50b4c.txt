@@ -1,0 +1,19 @@
+   × 1. the same-day cutoff uses India time even on a UTC server 46ms
+     → expected [ '11:00', '13:00', '15:00', '17:00' ] to not include '11:00'
+   × 2. every active booking of the worker that day is checked, not just one 14ms
+     → expected true to be false // Object.is equality
+   × 3. rescheduling within the same worker's day does not conflict with its own reservation 18ms
+     → expected false to be true // Object.is equality
+   × 4. an unknown service area returns no slots instead of another area's 73ms
+     → expected [ Array(5) ] to deeply equal []
+   × 5. slot search does a constant number of reservation/booking queries, not one per worker 64ms
+     → expected 120 to be less than or equal to 4
+   × 7. two backend instances with skewed clocks cannot both claim the same worker window 10ms
+     → expected true to be false // Object.is equality
+   × 7b. stress: 3 rounds × 16 concurrent mixed-window claims never leave two overlapping holds on one worker 15ms
+     → 15:15 vs 14:00: expected true to be false // Object.is equality
+   × 8. the public slot endpoint does not expose worker identities 13ms
+     → expected '{"success":true,"data":[{"windowStart…' not to contain 'ptr-sched-1'
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 8 ⎯⎯⎯⎯⎯⎯⎯
+ FAIL  src/tests/scheduling-integrity.test.ts > 7b. stress: 3 rounds × 16 concurrent mixed-window claims never leave two overlapping holds on one worker
+      Tests  8 failed | 2 passed (10)

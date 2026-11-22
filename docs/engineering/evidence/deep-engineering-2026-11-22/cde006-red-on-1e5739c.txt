@@ -1,0 +1,8 @@
+   × 1. a checkout hold lasts at least the admin-configured payment window 87ms
+     → expected 600007 to be greater than or equal to 1800000
+   × 2. a capture after the hold expired re-claims the still-free window for the paid booking 44ms
+     → expected [] to have a length of 1 but got +0
+   × 3. if the window was sold meanwhile, no double booking: the paid booking is kept and flagged for triage 40ms
+     → expected '' to match /SLOT_LOST/
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 3 ⎯⎯⎯⎯⎯⎯⎯
+      Tests  3 failed | 2 passed (5)

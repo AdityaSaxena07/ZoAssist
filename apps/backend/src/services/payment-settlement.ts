@@ -1,7 +1,7 @@
 import { Booking } from "../models/Booking.js";
 import { Payment } from "../models/Payment.js";
 import { autoAssignPartner } from "./partner-assignment.js";
-import { confirmSlotReservation } from "./worker-slots.js";
+import { confirmOrReclaimSlotReservation } from "./worker-slots.js";
 import { createOrUpdateSocietyPass } from "./society-pass.js";
 import { dispatchLifecycleNotification } from "../lib/notification-service.js";
 
@@ -167,7 +167,18 @@ export async function settleCapturedPayment(input: SettleCaptureInput): Promise<
   );
 
   if (confirmed) {
-    await confirmSlotReservation(confirmed.bookingId).catch(() => {});
+    // Keep the worker capacity this booking was sold with, even if its hold expired before capture (CDE-006).
+    // The money is captured either way: a lost window is never refused or auto-refunded here, it is triaged.
+    const slot = await confirmOrReclaimSlotReservation(confirmed.bookingId).catch((err: unknown) => {
+      console.warn(`[payment-settlement] slot confirmation failed for ${confirmed.bookingId}:`, (err as Error)?.message);
+      return null;
+    });
+    if (slot?.outcome === "SLOT_LOST") {
+      await flagForTriage(
+        payment._id,
+        `SLOT_LOST: paid booking ${confirmed.bookingId} lost its worker hold before capture and no worker is free for ${confirmed.scheduledDate} ${confirmed.scheduledWindowStart}-${confirmed.scheduledWindowEnd}. Reschedule or refund per policy; requires admin triage.`,
+      );
+    }
     await autoAssignPartner(confirmed.bookingId).catch(() => {});
     createOrUpdateSocietyPass(confirmed).catch(() => {});
     dispatchLifecycleNotification({
