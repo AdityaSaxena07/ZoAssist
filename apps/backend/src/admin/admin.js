@@ -1379,9 +1379,11 @@ async function openIncident(incidentId) {
       ${section("Booking", b ? h`${kv([["Booking", h`<span class="mono">${b.bookingId}</span>`], ["Status", badge(b.status, "booking")], ["Address", addressLine(b.address)], ["Schedule", `${b.scheduledDate || DASH}${b.scheduledWindowStart ? ` · ${b.scheduledWindowStart}–${b.scheduledWindowEnd || ""}` : ""}`]])}${canView("bookings") ? h`<div class="page-actions">${btn("Open booking", "openBooking", [b.bookingId], { size: "sm" })}</div>` : ""}` : h`<p class="muted">${i.bookingId ? `Booking ${i.bookingId} was not found.` : "Not linked to a booking."}</p>`)}
       ${section("Timeline", timeline.length ? h`<ol class="timeline">${timeline.slice().reverse().map((e) => h`<li><div><div class="strong">${label(e.action)}</div><div class="small muted">${fmtDateTime(e.timestamp)} · ${e.performedBy || "system"}</div>${e.notes ? h`<div class="small">${e.notes}</div>` : ""}</div></li>`)}</ol>` : h`<p class="muted">No timeline entries.</p>`)}`;
     const id = i.incidentId || incidentId;
+    const hasPartner = Boolean(i.partner || i.partnerUid);
     const foot = incidentClosed(i) ? h`<span class="small muted">This incident is closed as ${label(i.status).toLowerCase()}.</span>` : h`
       ${i.status === "REPORTED" ? btn("Acknowledge", "incidentAcknowledge", [id], { tone: "primary", perm: "support:write" }) : ""}
       ${btn(i.assignedOperator ? "Reassign" : "Assign owner", "incidentAssign", [id, i.assignedOperator || ""], { perm: "support:write" })}
+      ${hasPartner ? btn("Evict specialist", "incidentEvictPartner", [id, (i.partner && i.partner.fullName) || i.partnerUid || ""], { tone: "danger", perm: "support:write" }) : ""}
       <span class="spacer"></span>
       ${btn("Close incident", "incidentResolve", [id], { tone: "danger", perm: "support:write" })}`;
     updateDrawer(token, body, foot, `Reported ${fmtDateTime(i.triggeredAt)} IST`);
@@ -1432,6 +1434,21 @@ function incidentResolve(incidentId) {
       if (!v.notes || v.notes.length < 5) throw invalid("Resolution notes must be at least 5 characters.");
       await POST(`/v1/admin/safety/incidents/${enc(incidentId)}/resolve`, { outcome: v.outcome, notes: v.notes });
       toast(`${incidentId} closed as ${label(v.outcome).toLowerCase()}.`);
+      afterIncidentMutation(incidentId);
+    },
+  });
+}
+function incidentEvictPartner(incidentId, partnerName) {
+  openDialog({
+    title: "Evict specialist from duty",
+    submitLabel: "Evict Specialist",
+    tone: "danger",
+    body: h`<p class="small muted">Instantly suspends the specialist's account (${partnerName || incidentId}), cancels any active assignment, unseats the booking to ASSIGNMENT_FAILED, terminates location tracking sessions, and sends a safety alert.</p>
+      ${field("Eviction reason (required)", h`<textarea class="textarea" name="reason" maxlength="500" placeholder="e.g. Safety policy violation reported during SOS call" required></textarea>`, "Must be at least 5 characters.")}`,
+    onSubmit: async (v) => {
+      if (!v.reason || v.reason.trim().length < 5) throw invalid("Eviction reason must be at least 5 characters.");
+      await POST(`/v1/admin/safety/incidents/${enc(incidentId)}/evict-partner`, { reason: v.reason.trim() });
+      toast("Specialist evicted and account suspended.");
       afterIncidentMutation(incidentId);
     },
   });
@@ -1574,7 +1591,10 @@ async function openPartner(uid) {
         { label: "Net", align: "right", render: (po) => h`<span class="num strong">${inr2(po.netPayoutPaise)}</span>` },
         { label: "Status", render: (po) => badge(po.status, "payout") },
       ], payoutsRes.data.data || [], { empty: stateEmpty("No payouts yet", "") }) : stateError(payoutsRes.error)) : ""}`;
-    const foot = allowedTransitions.length ? btn("Change verification status", "partnerTransition", [uid, p.verificationStatus, allowedTransitions], { tone: "primary", perm: "partners:write" }) : h`<span class="small muted">No verification transitions are available from ${label(p.verificationStatus)}.</span>`;
+    const canEvict = p.verificationStatus !== "SUSPENDED" && (p.dutyState !== "OFFLINE" || p.verificationStatus === "APPROVED");
+    const foot = h`
+      ${allowedTransitions.length ? btn("Change verification status", "partnerTransition", [uid, p.verificationStatus, allowedTransitions], { tone: "primary", perm: "partners:write" }) : h`<span class="small muted">No verification transitions are available from ${label(p.verificationStatus)}.</span>`}
+      ${canEvict ? btn("Evict from duty", "partnerEvict", [uid, p.fullName || uid], { tone: "danger", perm: "partners:write" }) : ""}`;
     updateDrawer(token, body, foot, p.fullName || uid);
   } catch (err) {
     updateDrawer(token, stateError(err), null);
@@ -1590,6 +1610,22 @@ function partnerTransition(uid, from, transitions) {
     onSubmit: async (v) => {
       await POST(`/v1/admin/partners/${enc(uid)}/verification-status`, { status: v.status, notes: v.notes });
       toast(`Partner is now ${label(v.status)}.`);
+      openPartner(uid);
+      if (router.view === VIEWS.partners) load(VIEWS.partners, { silent: true });
+    },
+  });
+}
+function partnerEvict(uid, partnerName) {
+  openDialog({
+    title: "Evict specialist from duty",
+    submitLabel: "Evict Specialist",
+    tone: "danger",
+    body: h`<p class="small muted">Instantly evicts ${partnerName || uid} from duty: sets duty state to OFFLINE, sets verification status to SUSPENDED, cancels any active assignments, and records an audit log.</p>
+      ${field("Eviction reason (required)", h`<textarea class="textarea" name="reason" maxlength="500" placeholder="e.g. Disciplinary suspension or safety policy violation" required></textarea>`, "Must be at least 5 characters.")}`,
+    onSubmit: async (v) => {
+      if (!v.reason || v.reason.trim().length < 5) throw invalid("Eviction reason must be at least 5 characters.");
+      await POST(`/v1/admin/partners/${enc(uid)}/evict`, { reason: v.reason.trim() });
+      toast(`${partnerName || uid} evicted and suspended.`);
       openPartner(uid);
       if (router.view === VIEWS.partners) load(VIEWS.partners, { silent: true });
     },
@@ -3300,6 +3336,7 @@ const ACTIONS = Object.freeze({
   partnerTransition: (_el, uid, from, transitions) => partnerTransition(uid, from, transitions),
   partnerDoc: (_el, uid, type, status) => partnerDoc(uid, type, status),
   partnerBank: (_el, uid, status) => partnerBank(uid, status),
+  partnerEvict: (_el, uid, name) => partnerEvict(uid, name),
   // Safety
   openIncident: (_el, id) => openIncident(id),
   incidentFilter: (_el, status) => setState(VIEWS.safety, { status, page: 1 }),
@@ -3307,6 +3344,7 @@ const ACTIONS = Object.freeze({
   incidentAcknowledge: (_el, id) => incidentAcknowledge(id),
   incidentAssign: (_el, id, owner) => incidentAssign(id, owner),
   incidentResolve: (_el, id) => incidentResolve(id),
+  incidentEvictPartner: (_el, id, name) => incidentEvictPartner(id, name),
   // Support
   ticketFilter: (_el, status) => setState(VIEWS.support, { status }),
   ticketTriage: (_el, id, status, note, bookingId) => ticketTriage(id, status, note, bookingId),
