@@ -1685,11 +1685,19 @@ async function handleVerifyOtp(req: AuthRequest, res: Response): Promise<void> {
 }
 
 router.post(
-  ["/jobs/:bookingId/verify-otp", "/jobs/:bookingId/verify-start-otp", "/bookings/:bookingId/verify-otp"],
+  [
+    "/jobs/:bookingId/verify-otp",
+    "/jobs/:bookingId/verify-start-otp",
+    "/jobs/:bookingId/verify-end-otp",
+    "/bookings/:bookingId/verify-otp",
+    "/bookings/:bookingId/verify-end-otp",
+  ],
   requirePartnerAuth,
   (req: AuthRequest, res: Response) => {
     if (req.path.includes("verify-start-otp") && !req.body.type) {
       req.body.type = "START";
+    } else if (req.path.includes("verify-end-otp") && !req.body.type) {
+      req.body.type = "END";
     }
     return handleVerifyOtp(req, res);
   },

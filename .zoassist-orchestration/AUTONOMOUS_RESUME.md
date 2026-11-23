@@ -29,6 +29,7 @@
 | **Monorepo Typecheck** (`tsc --noEmit`) | 3 workspaces | Clean (0 errors) | 0 | **100% GREEN** |
 | **Checkout Verification** (`verify.mjs`) | Full Chromium + API | 6 / 6 scenarios | 0 | **100% GREEN** |
 | **War Room Journey Suite** (`verify-customer-journeys.mjs`) | CJ-01 to CJ-06 | 6 / 6 journeys | 0 | **100% GREEN** |
+| **Specialist Execution Suite** (`verify-partner-execution.mjs`) | SJ-01 to SJ-06 | 6 / 6 journeys | 0 | **100% GREEN** |
 
 ---
 
