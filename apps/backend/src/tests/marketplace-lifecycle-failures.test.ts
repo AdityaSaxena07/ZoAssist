@@ -95,12 +95,12 @@ describe("Marketplace Lifecycle Invariants & Concurrency Hardening (TSK-MARKETPL
     await PartnerProfile.deleteMany({ uid: PTR_UID });
   });
 
-  it("1. Atomic cancellation CAS rejects customer cancellation once partner has arrived at doorstep", async () => {
-    const bookingId = `ZA-FAIL-ARRIVED-${Date.now().toString(36).toUpperCase()}`;
+  it("1. Atomic cancellation CAS rejects customer cancellation once service is IN_PROGRESS (Tier 4 locked)", async () => {
+    const bookingId = `ZA-FAIL-INPROGRESS-${Date.now().toString(36).toUpperCase()}`;
 
     await Booking.create(
       buildBookingPayload(bookingId, {
-        status: "PARTNER_ARRIVED",
+        status: "IN_PROGRESS",
         assignedPartner: {
           partnerUid: PTR_UID,
           name: "Vikas Verma",
@@ -109,18 +109,18 @@ describe("Marketplace Lifecycle Invariants & Concurrency Hardening (TSK-MARKETPL
       }),
     );
 
-    // Customer attempts to cancel an arrived booking
+    // Customer attempts to cancel an in-progress booking
     const res = await request(app)
       .post(`/v1/bookings/${bookingId}/cancel`)
       .set("Authorization", customerAuth);
 
     expect(res.status).toBe(409);
     expect(res.body.code).toBe("BOOKING_NOT_CANCELLABLE");
-    expect(res.body.currentStatus).toBe("PARTNER_ARRIVED");
+    expect(res.body.currentStatus).toBe("IN_PROGRESS");
 
     // Invariant: Status remained unchanged
     const after = await Booking.findOne({ bookingId }).lean();
-    expect(after?.status).toBe("PARTNER_ARRIVED");
+    expect(after?.status).toBe("IN_PROGRESS");
   });
 
   it("2. Concurrent double-cancellation: exactly one succeeds with 200, the second fails with 409", async () => {

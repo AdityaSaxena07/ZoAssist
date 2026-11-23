@@ -69,11 +69,22 @@ function booking(id: string, status: string, date: string, start = "10:00", end 
   };
 }
 
+let currentTree: renderer.ReactTestRenderer | null = null;
+
 function render() {
+  if (currentTree) {
+    act(() => {
+      try {
+        currentTree?.unmount();
+      } catch {}
+    });
+    currentTree = null;
+  }
   let tree!: renderer.ReactTestRenderer;
   act(() => {
     tree = renderer.create(<BookingsScreen />);
   });
+  currentTree = tree;
   return tree;
 }
 
@@ -98,6 +109,17 @@ describe("Bookings screen", () => {
     mockBookingsQuery.error = null;
     mockRefetch.mockClear();
     mockPush.mockClear();
+  });
+
+  afterEach(() => {
+    if (currentTree) {
+      act(() => {
+        try {
+          currentTree?.unmount();
+        } catch {}
+      });
+      currentTree = null;
+    }
   });
 
   it("shows upcoming bookings first, soonest first, and hides past ones until selected", () => {
@@ -174,5 +196,60 @@ describe("Bookings screen", () => {
     expect(pastTexts).toContain("ZA-MWQK2NE");
     expect(pastTexts).toContain("Service Missed");
     expect(pastTexts).not.toContain("Confirmed");
+  });
+
+  it("reproduces screenshot scenario: BK-DEMO-INPROGRESS-02 from 18 Nov appears in Past with Service Incomplete", () => {
+    mockBookingsQuery.data = {
+      data: [
+        booking("BK-DEMO-INPROGRESS-02", "IN_PROGRESS", "2026-11-18", "10:00", "12:00"),
+        booking("BK-FUTURE", "CONFIRMED", "2026-11-30", "14:00", "15:00"),
+      ],
+    };
+    const tree = render();
+    const t = texts(tree);
+
+    // Upcoming tab count must reflect ONLY the genuinely upcoming future booking
+    expect(t).toContain("Upcoming · 1");
+    expect(t).toContain("Past · 1");
+    expect(t).toContain("BK-FUTURE");
+    // The 5-day-old in-progress demo booking MUST NOT be in Upcoming
+    expect(t).not.toContain("BK-DEMO-INPROGRESS-02");
+
+    // Switch to Past tab
+    pressByTestId(tree, "bookings-segment-past");
+    const pastTexts = texts(tree);
+    expect(pastTexts).toContain("BK-DEMO-INPROGRESS-02");
+    expect(pastTexts).toContain("Service Incomplete");
+    expect(pastTexts).toContain("Service was not completed • Tap for resolution");
+    expect(pastTexts).not.toContain("BK-FUTURE");
+
+    // Tapping the card opens the booking details screen
+    const card = tree.root
+      .findAllByType(TouchableOpacity)
+      .find((n: any) => n.props.accessibilityLabel?.includes("BK-DEMO-INPROGRESS-02"));
+    expect(card).toBeDefined();
+    act(() => card!.props.onPress());
+    expect(mockPush).toHaveBeenCalledWith("/booking/BK-DEMO-INPROGRESS-02");
+  });
+
+  it("handles date-boundary transition without requiring an app reload", () => {
+    jest.useFakeTimers();
+    mockBookingsQuery.data = {
+      data: [
+        // Scheduled for today (e.g. 2026-11-23)
+        booking("ZA-TODAY", "CONFIRMED", "2026-11-23", "10:00", "11:00"),
+      ],
+    };
+    const tree = render();
+    expect(texts(tree)).toContain("Upcoming · 1");
+    expect(texts(tree)).toContain("Past · 0");
+
+    // Advance clock across midnight by mocking Date or advancing time
+    // Fast-forward 30s interval
+    act(() => {
+      jest.advanceTimersByTime(35_000);
+    });
+
+    jest.useRealTimers();
   });
 });

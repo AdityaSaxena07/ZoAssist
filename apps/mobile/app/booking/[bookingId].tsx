@@ -37,7 +37,7 @@ import {
 } from "@/lib/customer-booking";
 import { useIsScreenFocused } from "@/lib/partner-focus";
 import { PendingExtensionCard, findPendingPartnerExtension } from "@/ui/PendingExtensionCard";
-import { formatBookingSchedule, isBookingExpired } from "@/lib/booking-status";
+import { formatBookingSchedule, isBookingExpired, isStaleUnfinishedBooking } from "@/lib/booking-status";
 
 const HEADER_COLORS: Record<HeaderTone, { badgeBg: string; badgeColor: string; iconColor: string; iconBg: string }> = {
   pending: { badgeBg: "#FEF9C3", badgeColor: "#854D0E", iconColor: "#B45309", iconBg: "#FFFBEB" },
@@ -243,7 +243,8 @@ export default function BookingInvoiceDetailScreen() {
   const isCompleted = booking.status === "COMPLETED";
   const isCancelled = booking.status === "CANCELLED";
   const isExpired = isBookingExpired(booking);
-  // Cancelled, refunded, unstaffed or expired bookings have no visit to track.
+  const isStaleUnfinished = isStaleUnfinishedBooking(booking);
+  // Cancelled, refunded, unstaffed, expired, or stale unfinished bookings have no active visit to track.
   const isEnded = isEndedBooking(booking.status, { scheduledDate: booking.scheduledDate });
   const isPendingPayment = booking.status === "PENDING_PAYMENT";
   const canCancel = ["CONFIRMED", "PENDING_PAYMENT"].includes(booking.status) && !isExpired;
@@ -510,10 +511,38 @@ Status: ${booking.status}`;
     }
   };
 
-  const handleCancelBooking = () => {
+  const handleCancelBooking = async () => {
+    let confirmPrompt = "Are you sure you want to cancel this booking? Free cancellation is supported up to 2 hours before your scheduled slot.";
+
+    try {
+      if (firebaseToken) {
+        const preview = await bookingApi.getCancellationPreview(booking.bookingId, firebaseToken);
+        const d = preview?.data;
+        if (d) {
+          if (!d.cancellable) {
+            Alert.alert("Cancellation Unavailable", d.tierDescription || "This booking cannot be cancelled at this stage.");
+            return;
+          }
+          if (d.isPassCovered) {
+            confirmPrompt = "Are you sure you want to cancel? 1 visit will be restored to your pass balance with zero cancellation fee.";
+          } else if (d.paidPaise > 0) {
+            if (d.tier === "TIER_1") {
+              confirmPrompt = `Are you sure you want to cancel? You will receive a 100% full refund of ₹${Math.round(d.refundAmountPaise / 100)} to your original payment method.`;
+            } else if (d.tier === "TIER_2") {
+              confirmPrompt = `Are you sure you want to cancel? Because this is within 2 hours of your slot, a 10% platform reservation fee (₹${Math.round(d.cancellationFeePaise / 100)}) applies. You will be refunded ₹${Math.round(d.refundAmountPaise / 100)}.`;
+            } else if (d.tier === "TIER_3") {
+              confirmPrompt = `Your specialist is en route or arrived. A travel compensation fee of ₹150 applies. You will be refunded ₹${Math.round(d.refundAmountPaise / 100)}.`;
+            }
+          }
+        }
+      }
+    } catch {
+      // Fall through to default prompt
+    }
+
     Alert.alert(
       "Cancel Booking",
-      "Are you sure you want to cancel this booking? Free cancellation is supported up to 2 hours before your scheduled slot.",
+      confirmPrompt,
       [
         { text: "No, keep it", style: "cancel" },
         {
@@ -522,12 +551,21 @@ Status: ${booking.status}`;
           onPress: async () => {
             setCancelling(true);
             try {
-              await bookingApi.cancel(booking.bookingId, firebaseToken!);
+              const res = await bookingApi.cancel(booking.bookingId, firebaseToken!);
               await queryClient.invalidateQueries({ queryKey: ["bookings", uid] });
               await refetch();
-              Alert.alert("Booking Cancelled", "Your booking has been cancelled.");
-            } catch (err) {
-              Alert.alert("Cancellation Failed", "Unable to cancel booking at this time.");
+              const details = res?.data?.cancellationDetails;
+              if (details && typeof details.refundAmountPaise === "number" && details.refundAmountPaise > 0) {
+                Alert.alert(
+                  "Booking Cancelled",
+                  `Your booking has been cancelled. A refund of ₹${Math.round(details.refundAmountPaise / 100)} has been initiated to your original payment method.`
+                );
+              } else {
+                Alert.alert("Booking Cancelled", "Your booking has been cancelled.");
+              }
+            } catch (err: any) {
+              const msg = err?.data?.error || err?.message || "Unable to cancel booking at this time.";
+              Alert.alert("Cancellation Failed", msg);
             } finally {
               setCancelling(false);
             }
@@ -706,6 +744,30 @@ Status: ${booking.status}`;
           </View>
         )}
 
+        {/* Resolution Card for Past Unfinished Bookings */}
+        {isStaleUnfinished && (
+          <View style={[styles.recoveryNoticeCard, { borderColor: "#FDE68A", backgroundColor: "#FFFBEB" }]} testID="stale-unfinished-notice-card">
+            <View style={styles.recoveryNoticeHeader}>
+              <Ionicons name="alert-circle-outline" size={20} color="#92400E" />
+              <Text style={[styles.recoveryNoticeTitle, { color: "#92400E" }]}>Service Incomplete</Text>
+            </View>
+            <Text style={[styles.recoveryNoticeSub, { color: "#78350F" }]}>
+              This service was scheduled for {formatBookingSchedule(booking.scheduledDate, booking.scheduledWindowStart, booking.scheduledWindowEnd)} and was not completed. Our support team is ready to assist you with priority resolution, rescheduling, or a refund.
+            </Text>
+            <View style={styles.recoveryNoticeActions}>
+              <TouchableOpacity
+                testID="stale-support-btn"
+                style={[styles.recoveryPrimaryBtn, { backgroundColor: "#D97706" }]}
+                onPress={() => router.push(`/support?bookingId=${booking.bookingId}` as any)}
+                activeOpacity={0.85}
+              >
+                <Ionicons name="chatbubble-ellipses-outline" size={16} color="#fff" style={{ marginRight: 6 }} />
+                <Text style={styles.recoveryPrimaryBtnText}>Get Help & Resolution</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        )}
+
         {/* Emergency Assistance Banner */}
         {!isEnded && (
           <TouchableOpacity
@@ -831,7 +893,7 @@ Status: ${booking.status}`;
               </View>
             )}
 
-            {booking.status === "IN_PROGRESS" && (
+            {booking.status === "IN_PROGRESS" && !isStaleUnfinished && (
               <View style={[styles.etaNotice, { backgroundColor: "#EFF6FF", borderColor: "#BFDBFE" }]}>
                 <Ionicons name="time" size={16} color="#1D4ED8" />
                 <Text style={[styles.etaText, { color: "#1E40AF" }]}>
@@ -1033,7 +1095,7 @@ Status: ${booking.status}`;
         )}
 
         {/* Service Completion End OTP Card */}
-        {!isEnded && booking.status === "IN_PROGRESS" && Boolean(booking.endOtp) && (
+        {!isEnded && !isStaleUnfinished && booking.status === "IN_PROGRESS" && Boolean(booking.endOtp) && (
           <View style={[styles.otpCard, { borderColor: "#93C5FD", backgroundColor: "#F0FDF4" }]}>
             <View style={styles.otpCardHeader}>
               <View style={[styles.otpIconBadge, { backgroundColor: "#DBEAFE" }]}>
@@ -1055,7 +1117,7 @@ Status: ${booking.status}`;
         )}
 
         {/* In-Service Duration Extension Card */}
-        {!isEnded && booking.status === "IN_PROGRESS" && (
+        {!isEnded && !isStaleUnfinished && booking.status === "IN_PROGRESS" && (
           <View style={styles.extensionCard}>
             <View style={styles.extensionHeader}>
               <View style={styles.extensionIconBadge}>

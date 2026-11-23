@@ -21,6 +21,7 @@ import {
   type RazorpayRefund,
 } from "../lib/razorpay.js";
 import { dispatchLifecycleNotification } from "../lib/notification-service.js";
+import { generateCreditNoteForRefund } from "./credit-note.js";
 
 /** Long enough for gateway calls (20 s timeout) to finish and for a lagging refund listing to catch up. */
 const IN_DOUBT_GRACE_MS = 10 * 60 * 1000;
@@ -127,6 +128,18 @@ export async function recordGatewayRefund(paymentId: any, bookingId: string, ref
         },
       },
     ).catch(() => {});
+
+    // Statutory Section 34 CGST Act Credit Note generation upon refund completion
+    await generateCreditNoteForRefund({
+      bookingId,
+      refundPaise: refund.amount,
+      reason: "ORDER_CANCELLED",
+      refundId: refund.id,
+      gatewayRefundId: refund.id,
+      notes: "Statutory credit note generated on refund completion",
+    }).catch((err) => {
+      console.error("[REFUND-EXECUTION] Statutory credit note generation failed:", err?.message);
+    });
     if (opts.notify && done.modifiedCount === 1) {
       const booking: any = await Booking.findOne({ bookingId }).select("customerUid").lean();
       if (booking) {

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useMemo, useState, useEffect } from "react";
 import { View, Text, FlatList, TouchableOpacity, StyleSheet } from "react-native";
 import { useRouter, useFocusEffect } from "expo-router";
 import { useQuery } from "@tanstack/react-query";
@@ -12,8 +12,10 @@ import { BRAND, INK, MUTED, LINE, SURFACE, ZASkeletonBox, triggerHaptic, errorMe
 import {
   formatBookingSchedule,
   getBookingStatusInfo,
+  getTodayISTDateString,
   humanizeStatus,
   isBookingExpired,
+  isStaleUnfinishedBooking,
   partitionBookings,
 } from "@/lib/booking-status";
 
@@ -71,6 +73,16 @@ function BookingCard({ booking }: { booking: Booking }) {
         <View style={styles.actionHint}>
           <Ionicons name="card-outline" size={14} color="#92400E" />
           <Text style={styles.actionHintText}>Complete payment to confirm this booking</Text>
+          <Ionicons name="chevron-forward" size={14} color="#92400E" />
+        </View>
+      ) : null}
+
+      {isStaleUnfinishedBooking(booking) ? (
+        <View style={[styles.actionHint, { backgroundColor: "#FEF3C7", borderColor: "#FDE68A" }]}>
+          <Ionicons name="alert-circle-outline" size={14} color="#92400E" />
+          <Text style={[styles.actionHintText, { color: "#92400E" }]}>
+            Service was not completed • Tap for resolution
+          </Text>
           <Ionicons name="chevron-forward" size={14} color="#92400E" />
         </View>
       ) : null}
@@ -146,8 +158,20 @@ export default function BookingsScreen() {
     staleTime: 5_000,
   });
 
+  const [currentDateKey, setCurrentDateKey] = useState(() => getTodayISTDateString());
+
+  useEffect(() => {
+    const checkDate = () => {
+      const today = getTodayISTDateString();
+      setCurrentDateKey((prev) => (prev !== today ? today : prev));
+    };
+    const timer = setInterval(checkDate, 30_000);
+    return () => clearInterval(timer);
+  }, []);
+
   useFocusEffect(
     React.useCallback(() => {
+      setCurrentDateKey(getTodayISTDateString());
       if (uid && firebaseToken) {
         void refetch();
         void refetchCommitments();
@@ -156,7 +180,10 @@ export default function BookingsScreen() {
   );
 
   const myCommitments = commitmentsData?.data ?? [];
-  const { upcoming, past } = useMemo(() => partitionBookings(data?.data ?? []), [data]);
+  const { upcoming, past } = useMemo(
+    () => partitionBookings(data?.data ?? [], new Date()),
+    [data, currentDateKey]
+  );
   const [segment, setSegment] = useState<BookingSegment>("upcoming");
   const visible = segment === "upcoming" ? upcoming : past;
   const hasAnyBooking = upcoming.length + past.length > 0;

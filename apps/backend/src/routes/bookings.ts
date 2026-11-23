@@ -49,6 +49,10 @@ import {
 } from "../services/invoice.js";
 import { CreditNote } from "../models/CreditNote.js";
 import { renderCreditNoteHtml } from "../services/credit-note.js";
+import {
+  calculateCancellationTier,
+  processCancellationRefund,
+} from "../services/cancellation-refund.js";
 
 const router = Router();
 
@@ -1328,13 +1332,28 @@ router.post("/", requireAuth, async (req: AuthRequest, res: Response): Promise<v
   });
 });
 
+// GET /v1/bookings/:bookingId/cancellation-preview — preview cancellation refund tier and fee breakdown (Master Spec Part 18.7)
+router.get("/:bookingId/cancellation-preview", requireAuth, async (req: AuthRequest, res: Response): Promise<void> => {
+  await connectMongo();
+  const idParam = getParam(req, "bookingId");
+  const booking = await Booking.findOne(customerBookingQuery(idParam, req.user!.uid)).lean();
+
+  if (!booking) {
+    res.status(404).json({ error: "Booking not found." });
+    return;
+  }
+
+  const breakdown = calculateCancellationTier(booking, new Date());
+  res.json({ data: breakdown });
+});
+
 // POST /v1/bookings/:bookingId/cancel
 router.post("/:bookingId/cancel", requireAuth, async (req: AuthRequest, res: Response): Promise<void> => {
   await connectMongo();
   const idParam = getParam(req, "bookingId");
   const query = customerBookingQuery(idParam, req.user!.uid);
 
-  const cancellable: string[] = ["PENDING_PAYMENT", "CONFIRMED", "PARTNER_ASSIGNED"];
+  const cancellable: string[] = ["PENDING_PAYMENT", "CONFIRMED", "PARTNER_ASSIGNED", "PARTNER_EN_ROUTE", "ASSIGNMENT_FAILED"];
 
   // Atomic Compare-And-Swap (CAS) state transition prevents race conditions with concurrent worker updates
   const booking = (await Booking.findOneAndUpdate(
@@ -1343,7 +1362,7 @@ router.post("/:bookingId/cancel", requireAuth, async (req: AuthRequest, res: Res
       status: { $in: cancellable },
     } as any,
     { $set: { status: "CANCELLED" } },
-    { returnDocument: "after" },
+    { returnDocument: "before" },
   )) as any;
 
   if (!booking) {
@@ -1359,6 +1378,50 @@ router.post("/:bookingId/cancel", requireAuth, async (req: AuthRequest, res: Res
     });
     return;
   }
+
+  // Authoritatively process cancellation refund & statutory GST Credit Note per Master Spec Part 18.7
+  const refundResult = await processCancellationRefund(booking, {
+    bookingId: booking.bookingId,
+    cancelledBy: req.user!.uid,
+    reason: req.body?.reason || "Customer cancelled booking",
+  }).catch((err) => {
+    console.error("[CANCELLATION-REFUND] Error executing refund:", err?.message);
+    return null;
+  });
+
+  const cancellationDetails = refundResult
+    ? {
+        cancelledAt: new Date(),
+        cancelledBy: req.user!.uid,
+        cancellationTier: refundResult.breakdown.tier,
+        cancellationFeePaise: refundResult.cancellationFeePaise,
+        refundAmountPaise: refundResult.refundAmountPaise,
+        refundId: refundResult.refundId,
+        refundStatus: refundResult.refundOutcome,
+        reason: req.body?.reason || "Customer cancelled booking",
+        creditNoteNumber: refundResult.creditNoteNumber,
+      }
+    : {
+        cancelledAt: new Date(),
+        cancelledBy: req.user!.uid,
+        cancellationTier: "TIER_1",
+        cancellationFeePaise: 0,
+        refundAmountPaise: 0,
+        refundId: null,
+        refundStatus: "NONE",
+        reason: req.body?.reason || "Customer cancelled booking",
+        creditNoteNumber: null,
+      };
+
+  await Booking.updateOne(
+    { bookingId: booking.bookingId },
+    {
+      $set: {
+        cancellationDetails,
+        ...(refundResult && refundResult.refundAmountPaise > 0 ? { paymentStatus: "REFUNDED" } : {}),
+      },
+    }
+  ).catch(() => {});
 
   // Durable recovery outbox journal: Persist compensating operations immediately
   // upon atomic cancellation CAS transition so that even if the server crashes mid-flight,
@@ -1439,7 +1502,13 @@ router.post("/:bookingId/cancel", requireAuth, async (req: AuthRequest, res: Res
   // Revert coupon redemption if applied
   await revertCouponRedemption(booking.bookingId).catch(() => {});
 
-  res.json({ data: { id: booking.bookingId, status: booking.status } });
+  res.json({
+    data: {
+      id: booking.bookingId,
+      status: "CANCELLED",
+      cancellationDetails,
+    },
+  });
 });
 
 // GET /v1/bookings/:bookingId/invoice — detailed tax invoice

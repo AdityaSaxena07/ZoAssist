@@ -261,6 +261,28 @@ describe("customer booking details", () => {
     expect(t).not.toContain("LIVE SPECIALIST RADAR");
     expect(t).not.toContain("Booking Confirmed");
   });
+
+  it("renders Service Incomplete resolution card and suppresses live tracking for past IN_PROGRESS booking BK-DEMO-INPROGRESS-02", () => {
+    mockQuery.data = booking({
+      bookingId: "BK-DEMO-INPROGRESS-02",
+      status: "IN_PROGRESS",
+      scheduledDate: "2026-11-18",
+      scheduledWindowStart: "10:00",
+      scheduledWindowEnd: "12:00",
+      endOtp: "7392",
+    });
+    const tree = render();
+    const t = allText(tree);
+    expect(t).toContain("Service Incomplete");
+    expect(t).toContain("NEEDS RESOLUTION");
+    expect(t).toContain("This service was scheduled for");
+    expect(t).toContain("and was not completed");
+    expect(t).toContain("Get Help & Resolution");
+    expect(t).not.toContain("LIVE TRACKING");
+    expect(t).not.toContain("LIVE SPECIALIST RADAR");
+    expect(t).not.toContain("Service is currently in progress at your address");
+    expect(t).not.toContain("7392"); // End OTP suppressed
+  });
 });
 
 describe("customer booking helpers", () => {

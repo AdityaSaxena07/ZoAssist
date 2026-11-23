@@ -7,9 +7,9 @@ export interface GenerateCreditNoteParams {
   bookingId: string;
   refundPaise: number;
   reason?: "ORDER_CANCELLED" | "PARTIAL_REFUND" | "SERVICE_DEFICIENCY" | "PRICE_ADJUSTMENT";
-  refundId?: string;
-  gatewayRefundId?: string;
-  notes?: string;
+  refundId?: string | undefined;
+  gatewayRefundId?: string | undefined;
+  notes?: string | undefined;
 }
 
 /**

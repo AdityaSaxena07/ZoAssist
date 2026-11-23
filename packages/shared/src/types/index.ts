@@ -409,6 +409,17 @@ export interface Booking {
   createdAt: string;
   updatedAt: string;
   hasReview?: boolean;
+  cancellationDetails?: {
+    cancelledAt?: string | null | undefined;
+    cancelledBy?: string | null | undefined;
+    cancellationTier?: "TIER_1" | "TIER_2" | "TIER_3" | "TIER_4" | "WAIVED" | null | undefined;
+    cancellationFeePaise?: number | undefined;
+    refundAmountPaise?: number | undefined;
+    refundId?: string | null | undefined;
+    refundStatus?: "NONE" | "PROCESSING" | "COMPLETED" | "FAILED" | undefined;
+    reason?: string | undefined;
+    creditNoteNumber?: string | null | undefined;
+  } | null | undefined;
 }
 
 // ─── Payment ──────────────────────────────────────────────────────────────────

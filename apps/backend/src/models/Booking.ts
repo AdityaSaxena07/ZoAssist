@@ -56,6 +56,21 @@ const bookingExtensionSchema = new Schema(
   { _id: false },
 );
 
+const cancellationDetailsSchema = new Schema(
+  {
+    cancelledAt: { type: Date, default: null },
+    cancelledBy: { type: String, default: null },
+    cancellationTier: { type: String, enum: ["TIER_1", "TIER_2", "TIER_3", "TIER_4", "WAIVED"], default: null },
+    cancellationFeePaise: { type: Number, default: 0, min: 0 },
+    refundAmountPaise: { type: Number, default: 0, min: 0 },
+    refundId: { type: String, default: null },
+    refundStatus: { type: String, enum: ["NONE", "PROCESSING", "COMPLETED", "FAILED"], default: "NONE" },
+    reason: { type: String, default: "" },
+    creditNoteNumber: { type: String, default: null },
+  },
+  { _id: false },
+);
+
 const bookingSchema = new Schema(
   {
     bookingId: { type: String, required: true, unique: true, index: true },
@@ -153,6 +168,8 @@ const bookingSchema = new Schema(
       averageSpeedKmph: { type: Number, default: null },
       finalizedAt: { type: Date, default: null },
     },
+    // Cancellation Windows and Tiered Refund Policy (Master Spec Part 18.7)
+    cancellationDetails: { type: cancellationDetailsSchema, default: null },
   },
 
   { timestamps: true },

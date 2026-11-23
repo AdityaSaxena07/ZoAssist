@@ -54,7 +54,7 @@ jest.mock("@/store", () => ({
 const mockBookingData = {
   bookingId: "ZA-TEST-SAFE-01",
   status: "PARTNER_EN_ROUTE",
-  scheduledDate: "2026-11-20",
+  scheduledDate: "2026-11-29",
   scheduledWindowStart: "10:00",
   scheduledWindowEnd: "12:00",
   totalPaise: 49900,

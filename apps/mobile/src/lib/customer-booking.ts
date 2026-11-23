@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { AppState, type AppStateStatus } from "react-native";
-import { humanizeStatus, isBookingExpired } from "./booking-status";
+import { humanizeStatus, isBookingExpired, isStaleUnfinishedBooking } from "./booking-status";
 
 /**
  * Customer booking-details presentation. Display only: booking status, payment
@@ -39,6 +39,17 @@ export function bookingHeaderFor(
   now: Date = new Date(),
 ): BookingHeader {
   if (
+    (schedule && isStaleUnfinishedBooking({ status, scheduledDate: schedule.scheduledDate }, now)) ||
+    status === "SERVICE_INCOMPLETE"
+  ) {
+    return {
+      title: "Service Incomplete",
+      badge: "NEEDS RESOLUTION",
+      tone: "neutral",
+      icon: "alert-circle-outline",
+    };
+  }
+  if (
     (schedule && isBookingExpired({ status, scheduledDate: schedule.scheduledDate }, now)) ||
     status === "SERVICE_MISSED" ||
     status === "EXPIRED"
@@ -72,8 +83,11 @@ export function isEndedBooking(
   now: Date = new Date(),
 ): boolean {
   if (
-    (schedule && isBookingExpired({ status, scheduledDate: schedule.scheduledDate }, now)) ||
+    (schedule &&
+      (isBookingExpired({ status, scheduledDate: schedule.scheduledDate }, now) ||
+        isStaleUnfinishedBooking({ status, scheduledDate: schedule.scheduledDate }, now))) ||
     status === "SERVICE_MISSED" ||
+    status === "SERVICE_INCOMPLETE" ||
     status === "EXPIRED"
   ) {
     return true;
@@ -93,8 +107,9 @@ export function bookingPollIntervalMs(
 ): number | false {
   if (!status) return false;
   if (
-    (schedule && isBookingExpired({ status, scheduledDate: schedule.scheduledDate }, now)) ||
+    (schedule && (isBookingExpired({ status, scheduledDate: schedule.scheduledDate }, now) || isStaleUnfinishedBooking({ status, scheduledDate: schedule.scheduledDate }, now))) ||
     status === "SERVICE_MISSED" ||
+    status === "SERVICE_INCOMPLETE" ||
     status === "EXPIRED"
   ) {
     return false;

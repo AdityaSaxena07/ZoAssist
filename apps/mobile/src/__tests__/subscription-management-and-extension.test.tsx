@@ -142,7 +142,7 @@ function bookingData(overrides: Record<string, unknown> = {}) {
       bookingId: "ZA-S50-1",
       status: "IN_PROGRESS",
       paymentStatus: "PAID",
-      scheduledDate: "2026-11-22",
+      scheduledDate: "2026-11-29",
       scheduledWindowStart: "10:00",
       scheduledWindowEnd: "12:00",
       totalPaise: 49900,

@@ -77,25 +77,25 @@ describe("Booking Date-Aware Status & Expired Booking Presentation (P1)", () => 
       expect(resolveBookingPresentationStatus(booking, FIXED_NOW)).toBe("SERVICE_MISSED");
     });
 
-    it("keeps active started visits (PARTNER_EN_ROUTE, PARTNER_ARRIVED) active even across midnight", () => {
+    it("classifies past unfinished visits (PARTNER_EN_ROUTE, PARTNER_ARRIVED) as stale incomplete in Past tab", () => {
       const enRoute = {
-        bookingId: "ZA-ENROUTE-MIDNIGHT",
+        bookingId: "ZA-ENROUTE-PAST",
         status: "PARTNER_EN_ROUTE",
         scheduledDate: YESTERDAY_IST,
       };
       const arrived = {
-        bookingId: "ZA-ARRIVED-MIDNIGHT",
+        bookingId: "ZA-ARRIVED-PAST",
         status: "PARTNER_ARRIVED",
         scheduledDate: YESTERDAY_IST,
       };
 
       expect(isBookingExpired(enRoute, FIXED_NOW)).toBe(false);
-      expect(resolveBookingPresentationStatus(enRoute, FIXED_NOW)).toBe("PARTNER_EN_ROUTE");
-      expect(isUpcomingBooking(enRoute, FIXED_NOW)).toBe(true);
+      expect(resolveBookingPresentationStatus(enRoute, FIXED_NOW)).toBe("SERVICE_INCOMPLETE");
+      expect(isUpcomingBooking(enRoute, FIXED_NOW)).toBe(false);
 
       expect(isBookingExpired(arrived, FIXED_NOW)).toBe(false);
-      expect(resolveBookingPresentationStatus(arrived, FIXED_NOW)).toBe("PARTNER_ARRIVED");
-      expect(isUpcomingBooking(arrived, FIXED_NOW)).toBe(true);
+      expect(resolveBookingPresentationStatus(arrived, FIXED_NOW)).toBe("SERVICE_INCOMPLETE");
+      expect(isUpcomingBooking(arrived, FIXED_NOW)).toBe(false);
     });
   });
 
@@ -119,22 +119,41 @@ describe("Booking Date-Aware Status & Expired Booking Presentation (P1)", () => 
     });
   });
 
-  describe("Expiry Boundary Rule 3: IN_PROGRESS booking is NOT expired merely because scheduled time passed", () => {
-    it("keeps IN_PROGRESS booking active even if scheduled date was yesterday", () => {
-      const booking = {
-        bookingId: "ZA-INPROGRESS-YESTERDAY",
+  describe("Expiry Boundary Rule 3: IN_PROGRESS booking today is NOT expired; past IN_PROGRESS is moved to Past as Incomplete", () => {
+    it("keeps IN_PROGRESS booking scheduled for today active in Upcoming tab", () => {
+      const todayBooking = {
+        bookingId: "ZA-INPROGRESS-TODAY",
         status: "IN_PROGRESS",
-        scheduledDate: YESTERDAY_IST,
-        scheduledWindowStart: "22:00",
+        scheduledDate: TODAY_IST,
+        scheduledWindowStart: "10:00",
       };
 
-      expect(isBookingExpired(booking, FIXED_NOW)).toBe(false);
-      expect(resolveBookingPresentationStatus(booking, FIXED_NOW)).toBe("IN_PROGRESS");
-      expect(isUpcomingBooking(booking, FIXED_NOW)).toBe(true);
+      expect(isBookingExpired(todayBooking, FIXED_NOW)).toBe(false);
+      expect(resolveBookingPresentationStatus(todayBooking, FIXED_NOW)).toBe("IN_PROGRESS");
+      expect(isUpcomingBooking(todayBooking, FIXED_NOW)).toBe(true);
 
-      const info = getBookingStatusInfo(booking, FIXED_NOW);
+      const info = getBookingStatusInfo(todayBooking, FIXED_NOW);
       expect(info.label).toBe("In Progress");
       expect(info.bg).toBe("#DBEAFE");
+    });
+
+    it("classifies past IN_PROGRESS booking (like BK-DEMO-INPROGRESS-02 from 2026-11-18) into Past tab as Service Incomplete", () => {
+      const pastBooking = {
+        bookingId: "BK-DEMO-INPROGRESS-02",
+        status: "IN_PROGRESS",
+        scheduledDate: "2026-11-18",
+        scheduledWindowStart: "10:00",
+        scheduledWindowEnd: "12:00",
+      };
+
+      expect(isBookingExpired(pastBooking, FIXED_NOW)).toBe(false);
+      expect(isUpcomingBooking(pastBooking, FIXED_NOW)).toBe(false);
+      expect(resolveBookingPresentationStatus(pastBooking, FIXED_NOW)).toBe("SERVICE_INCOMPLETE");
+
+      const info = getBookingStatusInfo(pastBooking, FIXED_NOW);
+      expect(info.label).toBe("Service Incomplete");
+      expect(info.bg).toBe("#FEF3C7");
+      expect(info.text).toBe("#92400E");
     });
   });
 
@@ -218,16 +237,42 @@ describe("Booking Date-Aware Status & Expired Booking Presentation (P1)", () => 
         { id: "2-expired", status: "CONFIRMED", scheduledDate: YESTERDAY_IST, scheduledWindowStart: "10:00" },
         { id: "3", status: "IN_PROGRESS", scheduledDate: TODAY_IST, scheduledWindowStart: "08:00" },
         { id: "4-done", status: "COMPLETED", scheduledDate: YESTERDAY_IST, scheduledWindowStart: "09:00" },
+        { id: "BK-DEMO-INPROGRESS-02", status: "IN_PROGRESS", scheduledDate: "2026-11-18", scheduledWindowStart: "10:00" },
       ];
 
       const { upcoming, past } = partitionBookings(bookings, FIXED_NOW);
 
-      // Upcoming should only contain non-expired bookings
+      // Upcoming should only contain non-expired, today/future non-terminal bookings
       expect(upcoming.map((b) => b.id)).toEqual(["3", "1"]);
-      // Past should contain completed AND the expired booking
+      // Past must contain completed, expired, and the 5-day-old in-progress demo booking
       expect(past.map((b) => b.id)).toContain("2-expired");
       expect(past.map((b) => b.id)).toContain("4-done");
-      expect(past.find((b) => b.id === "2-expired")).toBeDefined();
+      expect(past.map((b) => b.id)).toContain("BK-DEMO-INPROGRESS-02");
+    });
+
+    it("verifies the exact date-boundary policy for all dates as of 23 November 2026", () => {
+      const datesToTest = [
+        { id: "b-nov18", scheduledDate: "2026-11-18", status: "IN_PROGRESS", expectedTab: "past" },
+        { id: "b-nov22", scheduledDate: "2026-11-22", status: "CONFIRMED", expectedTab: "past" },
+        { id: "b-nov23", scheduledDate: "2026-11-23", status: "IN_PROGRESS", expectedTab: "upcoming" },
+        { id: "b-nov23-done", scheduledDate: "2026-11-23", status: "COMPLETED", expectedTab: "past" },
+        { id: "b-nov24", scheduledDate: "2026-11-24", status: "CONFIRMED", expectedTab: "upcoming" },
+        { id: "b-nov30", scheduledDate: "2026-11-30", status: "CONFIRMED", expectedTab: "upcoming" },
+        { id: "b-resched-future", scheduledDate: "2026-11-25", status: "CONFIRMED", rescheduledFrom: "2026-11-18", expectedTab: "upcoming" },
+        { id: "b-resched-past", scheduledDate: "2026-11-20", status: "CONFIRMED", rescheduledFrom: "2026-11-15", expectedTab: "past" },
+      ];
+
+      const { upcoming, past } = partitionBookings(datesToTest, FIXED_NOW);
+
+      for (const item of datesToTest) {
+        if (item.expectedTab === "upcoming") {
+          expect(upcoming.some((b) => b.id === item.id)).toBe(true);
+          expect(past.some((b) => b.id === item.id)).toBe(false);
+        } else {
+          expect(past.some((b) => b.id === item.id)).toBe(true);
+          expect(upcoming.some((b) => b.id === item.id)).toBe(false);
+        }
+      }
     });
   });
 
@@ -244,6 +289,30 @@ describe("Booking Date-Aware Status & Expired Booking Presentation (P1)", () => 
       expect(header.badge).toBe("SERVICE MISSED");
       expect(header.tone).toBe("neutral");
       expect(header.icon).toBe("calendar-outline");
+    });
+
+    it("returns amber 'Service Incomplete' header for past unfinished booking (BK-DEMO-INPROGRESS-02)", () => {
+      const header = bookingHeaderFor(
+        "IN_PROGRESS",
+        "PAID",
+        { scheduledDate: "2026-11-18" },
+        FIXED_NOW,
+      );
+
+      expect(header.title).toBe("Service Incomplete");
+      expect(header.badge).toBe("NEEDS RESOLUTION");
+      expect(header.tone).toBe("neutral");
+      expect(header.icon).toBe("alert-circle-outline");
+    });
+
+    it("treats past unfinished booking as ended (stops tracking, live maps, OTPs)", () => {
+      expect(isEndedBooking("IN_PROGRESS", { scheduledDate: "2026-11-18" }, FIXED_NOW)).toBe(true);
+      expect(isEndedBooking("IN_PROGRESS", { scheduledDate: TODAY_IST }, FIXED_NOW)).toBe(false);
+    });
+
+    it("disables status polling for past unfinished bookings", () => {
+      expect(bookingPollIntervalMs("IN_PROGRESS", { scheduledDate: "2026-11-18" }, FIXED_NOW)).toBe(false);
+      expect(bookingPollIntervalMs("IN_PROGRESS", { scheduledDate: TODAY_IST }, FIXED_NOW)).toBe(10_000);
     });
 
     it("treats expired booking as ended (stops tracking, live maps, OTPs)", () => {

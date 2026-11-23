@@ -22,6 +22,7 @@ import { requireAuth, requireRole, type AuthRequest } from "../middleware/auth.j
 import { dispatchLifecycleNotification } from "../lib/notification-service.js";
 import { PAID_ACTIVE_BOOKING_STATUSES, settleCapturedPayment } from "../services/payment-settlement.js";
 import { executeGatewayRefund, recordGatewayRefund } from "../services/refund-execution.js";
+import { generateCreditNoteForRefund } from "../services/credit-note.js";
 import { releaseAvailabilitySlotCapacity } from "../services/pass-restoration.js";
 import { releaseSlotReservation } from "../services/worker-slots.js";
 import { getSetting } from "../services/platform-settings.js";
@@ -635,6 +636,16 @@ router.post("/webhook", async (req: Request, res: Response): Promise<void> => {
       if (refundedBooking) {
         await releaseAvailabilitySlotCapacity(refundedBooking.availabilitySlotId).catch(() => {});
         await releaseSlotReservation(refundedBooking.bookingId, "BOOKING_REFUNDED").catch(() => {});
+        await generateCreditNoteForRefund({
+          bookingId: refundedBooking.bookingId,
+          refundPaise: payment.refundAmountPaise || payment.amountPaise,
+          reason: "ORDER_CANCELLED",
+          refundId: rId || payment.refundId || undefined,
+          gatewayRefundId: rId || payment.refundId || undefined,
+          notes: "Statutory credit note generated upon webhook refund.processed",
+        }).catch((err: any) => {
+          console.error("[PAYMENTS-WEBHOOK] Statutory credit note generation failed:", err?.message);
+        });
         dispatchLifecycleNotification({
           type: "REFUND_PROCESSED",
           recipientUid: refundedBooking.customerUid,

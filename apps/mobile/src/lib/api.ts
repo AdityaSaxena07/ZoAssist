@@ -792,8 +792,41 @@ export const bookingApi = {
     }>(`/bookings/${bookingId}/tracking`, token),
   create: (body: unknown, token?: string) =>
     api.post<{ data: { id: string; status: string } }>("/bookings", body, token),
+  getCancellationPreview: (bookingId: string, token?: string) =>
+    api.get<{
+      data: {
+        tier: "TIER_1" | "TIER_2" | "TIER_3" | "TIER_4" | "WAIVED";
+        tierDescription: string;
+        cancellable: boolean;
+        paidPaise: number;
+        cancellationFeePaise: number;
+        refundAmountPaise: number;
+        feeBreakdown: {
+          platformFeeRetainedPaise: number;
+          partnerTravelCompensationPaise: number;
+        };
+        isPassCovered: boolean;
+        passVisitsToRestore: number;
+        minutesUntilSlot?: number;
+        isInstant: boolean;
+      };
+    }>(`/bookings/${bookingId}/cancellation-preview`, token),
   cancel: (bookingId: string, token?: string) =>
-    api.post<{ data: { id: string; status: string } }>(`/bookings/${bookingId}/cancel`, {}, token),
+    api.post<{
+      data: {
+        id: string;
+        status: string;
+        cancellationDetails?: {
+          cancelledAt?: string;
+          cancellationTier?: string;
+          cancellationFeePaise?: number;
+          refundAmountPaise?: number;
+          refundId?: string | null;
+          refundStatus?: string;
+          creditNoteNumber?: string | null;
+        };
+      };
+    }>(`/bookings/${bookingId}/cancel`, {}, token),
   submitReview: (
     bookingId: string,
     body: { rating: number; text?: string; issueCategories?: string[] },

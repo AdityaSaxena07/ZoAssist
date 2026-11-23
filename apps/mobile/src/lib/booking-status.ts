@@ -13,13 +13,33 @@ export function getTodayISTDateString(now: Date = new Date()): string {
   return ist.toISOString().slice(0, 10);
 }
 
+/** Extracts calendar date YYYY-MM-DD from an ISO string, date-only string or timestamp without day shift. */
+export function normalizeDateString(rawDate?: string | null | undefined): string | null {
+  if (!rawDate || typeof rawDate !== "string") return null;
+  const trimmed = rawDate.trim();
+  const m = /^(\d{4}-\d{2}-\d{2})/.exec(trimmed);
+  return (m && m[1]) ? m[1] : null;
+}
+
+/** Checks whether a scheduled calendar date is strictly prior to today in IST. */
+export function isPastDate(rawDate?: string | null | undefined, now: Date = new Date()): boolean {
+  const d = normalizeDateString(rawDate);
+  if (!d) return false;
+  const todayIST = getTodayISTDateString(now);
+  return d < todayIST;
+}
+
 export interface BookingStatusInfo {
   label: string;
   bg: string;
   text: string;
 }
 
-export type PresentationBookingStatus = BookingStatus | "SERVICE_MISSED" | "EXPIRED";
+export type PresentationBookingStatus =
+  | BookingStatus
+  | "SERVICE_MISSED"
+  | "SERVICE_INCOMPLETE"
+  | "EXPIRED";
 
 export interface SchedulableBooking {
   status: string;
@@ -30,45 +50,80 @@ export interface SchedulableBooking {
   [key: string]: any;
 }
 
-/** Statuses that must never be overridden by EXPIRED / SERVICE_MISSED (completed, protected, or active visit in progress). */
-const PROTECTED_EXPIRY_STATUSES = new Set([
+/** Terminal lifecycle statuses: finished visits that belong in Past tab unconditionally. */
+export const TERMINAL_STATUSES: ReadonlySet<string> = new Set<string>([
   "COMPLETED",
   "CANCELLED",
   "REFUNDED",
-  "REFUND_PENDING",
+]);
+
+/** Active in-visit statuses: started or checked in at doorstep. */
+export const ACTIVE_SERVICE_STATUSES: ReadonlySet<string> = new Set<string>([
   "IN_PROGRESS",
   "PARTNER_ARRIVED",
   "PARTNER_EN_ROUTE",
 ]);
 
+/** Unstarted lifecycle statuses that can expire if scheduled date passes. */
+export const UNSTARTED_EXPIRABLE_STATUSES: ReadonlySet<string> = new Set<string>([
+  "PENDING_PAYMENT",
+  "CONFIRMED",
+  "PARTNER_ASSIGNED",
+  "ASSIGNMENT_FAILED",
+]);
+
 /**
- * Authoritative date-aware expiry boundary checker:
- * 1. Scheduled for yesterday or earlier, not started or completed, not in protected state -> Expired.
- * 2. Today's booking whose start time passed is NOT expired.
- * 3. In-progress booking (IN_PROGRESS) is NOT expired merely because scheduled end time passed.
- * 4. Completed, cancelled, refunded, refund-pending must NEVER be marked expired.
- * 5. Rescheduled bookings use the new confirmed service date/time.
- * 6. Timezone: Indian Standard Time (IST, UTC+05:30).
- * 7. Missing/invalid dates fail safe (do not mark expired).
+ * Detects stale unfinished bookings:
+ * Bookings whose scheduled service date is in the past (yesterday or older),
+ * but whose service was started (IN_PROGRESS, PARTNER_ARRIVED, PARTNER_EN_ROUTE) and never completed.
+ * Must be shown in Past tab with "Service Incomplete" status, no green LIVE badge, and support resolution.
+ */
+export function isStaleUnfinishedBooking(
+  booking?: { status: string; scheduledDate?: string | null | undefined; [key: string]: any } | null,
+  now: Date = new Date(),
+): boolean {
+  if (!booking || !booking.status) return false;
+  if (!ACTIVE_SERVICE_STATUSES.has(booking.status)) return false;
+  return isPastDate(booking.scheduledDate, now);
+}
+
+/**
+ * Detects unstarted expired bookings:
+ * Bookings scheduled for yesterday or older that were never started.
+ * Completed, cancelled, refunded, or active visits in progress are NOT expired.
  */
 export function isBookingExpired(
   booking?: { status: string; scheduledDate?: string | null | undefined; [key: string]: any } | null,
   now: Date = new Date(),
 ): boolean {
   if (!booking || !booking.status) return false;
-  if (PROTECTED_EXPIRY_STATUSES.has(booking.status)) return false;
-
-  const rawDate = booking.scheduledDate;
-  if (!rawDate || typeof rawDate !== "string") return false;
-  const trimmed = rawDate.trim();
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return false;
-
-  const todayIST = getTodayISTDateString(now);
-  return trimmed < todayIST;
+  if (!UNSTARTED_EXPIRABLE_STATUSES.has(booking.status)) return false;
+  return isPastDate(booking.scheduledDate, now);
 }
 
 /**
- * Resolves presentation status. Expired bookings show SERVICE_MISSED.
+ * Detects whether a booking is genuinely active for live tracking, radar maps, and floating bottom bar.
+ * A booking scheduled for yesterday or older is NEVER live.
+ */
+export function isLiveActiveBooking(
+  booking?: { status: string; scheduledDate?: string | null | undefined; [key: string]: any } | null,
+  now: Date = new Date(),
+): boolean {
+  if (!booking || !booking.status) return false;
+  const isCandidateStatus =
+    ACTIVE_SERVICE_STATUSES.has(booking.status) ||
+    booking.status === "PARTNER_ASSIGNED" ||
+    booking.status === "CONFIRMED";
+  if (!isCandidateStatus) return false;
+  if (isPastDate(booking.scheduledDate, now)) return false;
+  return true;
+}
+
+/**
+ * Resolves customer presentation status.
+ * Terminal statuses keep their authoritative names.
+ * Past unfinished bookings show SERVICE_INCOMPLETE.
+ * Past unstarted bookings show SERVICE_MISSED.
  */
 export function resolveBookingPresentationStatus(
   bookingOrStatus: string | SchedulableBooking,
@@ -77,6 +132,12 @@ export function resolveBookingPresentationStatus(
   if (typeof bookingOrStatus === "string") {
     if (bookingOrStatus === "EXPIRED") return "SERVICE_MISSED";
     return bookingOrStatus;
+  }
+  if (TERMINAL_STATUSES.has(bookingOrStatus.status)) {
+    return bookingOrStatus.status;
+  }
+  if (isStaleUnfinishedBooking(bookingOrStatus, now)) {
+    return "SERVICE_INCOMPLETE";
   }
   if (isBookingExpired(bookingOrStatus, now)) {
     return "SERVICE_MISSED";
@@ -97,6 +158,7 @@ const STATUS_INFO: Record<PresentationBookingStatus, BookingStatusInfo> = {
   REFUND_PENDING: { bg: "#FEF3C7", text: "#92400E", label: "Refund Processing" },
   REFUNDED: { bg: "#EDE9FE", text: "#4C1D95", label: "Refunded" },
   SERVICE_MISSED: { bg: "#F1F5F9", text: "#475569", label: "Service Missed" },
+  SERVICE_INCOMPLETE: { bg: "#FEF3C7", text: "#92400E", label: "Service Incomplete" },
   EXPIRED: { bg: "#F1F5F9", text: "#475569", label: "Service Missed" },
 };
 
@@ -105,6 +167,18 @@ export function getBookingStatusInfo(
   now: Date = new Date(),
 ): BookingStatusInfo {
   if (typeof statusOrBooking !== "string") {
+    if (TERMINAL_STATUSES.has(statusOrBooking.status)) {
+      return (
+        STATUS_INFO[statusOrBooking.status as PresentationBookingStatus] ?? {
+          bg: "#F1F5F9",
+          text: "#334155",
+          label: humanizeStatus(statusOrBooking.status),
+        }
+      );
+    }
+    if (isStaleUnfinishedBooking(statusOrBooking, now)) {
+      return STATUS_INFO.SERVICE_INCOMPLETE;
+    }
     if (isBookingExpired(statusOrBooking, now)) {
       return STATUS_INFO.SERVICE_MISSED;
     }
@@ -143,17 +217,41 @@ const UPCOMING_STATUSES: ReadonlySet<string> = new Set<BookingStatus>([
   "ASSIGNMENT_FAILED",
 ]);
 
+/**
+ * Authoritative Upcoming vs Past tab classifier:
+ * 1. Terminal bookings (COMPLETED, CANCELLED, REFUNDED) are ALWAYS Past.
+ * 2. Bookings whose scheduled calendar date is in the past (strictly before today in IST) are ALWAYS Past.
+ * 3. Expired or stale unstarted bookings are ALWAYS Past.
+ * 4. Stale unfinished bookings are ALWAYS Past.
+ * 5. Bookings scheduled for today or future in active lifecycle states are Upcoming.
+ * 6. Rescheduled bookings use their new confirmed service date.
+ */
 export function isUpcomingBooking(
   bookingOrStatus: string | SchedulableBooking,
   now: Date = new Date(),
 ): boolean {
-  if (typeof bookingOrStatus !== "string") {
-    if (isBookingExpired(bookingOrStatus, now)) {
-      return false;
-    }
-    return UPCOMING_STATUSES.has(bookingOrStatus.status as BookingStatus);
+  if (typeof bookingOrStatus === "string") {
+    if (TERMINAL_STATUSES.has(bookingOrStatus)) return false;
+    return UPCOMING_STATUSES.has(bookingOrStatus as BookingStatus);
   }
-  return UPCOMING_STATUSES.has(bookingOrStatus as BookingStatus);
+
+  const { status, scheduledDate } = bookingOrStatus;
+  if (!status) return false;
+
+  // 1. Terminal bookings are ALWAYS Past
+  if (TERMINAL_STATUSES.has(status)) return false;
+
+  // 2. Past-date bookings are ALWAYS Past, regardless of lifecycle status
+  if (isPastDate(scheduledDate, now)) return false;
+
+  // 3. Expired or unstarted bookings are Past
+  if (isBookingExpired(bookingOrStatus, now)) return false;
+
+  // 4. Stale unfinished bookings are Past
+  if (isStaleUnfinishedBooking(bookingOrStatus, now)) return false;
+
+  // 5. Today or future bookings in active/upcoming lifecycle states are Upcoming
+  return UPCOMING_STATUSES.has(status as BookingStatus);
 }
 
 /** Sortable "YYYY-MM-DD HH:mm" key; unscheduled bookings sort last among upcoming. */

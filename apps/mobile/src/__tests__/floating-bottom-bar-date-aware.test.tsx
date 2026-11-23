@@ -90,6 +90,26 @@ describe("FloatingBottomBar Date-Aware Expired Booking Suppression (P1)", () => 
     expect(t).not.toContain("Booking Confirmed");
   });
 
+  it("does NOT display 'LIVE' or 'Track' for past IN_PROGRESS booking BK-DEMO-INPROGRESS-02 scheduled for 18 Nov", () => {
+    mockBookingsData.data = [
+      {
+        id: "BK-DEMO-INPROGRESS-02",
+        bookingId: "BK-DEMO-INPROGRESS-02",
+        status: "IN_PROGRESS",
+        scheduledDate: "2026-11-18",
+        scheduledWindowStart: "10:00",
+        scheduledWindowEnd: "12:00",
+      },
+    ];
+
+    const tree = render();
+    const t = texts(tree);
+
+    expect(t).not.toContain("LIVE");
+    expect(t).not.toContain("Track");
+    expect(t).not.toContain("Service in Progress");
+  });
+
   it("displays 'LIVE' and 'Track' for a valid active booking scheduled for today", () => {
     mockBookingsData.data = [
       {
