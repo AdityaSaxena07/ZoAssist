@@ -30,6 +30,7 @@
 | **Checkout Verification** (`verify.mjs`) | Full Chromium + API | 6 / 6 scenarios | 0 | **100% GREEN** |
 | **War Room Journey Suite** (`verify-customer-journeys.mjs`) | CJ-01 to CJ-06 | 6 / 6 journeys | 0 | **100% GREEN** |
 | **Specialist Execution Suite** (`verify-partner-execution.mjs`) | SJ-01 to SJ-06 | 6 / 6 journeys | 0 | **100% GREEN** |
+| **Admin Operations Live Suite** (`verify-admin-console.mjs`) | ADV-01 to ADV-08 | 8 / 8 tests | 0 | **100% GREEN** |
 
 ---
 
