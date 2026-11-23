@@ -31,7 +31,8 @@
 | **War Room Journey Suite** (`verify-customer-journeys.mjs`) | CJ-01 to CJ-06 | 6 / 6 journeys | 0 | **100% GREEN** |
 | **Specialist Execution Suite** (`verify-partner-execution.mjs`) | SJ-01 to SJ-06 | 6 / 6 journeys | 0 | **100% GREEN** |
 | **Admin Operations Live Suite** (`verify-admin-console.mjs`) | ADV-01 to ADV-08 | 8 / 8 tests | 0 | **100% GREEN** |
-| **Society Gate Webhooks Suite** (`society-webhook-integration.test.ts`) | Webhook Lifecycle | 8 / 8 tests | 0 | **100% GREEN** |
+| **Admin Deep Actions Suite** (`verify-admin-console-deep.mjs`) | DEEP-01 to DEEP-07 | 7 / 7 tests | 0 | **100% GREEN** |
+| **Society Gate Webhooks Suite** (`society-webhook-integration.test.ts`) | Webhook Lifecycle | 13 / 13 tests | 0 | **100% GREEN** |
 
 ---
 
@@ -72,6 +73,22 @@
    - Verified scheduled booking creation, dual-OTP generation, and slot capacity holds.
    - Verified instant booking 45-minute arrival calculation and skill taxonomy isolation.
    - Verified payment gateway failure recovery and non-destructive reconciliation polling.
+
+6. **Society Gate Entry Webhook Integration & Security Hardening (Stage 75 & 76 / TSK-SOCIETY-GATE-WEBHOOK-001):**
+   - Implemented inbound webhook routes `POST /v1/webhooks/society-gate` and `/v1/webhooks/gate-pass` with 6-digit visitor PIN code, `passId`, and `bookingId` resolution.
+   - Built atomic CAS clearance (`clearGatePassViaWebhook`) transitioning to `GATE_CLEARED` and emitting real-time customer notifications.
+   - Hardened with constant-time HMAC-SHA256 signature verification (`x-society-signature`, `x-mygate-signature`) and timing-safe secret comparisons.
+   - Enforced fail-closed behavior in production (`NODE_ENV=production` returns 503 if secret unconfigured) and attached 60 req/min rate limit to block PIN brute-forcing.
+   - Standardized non-leaking error responses and added immutable `AuditLog` records (`SOCIETY_GATE_ENTRY_CLEARED`).
+   - Symmetrically synchronized with manual specialist clearance under concurrent races. 13/13 tests green.
+
+7. **Admin Operations Console Deep Action Execution (Stage 76 / TSK-ADMIN-DEEP-ACTION-001):**
+   - Executed live action mutations via Chrome DevTools Protocol at `http://localhost:4000/admin`.
+   - DEEP-01: Live Incident Acknowledgment modal executed and verified in MongoDB (`status: ACKNOWLEDGED`).
+   - DEEP-02: Live Payout UTR Settlement executed with banking UTR `HDFCR520261123887766` (`status: PAID`) and duplicate settlement rejection (HTTP 409).
+   - DEEP-03: Live Booking State Transition executed to `CANCELLED` on confirmed booking.
+   - DEEP-04 & DEEP-05: Multi-device responsive verification on iPhone (390x844 hamburger drawer) and iPad (820x1180 zero horizontal overflow).
+   - DEEP-06 & DEEP-07: Server-side admin RBAC verification and zero-defect runtime audit (0 CSP violations, 0 unhandled exceptions). 7 visual screenshot artifacts archived.
 
 ---
 

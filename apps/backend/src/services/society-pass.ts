@@ -3,6 +3,7 @@ import { SocietyPass } from "../models/SocietyPass.js";
 import { Society } from "../models/Society.js";
 import { Booking } from "../models/Booking.js";
 import { Notification } from "../models/Notification.js";
+import { AuditLog } from "../models/AuditLog.js";
 import { DEFAULT_SOCIETIES, isPointInPolygon } from "../routes/service-areas.js";
 
 /** Generates a 6-digit CSPRNG verification code (e.g. "839201") */
@@ -180,32 +181,52 @@ export async function clearGatePass(bookingId: string, partnerUid?: string): Pro
   if (pass.status === "EXPIRED") {
     throw new Error("Society pass is expired");
   }
-
-  pass.status = "GATE_CLEARED";
-  pass.gateClearedAt = new Date();
-  if (partnerUid && !pass.partnerUid) {
-    pass.partnerUid = partnerUid;
+  if (pass.status === "GATE_CLEARED") {
+    return pass; // Idempotent duplicate return: do not overwrite timestamp or re-send notification
   }
-  await pass.save();
 
-  // Create In-App Notification for customer
+  const now = new Date();
+  const updateFields: any = {
+    status: "GATE_CLEARED",
+    gateClearedAt: now,
+  };
+  if (partnerUid && !pass.partnerUid) {
+    updateFields.partnerUid = partnerUid;
+  }
+
+  const updatedPass = await SocietyPass.findOneAndUpdate(
+    { _id: pass._id, status: "PRE_APPROVED" },
+    { $set: updateFields },
+    { returnDocument: "after" },
+  );
+
+  if (!updatedPass) {
+    const reloaded = await SocietyPass.findById(pass._id);
+    if (reloaded?.status === "GATE_CLEARED") {
+      return reloaded;
+    }
+    throw new Error("Failed to clear gate pass due to concurrent modification");
+  }
+
+  // Create In-App Notification for customer strictly once
   const notifId = `NOTIF-${randomBytes(6).toString("hex").toUpperCase()}`;
   await Notification.create({
     id: notifId,
-    recipientUid: pass.customerUid,
+    recipientUid: updatedPass.customerUid,
     type: "PARTNER_ARRIVED",
     title: "Specialist Entered Society",
-    body: `${pass.partnerName || "Your specialist"} has cleared security gate at ${pass.societyName} and is on their way to your door.`,
+    body: `${updatedPass.partnerName || "Your specialist"} has cleared security gate at ${updatedPass.societyName} and is on their way to your door.`,
     data: {
       bookingId,
-      passId: pass.passId,
+      passId: updatedPass.passId,
       gateCleared: true,
-      clearedAt: pass.gateClearedAt.toISOString(),
+      clearedAt: now.toISOString(),
+      source: "PARTNER_APP",
     },
     read: false,
   }).catch(() => {});
 
-  return pass;
+  return updatedPass;
 }
 
 /** Marks society pass as expired when booking is cancelled or refunded */
@@ -398,6 +419,26 @@ export async function clearGatePassViaWebhook(
       guardId: params.guardId || null,
     },
     read: false,
+  }).catch(() => {});
+
+  // Record audit log entry for security and governance
+  await AuditLog.create({
+    adminUid: params.guardId ? `guard:${params.guardId}` : "system:society-webhook",
+    adminEmail: null,
+    action: "SOCIETY_GATE_ENTRY_CLEARED",
+    entityType: "SOCIETY_PASS",
+    entityId: updatedPass.passId,
+    details: {
+      bookingId: updatedPass.bookingId,
+      societyId: updatedPass.societyId,
+      societyName: updatedPass.societyName,
+      provider: params.provider || "MYGATE",
+      gateNumber: params.gateNumber || null,
+      guardId: params.guardId || null,
+      clearedAt: validClearedAt.toISOString(),
+    },
+    before: { status: "PRE_APPROVED" },
+    after: { status: "GATE_CLEARED", gateClearedAt: validClearedAt.toISOString() },
   }).catch(() => {});
 
   return {

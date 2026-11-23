@@ -62,3 +62,19 @@ The Admin Operations Console is the central marketplace command center utilized 
 5. **Safety Incident Drawer:** `docs/engineering/evidence/admin-console-war-room/05-safety-incident-drawer.png`
 6. **Payout UTR Settlement Modal:** `docs/engineering/evidence/admin-console-war-room/06-finance-payout-modal.png`
 7. **Global Search Results:** `docs/engineering/evidence/admin-console-war-room/07-global-search-results.png`
+
+---
+
+## 5. Stage 76 Deep Action Execution & Invariant Verification (DEEP-01 to DEEP-07)
+
+Following the initial navigation and drawer visibility audit, Stage 76 executed deep mutation, multi-device responsive, and server-side RBAC verification via `docs/engineering/evidence/admin-console-war-room/verify-admin-console-deep.mjs`:
+
+| Test ID | Control & Action Focus | Verified Execution & Database State | Visual Evidence | Result |
+| :--- | :--- | :--- | :--- | :--- |
+| **DEEP-01** | **Live Safety Incident Acknowledgment** | Submitted acknowledgment modal for P0 incident `INC-20261123-FE51AB1B` via `form.requestSubmit()`. Verified DB: `status="ACKNOWLEDGED"`, `acknowledgedAt` timestamp set, `acknowledgedBy="admin@zoassist.com"`. | `deep-01-incident-acknowledged.png` | **PASS** |
+| **DEEP-02** | **Live Payout UTR Settlement Execution** | Entered banking UTR `HDFCR520261123887766` for payout `PO-2B865CDFA3D5` in finance dialog. Verified DB: `status="PAID"`, `utr` saved, `paidAt` recorded. Replayed duplicate settlement; verified server rejects with **HTTP 409 Conflict**. | `deep-02-payout-settled.png` | **PASS** |
+| **DEEP-03** | **Live Booking State Transition** | Loaded active booking `ZA-DEEP-ACTION-01` (`CONFIRMED`). Verified action buttons (`['Auto-dispatch', 'Assign specialist', 'Change status']`). Executed cancellation via status transition dialog with operator note. Verified DB: `status="CANCELLED"`. | `deep-03-booking-cancelled.png` | **PASS** |
+| **DEEP-04** | **Mobile Viewport & Drawer Navigation** | Emulated iPhone 12/13/14 (390×844 @ 2x DPR). Verified mobile hamburger button opens drawer (`data-nav-open="true"`). Navigated to `#/partners` and verified view hydration. | `deep-04-phone-nav-open.png`, `deep-04-phone-partners.png` | **PASS** |
+| **DEEP-05** | **Tablet Viewport & Layout Integrity** | Emulated iPad (820×1180 @ 2x DPR). Verified overview dashboard renders with **0 horizontal scroll overflow** (`scrollWidth <= clientWidth`). | `deep-05-tablet-overview.png` | **PASS** |
+| **DEEP-06** | **Server-Side RBAC Enforcement** | Verified server rejects unauthorized mutation (401), invalid admin key (401), and read-only analyst role `READONLY_ANALYST` (403 Forbidden). | Verified via HTTP API | **PASS** |
+| **DEEP-07** | **Zero-Defect Security & CSP Invariant** | Audited runtime during live action executions: **0 CSP violations** and **0 unhandled exceptions**. | Runtime CDP audit | **PASS** |

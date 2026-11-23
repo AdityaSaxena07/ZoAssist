@@ -1,4 +1,5 @@
 import "dotenv/config";
+import crypto from "crypto";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import request from "supertest";
 import { createApp } from "../app.js";
@@ -6,7 +7,8 @@ import { connectMongo } from "../lib/mongodb.js";
 import { Booking } from "../models/Booking.js";
 import { SocietyPass } from "../models/SocietyPass.js";
 import { Notification } from "../models/Notification.js";
-import { createOrUpdateSocietyPass } from "../services/society-pass.js";
+import { AuditLog } from "../models/AuditLog.js";
+import { createOrUpdateSocietyPass, clearGatePass } from "../services/society-pass.js";
 
 const app = createApp();
 
@@ -363,5 +365,323 @@ describe("Society Gate Entry Webhook Integration (TSK-SOCIETY-GATE-WEBHOOK-001)"
     expect(res.status).toBe(200);
     expect(res.body.status).toBe("OK");
     expect(res.body.service).toBe("society-gate-webhooks");
+  });
+
+  it("9. Authenticates inbound webhook via HMAC-SHA256 signature (x-society-signature)", async () => {
+    const testSecret = "sec_hmac_test_key_987654";
+    process.env.SOCIETY_WEBHOOK_SECRET = testSecret;
+
+    const bookingId = `ZA-HMAC-${Date.now().toString(36)}`;
+    const booking = await Booking.create({
+      bookingId,
+      customerUid: TEST_CUSTOMER_UID,
+      serviceAreaId: "greater-noida",
+      availabilitySlotId: "slot-hmac",
+      scheduledDate: "2026-11-28",
+      scheduledWindowStart: "10:00",
+      scheduledWindowEnd: "12:00",
+      items: [
+        {
+          serviceId: "cleaning",
+          serviceName: "Cleaning",
+          taskOptionId: "opt-1",
+          taskOptionName: "2 BHK",
+          qty: 1,
+          unitPaise: 49900,
+          totalPaise: 49900,
+          addOns: [],
+        },
+      ],
+      address: {
+        label: "Home",
+        flatOrHouse: "101",
+        societyOrBuilding: "ATS Dolce",
+        locality: "Zeta I",
+        city: "Greater Noida",
+        state: "Uttar Pradesh",
+        pinCode: "201306",
+        latitude: 28.476,
+        longitude: 77.505,
+        contactName: "Pooja Verma",
+      },
+      location: {
+        type: "Point",
+        coordinates: [77.505, 28.476],
+      },
+      quoteId: `QTE-HMAC-${Date.now()}`,
+      serviceFeePaise: 1900,
+      subtotalPaise: 49900,
+      totalPaise: 51800,
+      status: "CONFIRMED",
+      paymentStatus: "PAID",
+    });
+
+    const pass = await createOrUpdateSocietyPass(booking);
+    const payload = {
+      gatePassCode: pass.gatePassCode,
+      provider: "MYGATE",
+      guardId: "GUARD-HMAC-01",
+      gateNumber: "NORTH-GATE",
+    };
+
+    const signature = crypto
+      .createHmac("sha256", testSecret)
+      .update(JSON.stringify(payload))
+      .digest("hex");
+
+    // Valid HMAC signature
+    const res = await request(app)
+      .post("/v1/webhooks/society-gate")
+      .set("x-society-signature", `sha256=${signature}`)
+      .send(payload);
+
+    expect(res.status).toBe(200);
+    expect(res.body.success).toBe(true);
+    expect(res.body.data.status).toBe("GATE_CLEARED");
+
+    // Invalid HMAC signature
+    const invalidSigRes = await request(app)
+      .post("/v1/webhooks/society-gate")
+      .set("x-society-signature", "sha256=baddeadbeef00000000000000000000000000000000000000000000000000000")
+      .send(payload);
+
+    expect(invalidSigRes.status).toBe(401);
+  });
+
+  it("10. Authenticates inbound webhook via Bearer token in Authorization header", async () => {
+    const testSecret = "sec_bearer_token_abc123";
+    process.env.SOCIETY_WEBHOOK_SECRET = testSecret;
+
+    const bookingId = `ZA-BEARER-${Date.now().toString(36)}`;
+    const booking = await Booking.create({
+      bookingId,
+      customerUid: TEST_CUSTOMER_UID,
+      serviceAreaId: "greater-noida",
+      availabilitySlotId: "slot-bearer",
+      scheduledDate: "2026-11-28",
+      scheduledWindowStart: "10:00",
+      scheduledWindowEnd: "12:00",
+      items: [
+        {
+          serviceId: "cleaning",
+          serviceName: "Cleaning",
+          taskOptionId: "opt-1",
+          taskOptionName: "2 BHK",
+          qty: 1,
+          unitPaise: 49900,
+          totalPaise: 49900,
+          addOns: [],
+        },
+      ],
+      address: {
+        label: "Home",
+        flatOrHouse: "101",
+        societyOrBuilding: "ATS Dolce",
+        locality: "Zeta I",
+        city: "Greater Noida",
+        state: "Uttar Pradesh",
+        pinCode: "201306",
+        latitude: 28.476,
+        longitude: 77.505,
+        contactName: "Pooja Verma",
+      },
+      location: {
+        type: "Point",
+        coordinates: [77.505, 28.476],
+      },
+      quoteId: `QTE-BEARER-${Date.now()}`,
+      serviceFeePaise: 1900,
+      subtotalPaise: 49900,
+      totalPaise: 51800,
+      status: "CONFIRMED",
+      paymentStatus: "PAID",
+    });
+
+    const pass = await createOrUpdateSocietyPass(booking);
+
+    const res = await request(app)
+      .post("/v1/webhooks/society-gate")
+      .set("Authorization", `Bearer ${testSecret}`)
+      .send({
+        gatePassCode: pass.gatePassCode,
+        provider: "NOBROKERHOOD",
+        guardId: "GUARD-07",
+      });
+
+    expect(res.status).toBe(200);
+    expect(res.body.success).toBe(true);
+    expect(res.body.data.status).toBe("GATE_CLEARED");
+  });
+
+  it("11. Records immutable AuditLog entry upon webhook clearance", async () => {
+    delete process.env.SOCIETY_WEBHOOK_SECRET;
+
+    const bookingId = `ZA-AUDIT-${Date.now().toString(36)}`;
+    const booking = await Booking.create({
+      bookingId,
+      customerUid: TEST_CUSTOMER_UID,
+      serviceAreaId: "greater-noida",
+      availabilitySlotId: "slot-audit",
+      scheduledDate: "2026-11-28",
+      scheduledWindowStart: "10:00",
+      scheduledWindowEnd: "12:00",
+      items: [
+        {
+          serviceId: "cleaning",
+          serviceName: "Cleaning",
+          taskOptionId: "opt-1",
+          taskOptionName: "2 BHK",
+          qty: 1,
+          unitPaise: 49900,
+          totalPaise: 49900,
+          addOns: [],
+        },
+      ],
+      address: {
+        label: "Home",
+        flatOrHouse: "101",
+        societyOrBuilding: "ATS Dolce",
+        locality: "Zeta I",
+        city: "Greater Noida",
+        state: "Uttar Pradesh",
+        pinCode: "201306",
+        latitude: 28.476,
+        longitude: 77.505,
+        contactName: "Pooja Verma",
+      },
+      location: {
+        type: "Point",
+        coordinates: [77.505, 28.476],
+      },
+      quoteId: `QTE-AUDIT-${Date.now()}`,
+      serviceFeePaise: 1900,
+      subtotalPaise: 49900,
+      totalPaise: 51800,
+      status: "CONFIRMED",
+      paymentStatus: "PAID",
+    });
+
+    const pass = await createOrUpdateSocietyPass(booking);
+
+    const res = await request(app)
+      .post("/v1/webhooks/society-gate")
+      .send({
+        gatePassCode: pass.gatePassCode,
+        provider: "MYGATE",
+        guardId: "GUARD-AUDIT-44",
+        gateNumber: "EAST-GATE",
+      });
+
+    expect(res.status).toBe(200);
+
+    const auditEntry = await AuditLog.findOne({
+      entityId: pass.passId,
+      action: "SOCIETY_GATE_ENTRY_CLEARED",
+    });
+
+    expect(auditEntry).toBeTruthy();
+    expect(auditEntry?.adminUid).toBe("guard:GUARD-AUDIT-44");
+    expect(auditEntry?.entityType).toBe("SOCIETY_PASS");
+    expect(auditEntry?.details?.provider).toBe("MYGATE");
+    expect(auditEntry?.details?.gateNumber).toBe("EAST-GATE");
+  });
+
+  it("12. Fails closed with 503 in production environment when secret is not configured", async () => {
+    const origEnv = process.env.NODE_ENV;
+    process.env.NODE_ENV = "production";
+    delete process.env.SOCIETY_WEBHOOK_SECRET;
+
+    try {
+      const res = await request(app)
+        .post("/v1/webhooks/society-gate")
+        .send({
+          gatePassCode: "123456",
+          provider: "MYGATE",
+        });
+
+      expect(res.status).toBe(503);
+      expect(res.body.error).toContain("not configured for production use");
+    } finally {
+      process.env.NODE_ENV = origEnv;
+    }
+  });
+
+  it("13. Handles race conditions cleanly between manual specialist clearance and guard webhook clearance", async () => {
+    delete process.env.SOCIETY_WEBHOOK_SECRET;
+
+    const bookingId = `ZA-RACE-${Date.now().toString(36)}`;
+    const booking = await Booking.create({
+      bookingId,
+      customerUid: TEST_CUSTOMER_UID,
+      serviceAreaId: "greater-noida",
+      availabilitySlotId: "slot-race",
+      scheduledDate: "2026-11-28",
+      scheduledWindowStart: "10:00",
+      scheduledWindowEnd: "12:00",
+      items: [
+        {
+          serviceId: "cleaning",
+          serviceName: "Cleaning",
+          taskOptionId: "opt-1",
+          taskOptionName: "2 BHK",
+          qty: 1,
+          unitPaise: 49900,
+          totalPaise: 49900,
+          addOns: [],
+        },
+      ],
+      address: {
+        label: "Home",
+        flatOrHouse: "101",
+        societyOrBuilding: "ATS Dolce",
+        locality: "Zeta I",
+        city: "Greater Noida",
+        state: "Uttar Pradesh",
+        pinCode: "201306",
+        latitude: 28.476,
+        longitude: 77.505,
+        contactName: "Pooja Verma",
+      },
+      location: {
+        type: "Point",
+        coordinates: [77.505, 28.476],
+      },
+      quoteId: `QTE-RACE-${Date.now()}`,
+      serviceFeePaise: 1900,
+      subtotalPaise: 49900,
+      totalPaise: 51800,
+      status: "CONFIRMED",
+      paymentStatus: "PAID",
+      assignedPartner: {
+        partnerUid: TEST_PARTNER_UID,
+        name: "Vikram Singh",
+        phone: "+919876543210",
+        verificationStatus: "VERIFIED",
+      },
+    });
+
+    const pass = await createOrUpdateSocietyPass(booking);
+
+    // Concurrently trigger manual clear and webhook clear
+    const [manualRes, webhookRes] = await Promise.all([
+      clearGatePass(bookingId, TEST_PARTNER_UID),
+      request(app)
+        .post("/v1/webhooks/society-gate")
+        .send({
+          gatePassCode: pass.gatePassCode,
+          provider: "MYGATE",
+          guardId: "GUARD-RACE-01",
+        }),
+    ]);
+
+    expect(manualRes.status).toBe("GATE_CLEARED");
+    expect(webhookRes.status).toBe(200);
+
+    // Verify exactly ONE in-app notification exists for this booking pass
+    const notifications = await Notification.find({
+      recipientUid: TEST_CUSTOMER_UID,
+      "data.bookingId": bookingId,
+    });
+    expect(notifications.length).toBe(1);
   });
 });
