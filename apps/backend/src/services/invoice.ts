@@ -1,5 +1,6 @@
 import { Booking } from "../models/Booking.js";
 import { Invoice, InvoiceSequence, IInvoice } from "../models/Invoice.js";
+import { InvoiceVoidLedger } from "../models/InvoiceVoidLedger.js";
 
 export interface FinancialYearInfo {
   financialYear: string;
@@ -241,8 +242,17 @@ export async function generateInvoiceForBooking(bookingId: string): Promise<IInv
     await Booking.updateOne({ bookingId: booking.bookingId }, { $set: { invoiceNumber } }).catch(() => {});
     return created;
   } catch (err: any) {
-    // If a concurrent call inserted it, return existing
+    // If a concurrent call inserted it, return existing and log voided sequence for GSTR-1 compliance
     if (err?.code === 11000) {
+      await InvoiceVoidLedger.create({
+        fyCode,
+        sequenceNumber,
+        invoiceNumber,
+        bookingId: booking.bookingId,
+        reason: "CONCURRENT_ALLOCATION_ABORT",
+        metadata: { originalError: err.message },
+      }).catch(() => {});
+
       const raceWinner = await Invoice.findOne({ bookingId });
       if (raceWinner) return raceWinner;
     }

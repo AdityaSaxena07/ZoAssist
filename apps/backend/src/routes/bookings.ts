@@ -47,6 +47,8 @@ import {
   generateInvoiceForBooking,
   renderInvoiceHtml,
 } from "../services/invoice.js";
+import { CreditNote } from "../models/CreditNote.js";
+import { renderCreditNoteHtml } from "../services/credit-note.js";
 
 const router = Router();
 
@@ -1500,6 +1502,48 @@ router.get("/:bookingId/invoice", requireAuth, async (req: AuthRequest, res: Res
         scheduledWindow: invoice.serviceDetails.scheduledWindow,
         assignedSpecialist: invoice.partnerName ?? "Assigned Specialist",
       },
+    },
+  });
+});
+
+// GET /v1/bookings/:bookingId/credit-note — retrieve statutory GST credit note (Section 34 CGST Act)
+router.get("/:bookingId/credit-note", requireAuth, async (req: AuthRequest, res: Response): Promise<void> => {
+  await connectMongo();
+  const idParam = getParam(req, "bookingId");
+  const booking = await Booking.findOne(customerBookingQuery(idParam, req.user!.uid)).lean();
+
+  if (!booking) {
+    res.status(404).json({ error: "Booking not found." });
+    return;
+  }
+
+  const creditNote = await CreditNote.findOne({ bookingId: booking.bookingId }).sort({ issuedAt: -1 });
+
+  if (!creditNote) {
+    res.status(404).json({ error: "No credit note issued for this booking." });
+    return;
+  }
+
+  if (req.query.format === "html" || req.headers.accept?.includes("text/html")) {
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    res.send(renderCreditNoteHtml(creditNote));
+    return;
+  }
+
+  res.json({
+    data: {
+      creditNoteNumber: creditNote.creditNoteNumber,
+      originalInvoiceNumber: creditNote.originalInvoiceNumber,
+      bookingId: creditNote.bookingId,
+      issuedAt: creditNote.issuedAt,
+      status: creditNote.status,
+      reason: creditNote.reason,
+      financialYear: creditNote.financialYear,
+      provider: creditNote.provider,
+      customer: creditNote.customer,
+      creditPricing: creditNote.creditPricing,
+      taxBreakdown: creditNote.taxBreakdown,
+      refundDetails: creditNote.refundDetails,
     },
   });
 });

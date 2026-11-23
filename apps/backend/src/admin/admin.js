@@ -500,7 +500,13 @@ const safetyMonitor = {
 
 document.addEventListener("click", () => {
   if (safetyMonitor.audioCtx && safetyMonitor.audioCtx.state === "suspended") {
-    safetyMonitor.audioCtx.resume();
+    safetyMonitor.audioCtx.resume().then(() => {
+      if (safetyMonitor.activeP0Count > 0 && !safetyMonitor.isMuted) {
+        safetyMonitor.startSiren();
+      }
+    });
+  } else if (!safetyMonitor.audioCtx && safetyMonitor.activeP0Count > 0 && !safetyMonitor.isMuted) {
+    safetyMonitor.startSiren();
   }
 });
 

@@ -499,6 +499,15 @@ table.table { width: 100%; border-collapse: separate; border-spacing: 0; font-si
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
+  .p0-siren-beacon {
+    border: 2px solid var(--bad) !important;
+    box-shadow: none !important;
+  }
+  .p0-siren-beacon.is-escalated {
+    border: 2px solid #b91c1c !important;
+    background: #fee2e2 !important;
+    box-shadow: none !important;
+  }
 }
 
 /* Settings (TSK-PAYMENT-WORKER-UX-001 P4) */

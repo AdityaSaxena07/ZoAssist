@@ -36,7 +36,9 @@ import { PartnerPayout } from "../models/Payout.js";
 import { UserProfile } from "../models/UserProfile.js";
 import { SafetyIncident } from "../models/SafetyIncident.js";
 import { Invoice } from "../models/Invoice.js";
+import { CreditNote } from "../models/CreditNote.js";
 import { generateInvoiceForBooking, renderInvoiceHtml } from "../services/invoice.js";
+import { generateCreditNoteForRefund, renderCreditNoteHtml } from "../services/credit-note.js";
 import { LifecycleRecoveryTask } from "../models/LifecycleRecoveryTask.js";
 import { reconcileMarketplaceLifecycle, enqueueRecoveryTask } from "../services/lifecycle-reconciliation.js";
 import { releaseSlotReservation } from "../services/worker-slots.js";
@@ -4308,6 +4310,18 @@ router.post(
             },
           },
         ).catch(() => {});
+
+        // Authoritatively issue GST Credit Note under Section 34 CGST Act
+        await generateCreditNoteForRefund({
+          bookingId,
+          refundPaise: claimed.amountPaise,
+          reason: "ORDER_CANCELLED",
+          refundId,
+          gatewayRefundId: settledRefund?.id || refundId,
+          notes: refundReason,
+        }).catch((err: any) => {
+          console.error("[ADMIN-FINANCE] GST credit note generation failed:", err?.message);
+        });
         dispatchLifecycleNotification({
           type: "REFUND_PROCESSED",
           recipientUid: booking.customerUid,
@@ -4502,6 +4516,108 @@ router.get(
       res.json({ data: invoice });
     } catch (err: any) {
       res.status(500).json({ error: "Failed to load booking invoice." });
+    }
+  },
+);
+
+// GET /v1/admin/credit-notes — list GST credit notes with search and filters (Section 34 CGST Act)
+router.get(
+  "/credit-notes",
+  requireAdminPermission("finance:read"),
+  async (req: AdminRequest, res: Response): Promise<void> => {
+    try {
+      await connectMongo();
+      const status = req.query["status"] as string | undefined;
+      const fyCode = req.query["fyCode"] as string | undefined;
+      const search = typeof req.query["search"] === "string" ? req.query["search"].trim() : "";
+      const page = Math.max(1, parseInt(String(req.query["page"] || "1"), 10) || 1);
+      const limit = Math.min(100, Math.max(1, parseInt(String(req.query["limit"] || "20"), 10) || 20));
+      const skip = (page - 1) * limit;
+
+      const filter: Record<string, any> = {};
+      if (status && status !== "ALL") filter.status = status;
+      if (fyCode && fyCode !== "ALL") filter.fyCode = fyCode;
+      if (search) {
+        filter.$or = [
+          { creditNoteNumber: { $regex: search, $options: "i" } },
+          { originalInvoiceNumber: { $regex: search, $options: "i" } },
+          { bookingId: { $regex: search, $options: "i" } },
+          { customerUid: { $regex: search, $options: "i" } },
+          { "customer.name": { $regex: search, $options: "i" } },
+        ];
+      }
+
+      const [creditNotes, total] = await Promise.all([
+        CreditNote.find(filter).sort({ issuedAt: -1 }).skip(skip).limit(limit).lean(),
+        CreditNote.countDocuments(filter),
+      ]);
+
+      res.json({
+        data: creditNotes,
+        pagination: {
+          page,
+          limit,
+          total,
+          totalPages: Math.ceil(total / limit),
+        },
+      });
+    } catch (err: any) {
+      res.status(500).json({ error: "Failed to list credit notes." });
+    }
+  },
+);
+
+// GET /v1/admin/credit-notes/:creditNoteNumber — retrieve GST credit note or printable HTML
+router.get(
+  "/credit-notes/:creditNoteNumber",
+  requireAdminPermission("finance:read"),
+  async (req: AdminRequest, res: Response): Promise<void> => {
+    try {
+      await connectMongo();
+      const creditNoteNumber = getParam(req, "creditNoteNumber");
+      const creditNote = await CreditNote.findOne({ creditNoteNumber });
+
+      if (!creditNote) {
+        res.status(404).json({ error: "Credit note not found." });
+        return;
+      }
+
+      if (req.query["format"] === "html" || req.headers.accept?.includes("text/html")) {
+        res.setHeader("Content-Type", "text/html; charset=utf-8");
+        res.send(renderCreditNoteHtml(creditNote));
+        return;
+      }
+
+      res.json({ data: creditNote });
+    } catch (err: any) {
+      res.status(500).json({ error: "Failed to fetch credit note." });
+    }
+  },
+);
+
+// GET /v1/admin/bookings/:bookingId/credit-notes — retrieve credit notes for a booking
+router.get(
+  "/bookings/:bookingId/credit-notes",
+  requireAdminPermission("finance:read"),
+  async (req: AdminRequest, res: Response): Promise<void> => {
+    try {
+      await connectMongo();
+      const bookingId = getParam(req, "bookingId");
+      const creditNotes = await CreditNote.find({ bookingId }).sort({ issuedAt: -1 }).lean();
+
+      if (req.query["format"] === "html" || req.headers.accept?.includes("text/html")) {
+        if (!creditNotes.length) {
+          res.status(404).send("No credit notes found for this booking.");
+          return;
+        }
+        res.setHeader("Content-Type", "text/html; charset=utf-8");
+        res.send(renderCreditNoteHtml(creditNotes[0] as any));
+        return;
+      }
+
+      res.json({ data: creditNotes });
+    } catch (err: any) {
+      res.status(500).json({ error: "Failed to load booking credit notes." });
     }
   },
 );
