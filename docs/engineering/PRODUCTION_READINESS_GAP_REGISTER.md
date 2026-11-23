@@ -173,3 +173,9 @@ The high-value production-readiness enhancements identified across Parts 18–29
    - `IBankAccount` schema encryption fields and dual-read backward compatibility.
    - Server-side admin redaction (`redactKycForAdmin`) strictly stripping ciphertexts and keys.
    - Idempotent backfill migration script `scripts/encrypt-bank-accounts.ts` with round-trip verification.
+7. **My Bookings Date Classification & Stale Lifecycle State Machine (`BK-DEMO-INPROGRESS-02`) — Stage 83**:
+   - Customer tab partition strictly driven by scheduled service date in Asia/Kolkata (UTC+05:30); unstarted bookings scheduled for yesterday or earlier move to Past tab (`SERVICE_MISSED`).
+   - Resolved stale unfinished visits (`IN_PROGRESS`, `PARTNER_ARRIVED`, `PARTNER_EN_ROUTE` on past dates, e.g. `BK-DEMO-INPROGRESS-02` from 18 Nov) to amber "Service Incomplete" (`#FEF3C7`/`#92400E`) with "NEEDS RESOLUTION" badge in Past tab, while preserving authoritative database lifecycle status without falsely completing or cancelling in MongoDB.
+   - Suppressed misleading green LIVE indicators, live specialist radar maps, check-in/out OTP cards, and in-service duration extension prompts for past visits, providing customer guidance and one-click support resolution pathways (`/support`).
+   - Dynamic midnight date boundary reactivity updating tabs and statuses automatically without requiring app restart.
+   - Verified via 23/23 PASS in `booking-status-date-aware.test.ts`, 9/9 PASS in `bookings-screen.test.tsx`, 18/18 PASS in `customer-booking-details.test.tsx`, 10/10 PASS in `floating-bottom-bar-date-aware.test.tsx`, and full 57/57 mobile test suite (513/513 PASS).

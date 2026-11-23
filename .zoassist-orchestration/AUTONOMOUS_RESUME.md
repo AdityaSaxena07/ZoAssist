@@ -24,8 +24,8 @@
 
 | Suite / Test Category | Total Suites | Passed | Failed | Status |
 |---|---|---|---|---|
-| **Mobile Jest Suites** (`apps/mobile`) | 53 | 471 / 471 tests | 0 | **100% GREEN** |
-| **Backend Vitest Suites** (`apps/backend`) | 92 files | 1,036 / 1,036 tests | 0 | **100% GREEN** |
+| **Mobile Jest Suites** (`apps/mobile`) | 57 | 513 / 513 tests | 0 | **100% GREEN** |
+| **Backend Vitest Suites** (`apps/backend`) | 99 files | 1,148 / 1,148 tests | 0 | **100% GREEN** |
 | **Monorepo Typecheck** (`tsc --noEmit`) | 3 workspaces | Clean (0 errors) | 0 | **100% GREEN** |
 | **Checkout Verification** (`verify.mjs`) | Full Chromium + API | 6 / 6 scenarios | 0 | **100% GREEN** |
 | **War Room Journey Suite** (`verify-customer-journeys.mjs`) | CJ-01 to CJ-06 | 6 / 6 journeys | 0 | **100% GREEN** |
@@ -107,6 +107,13 @@
    - Built synthesized browser Web Audio dual-tone emergency siren (880Hz / 659.25Hz) with operator mute/unmute toggle and auto-silencing on acknowledgment.
    - Built live second-by-second SLA countdown ticker (`formatSlaCountdown`) in `#sf-table` updating remaining seconds every 1,000ms.
    - Verified via 6/6 automated Vitest integration tests and 6/6 CDP browser verification steps (`p0-siren-beacon-active-desktop.png`, `p0-sla-countdown-table.png`, `p0-siren-silenced-acknowledged.png`, `p0-siren-mobile-escalated.png`).
+
+10. **Customer My Bookings Date Classification & Stale Lifecycle State Fix (Stage 83 / TSK-BOOKING-DATE-CLASSIFICATION-AND-STALE-LIFECYCLE-001):**
+    - Corrected Upcoming vs Past tab classification to be authoritatively driven by the scheduled calendar service date in Indian Standard Time (`Asia/Kolkata` / `UTC+05:30`), permanently resolving stale visits (like `BK-DEMO-INPROGRESS-02` from 18 Nov) appearing in Upcoming.
+    - Resolved past unfinished visits (`IN_PROGRESS`, `PARTNER_ARRIVED`, `PARTNER_EN_ROUTE` from past dates) to amber "Service Incomplete" (`#FEF3C7`/`#92400E`) with "NEEDS RESOLUTION" badge in Past tab, while preserving authoritative database lifecycle status without falsifying MongoDB state.
+    - Suppressed misleading green LIVE indicators, specialist radar maps, check-in/out OTP cards, and in-service duration extension prompts for past visits, providing customer guidance and one-click support resolution pathways (`/support`).
+    - Added dynamic 30-second date-boundary interval and focus reactivity updating tabs and statuses automatically without requiring app restart.
+    - Verified via 23/23 PASS in `booking-status-date-aware.test.ts`, 9/9 PASS in `bookings-screen.test.tsx`, 18/18 PASS in `customer-booking-details.test.tsx`, 10/10 PASS in `floating-bottom-bar-date-aware.test.tsx`, and full 57/57 mobile test suite (513/513 PASS).
 
 ---
 
