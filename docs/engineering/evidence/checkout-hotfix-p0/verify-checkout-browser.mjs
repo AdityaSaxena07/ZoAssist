@@ -1,4 +1,4 @@
-import { launch, evaluate } from "../docs/engineering/evidence/admin-console-2026-11-19/cdp.mjs";
+import { launch, evaluate } from "../admin-console-2026-11-19/cdp.mjs";
 import fs from "node:fs";
 import path from "node:path";
 
