@@ -159,4 +159,20 @@ describe("Bookings screen", () => {
     expect(t).toContain("Sign in to view your bookings");
     expect(t).not.toContain("No bookings yet");
   });
+
+  it("places expired confirmed booking in the past tab with Service Missed badge", () => {
+    mockBookingsQuery.data = {
+      data: [booking("ZA-MWQK2NE", "CONFIRMED", "2026-11-20")],
+    };
+    const tree = render();
+    const upcomingTexts = texts(tree);
+    expect(upcomingTexts).not.toContain("ZA-MWQK2NE");
+    expect(upcomingTexts).toContain("No upcoming bookings");
+
+    pressByTestId(tree, "bookings-segment-past");
+    const pastTexts = texts(tree);
+    expect(pastTexts).toContain("ZA-MWQK2NE");
+    expect(pastTexts).toContain("Service Missed");
+    expect(pastTexts).not.toContain("Confirmed");
+  });
 });

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { AppState, type AppStateStatus } from "react-native";
-import { humanizeStatus } from "./booking-status";
+import { humanizeStatus, isBookingExpired } from "./booking-status";
 
 /**
  * Customer booking-details presentation. Display only: booking status, payment
@@ -32,7 +32,24 @@ const HEADERS: Record<string, BookingHeader> = {
 };
 
 /** Header for any status; an unknown status is shown as itself, never as "confirmed". */
-export function bookingHeaderFor(status: string, paymentStatus?: string): BookingHeader {
+export function bookingHeaderFor(
+  status: string,
+  paymentStatus?: string,
+  schedule?: { scheduledDate?: string | null; scheduledWindowStart?: string | null; scheduledWindowEnd?: string | null },
+  now: Date = new Date(),
+): BookingHeader {
+  if (
+    (schedule && isBookingExpired({ status, scheduledDate: schedule.scheduledDate }, now)) ||
+    status === "SERVICE_MISSED" ||
+    status === "EXPIRED"
+  ) {
+    return {
+      title: "Service Window Missed",
+      badge: "SERVICE MISSED",
+      tone: "neutral",
+      icon: "calendar-outline",
+    };
+  }
   if (status === "ASSIGNMENT_FAILED" && (paymentStatus === "PAID" || paymentStatus === "PASS_COVERED")) {
     return {
       title: "Payment received – please choose a new time",
@@ -49,7 +66,18 @@ export function bookingHeaderFor(status: string, paymentStatus?: string): Bookin
 const ENDED = new Set(["CANCELLED", "ASSIGNMENT_FAILED", "REFUND_PENDING", "REFUNDED"]);
 
 /** Bookings that will not have a visit: no tracking, OTP, extension or worker card. */
-export function isEndedBooking(status: string): boolean {
+export function isEndedBooking(
+  status: string,
+  schedule?: { scheduledDate?: string | null },
+  now: Date = new Date(),
+): boolean {
+  if (
+    (schedule && isBookingExpired({ status, scheduledDate: schedule.scheduledDate }, now)) ||
+    status === "SERVICE_MISSED" ||
+    status === "EXPIRED"
+  ) {
+    return true;
+  }
   return ENDED.has(status);
 }
 
@@ -58,8 +86,19 @@ export function isEndedBooking(status: string): boolean {
  * 30 s; finished bookings not at all. (Previously every 4 s from CONFIRMED on,
  * which can be hours before the visit.)
  */
-export function bookingPollIntervalMs(status: string | undefined): number | false {
+export function bookingPollIntervalMs(
+  status: string | undefined,
+  schedule?: { scheduledDate?: string | null },
+  now: Date = new Date(),
+): number | false {
   if (!status) return false;
+  if (
+    (schedule && isBookingExpired({ status, scheduledDate: schedule.scheduledDate }, now)) ||
+    status === "SERVICE_MISSED" ||
+    status === "EXPIRED"
+  ) {
+    return false;
+  }
   if (status === "PARTNER_EN_ROUTE" || status === "PARTNER_ARRIVED" || status === "IN_PROGRESS") return 10_000;
   if (status === "CONFIRMED" || status === "PARTNER_ASSIGNED" || status === "PENDING_PAYMENT") return 30_000;
   return false;

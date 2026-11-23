@@ -1480,6 +1480,27 @@ export const partnerApi = {
     });
   },
 
+  getDemoConfig: () =>
+    api.get<{
+      enabled: boolean;
+      phone?: string;
+      formattedPhone?: string;
+      fullPhone?: string;
+      name?: string;
+      primaryService?: string;
+      otp?: string;
+      isSeeded?: boolean;
+      seedCommand?: string;
+    }>("/partner/auth/demo-config"),
+
+  demoLogin: async (deviceId?: string) => {
+    const effectiveDeviceId = deviceId || (await getDeviceId());
+    return api.post<PartnerAuthResponse>("/partner/auth/demo-login", {
+      deviceId: effectiveDeviceId,
+      platform: Platform.OS,
+    });
+  },
+
   getDashboard: (token?: string) =>
     api.get<{ data: PartnerDashboardData }>("/partner/dashboard", token || getEffectivePartnerToken() || undefined),
 

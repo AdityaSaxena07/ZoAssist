@@ -246,6 +246,21 @@ describe("customer booking details", () => {
     expect(t).toContain("Request Full Refund");
     expect(t).not.toContain("No Specialist Found");
   });
+
+  it("renders neutral Service Window Missed presentation for expired confirmed booking", () => {
+    mockQuery.data = booking({
+      bookingId: "ZA-MWQK2NE",
+      status: "CONFIRMED",
+      scheduledDate: "2026-11-20",
+    });
+    const tree = render();
+    const t = allText(tree);
+    expect(t).toContain("Service Window Missed");
+    expect(t).toContain("SERVICE MISSED");
+    expect(t).not.toContain("LIVE TRACKING");
+    expect(t).not.toContain("LIVE SPECIALIST RADAR");
+    expect(t).not.toContain("Booking Confirmed");
+  });
 });
 
 describe("customer booking helpers", () => {

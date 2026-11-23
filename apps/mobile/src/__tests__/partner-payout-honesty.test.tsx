@@ -35,6 +35,8 @@ jest.mock("@/lib/api", () => ({
     getJobs: (...a: unknown[]) => mockGetJobs(...a),
     requestOtp: (...a: unknown[]) => mockRequestOtp(...a),
     verifyOtp: (...a: unknown[]) => mockVerifyOtp(...a),
+    getDemoConfig: jest.fn().mockResolvedValue({ enabled: false }),
+    demoLogin: jest.fn().mockResolvedValue({ partner: { uid: "p1" }, token: "test" }),
   },
 }));
 

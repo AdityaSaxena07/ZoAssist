@@ -14,6 +14,7 @@ import { useAuthStore, useCartStore } from "@/store";
 import { bookingApi, catalogueApi } from "@/lib/api";
 import { formatINR } from "@zoassist/shared";
 import type { Booking } from "@zoassist/shared";
+import { isBookingExpired } from "@/lib/booking-status";
 
 const BRAND = "#0D5C58";
 
@@ -84,16 +85,18 @@ export function FloatingBottomBar() {
     return total;
   }, [cartItems, services]);
 
-  // Priority 1: Ongoing active booking
+  // Priority 1: Ongoing active booking (must not be expired)
   const activeBooking = useMemo(() => {
-    return bookings.find((b: Booking) =>
-      ["IN_PROGRESS", "PARTNER_ARRIVED", "PARTNER_EN_ROUTE", "PARTNER_ASSIGNED", "CONFIRMED"].includes(b.status)
+    return bookings.find(
+      (b: Booking) =>
+        ["IN_PROGRESS", "PARTNER_ARRIVED", "PARTNER_EN_ROUTE", "PARTNER_ASSIGNED", "CONFIRMED"].includes(b.status) &&
+        !isBookingExpired(b)
     );
   }, [bookings]);
 
-  // Priority 2: Pending payment booking
+  // Priority 2: Pending payment booking (must not be expired)
   const pendingPaymentBooking = useMemo(() => {
-    return bookings.find((b: Booking) => b.status === "PENDING_PAYMENT");
+    return bookings.find((b: Booking) => b.status === "PENDING_PAYMENT" && !isBookingExpired(b));
   }, [bookings]);
 
   // Priority 3: Completed booking needing review
@@ -160,7 +163,7 @@ export function FloatingBottomBar() {
   }
 
   // Priority 2: Ongoing active booking
-  if (activeBooking && !isBookingsScreen) {
+  if (activeBooking && !isBookingsScreen && !isBookingExpired(activeBooking)) {
     const bookingRef = activeBooking.bookingId || activeBooking.id;
     let title = "Service Scheduled";
     let iconName: "construct" | "location" | "bicycle" | "person" | "checkmark-circle" = "checkmark-circle";

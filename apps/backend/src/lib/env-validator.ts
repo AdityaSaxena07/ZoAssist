@@ -105,6 +105,20 @@ export function isLocalDemoPartnerOtpAllowed(phone: string | undefined, partner:
   return normalized === DESIGNATED_DEMO_PARTNER_PHONE;
 }
 
+/**
+ * Authoritative check for the local-only demo worker login exception.
+ * STRICT BOUNDARIES:
+ * 1. Only local development / test environment (NODE_ENV in permitted local dev envs)
+ * 2. Only when explicit test-mode setting (ZOASSIST_TEST_MODE=true) is enabled
+ * 3. Never in production, staging, preview, or deployed environments
+ */
+export function isLocalDemoPartnerLoginAllowed(): boolean {
+  if (isProduction()) return false;
+  if (!isLocalDev()) return false;
+  if (!isTestModeEnabled()) return false;
+  return true;
+}
+
 /** Development-only JWT signing secret. It is public (in source), so only local dev may use it. */
 export const DEV_JWT_FALLBACK_SECRET =
   "zoassist-dev-only-secret-do-not-use-in-production-min-32-chars";

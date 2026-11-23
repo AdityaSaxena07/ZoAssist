@@ -37,7 +37,7 @@ import {
 } from "@/lib/customer-booking";
 import { useIsScreenFocused } from "@/lib/partner-focus";
 import { PendingExtensionCard, findPendingPartnerExtension } from "@/ui/PendingExtensionCard";
-import { formatBookingSchedule } from "@/lib/booking-status";
+import { formatBookingSchedule, isBookingExpired } from "@/lib/booking-status";
 
 const HEADER_COLORS: Record<HeaderTone, { badgeBg: string; badgeColor: string; iconColor: string; iconBg: string }> = {
   pending: { badgeBg: "#FEF9C3", badgeColor: "#854D0E", iconColor: "#B45309", iconBg: "#FFFBEB" },
@@ -242,12 +242,14 @@ export default function BookingInvoiceDetailScreen() {
 
   const isCompleted = booking.status === "COMPLETED";
   const isCancelled = booking.status === "CANCELLED";
-  // Cancelled, refunded or unstaffed bookings have no visit to track.
-  const isEnded = isEndedBooking(booking.status);
+  const isExpired = isBookingExpired(booking);
+  // Cancelled, refunded, unstaffed or expired bookings have no visit to track.
+  const isEnded = isEndedBooking(booking.status, { scheduledDate: booking.scheduledDate });
   const isPendingPayment = booking.status === "PENDING_PAYMENT";
-  const canCancel = ["CONFIRMED", "PENDING_PAYMENT"].includes(booking.status);
+  const canCancel = ["CONFIRMED", "PENDING_PAYMENT"].includes(booking.status) && !isExpired;
   const canReschedule =
     isAssignmentFailed ||
+    isExpired ||
     (!isEnded &&
       booking.status !== "IN_PROGRESS" &&
       booking.status !== "PARTNER_ARRIVED" &&
@@ -327,7 +329,11 @@ export default function BookingInvoiceDetailScreen() {
 
   // Status Title, Badge & Hero Icon: one header per server status; an unknown
   // status is shown as itself (previously anything unlisted read "Confirmed").
-  const header = bookingHeaderFor(booking.status, (booking as any)?.paymentStatus);
+  const header = bookingHeaderFor(booking.status, (booking as any)?.paymentStatus, {
+    scheduledDate: booking.scheduledDate,
+    scheduledWindowStart: booking.scheduledWindowStart,
+    scheduledWindowEnd: booking.scheduledWindowEnd,
+  });
   const headerColors = HEADER_COLORS[header.tone];
   const statusTitle = header.title;
   const badgeLabel = header.badge;
@@ -656,6 +662,45 @@ Status: ${booking.status}`;
                     <Text style={styles.recoverySecondaryBtnText}>Request Refund</Text>
                   </>
                 )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        )}
+
+        {/* Reassurance Card for Expired / Service Missed Bookings */}
+        {isExpired && (
+          <View style={styles.recoveryNoticeCard} testID="expired-notice-card">
+            <View style={styles.recoveryNoticeHeader}>
+              <Ionicons name="time-outline" size={20} color="#475569" />
+              <Text style={[styles.recoveryNoticeTitle, { color: INK }]}>Service Window Missed</Text>
+            </View>
+            <Text style={styles.recoveryNoticeSub}>
+              This booking was scheduled for {formatBookingSchedule(booking.scheduledDate, booking.scheduledWindowStart, booking.scheduledWindowEnd)}. Because the scheduled date has passed without service completion, you can pick a convenient new time slot or contact support.
+            </Text>
+            <View style={styles.recoveryNoticeActions}>
+              <TouchableOpacity
+                testID="expired-reschedule-btn"
+                style={styles.recoveryPrimaryBtn}
+                onPress={() => {
+                  const tomorrow = new Date();
+                  tomorrow.setDate(tomorrow.getDate() + 1);
+                  const iso = `${tomorrow.getFullYear()}-${String(tomorrow.getMonth() + 1).padStart(2, "0")}-${String(tomorrow.getDate()).padStart(2, "0")}`;
+                  setRescheduleDate(iso);
+                  setShowRescheduleModal(true);
+                }}
+                activeOpacity={0.85}
+              >
+                <Ionicons name="calendar-outline" size={16} color="#fff" style={{ marginRight: 6 }} />
+                <Text style={styles.recoveryPrimaryBtnText}>Choose New Time Slot</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                testID="expired-support-btn"
+                style={styles.recoverySecondaryBtn}
+                onPress={() => router.push(`/support?bookingId=${booking.bookingId}` as any)}
+                activeOpacity={0.85}
+              >
+                <Ionicons name="chatbubble-ellipses-outline" size={16} color={BRAND} style={{ marginRight: 6 }} />
+                <Text style={styles.recoverySecondaryBtnText}>Contact Support</Text>
               </TouchableOpacity>
             </View>
           </View>

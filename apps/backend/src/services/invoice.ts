@@ -48,9 +48,17 @@ export async function getNextInvoiceNumber(fyCode: string): Promise<{ invoiceNum
     { upsert: true, returnDocument: "after" },
   );
 
-  const sequenceNumber = seqDoc?.seq || 1;
-  const paddedSeq = String(sequenceNumber).padStart(6, "0");
-  const invoiceNumber = `ZA-${fyCode}-${paddedSeq}`;
+  let sequenceNumber = seqDoc?.seq || 1;
+  let invoiceNumber = `ZA-${fyCode}-${String(sequenceNumber).padStart(6, "0")}`;
+
+  // Self-heal counter desynchronization if pre-existing records exist
+  const conflict = await Invoice.findOne({ invoiceNumber }).lean();
+  if (conflict) {
+    const highest = await Invoice.findOne({ fyCode }).sort({ sequenceNumber: -1 }).lean();
+    sequenceNumber = (highest?.sequenceNumber || sequenceNumber) + 1;
+    await InvoiceSequence.findByIdAndUpdate(fyCode, { $set: { seq: sequenceNumber } }, { upsert: true });
+    invoiceNumber = `ZA-${fyCode}-${String(sequenceNumber).padStart(6, "0")}`;
+  }
 
   return { invoiceNumber, sequenceNumber };
 }

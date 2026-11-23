@@ -176,4 +176,92 @@ describe("TSK-PAYMENT-WORKER-UX-001 · P2 DEMO worker account", () => {
       expect(r2.status).toBe(400);
     });
   });
+
+  describe("4. One-click demo login & dev configuration (/v1/partner/auth/demo-login & demo-config)", () => {
+    beforeEach(async () => {
+      await seedDemoWorker({ quiet: true });
+    });
+
+    it("GET /v1/partner/auth/demo-config returns credentials and seed status in local dev", async () => {
+      const res = await request(app).get("/v1/partner/auth/demo-config");
+      expect(res.status).toBe(200);
+      expect(res.body).toMatchObject({
+        enabled: true,
+        phone: "9000000001",
+        fullPhone: DESIGNATED_DEMO_PARTNER_PHONE,
+        otp: DESIGNATED_DEMO_OTP,
+        name: "Meera (Demo)",
+        isSeeded: true,
+      });
+    });
+
+    it("GET /v1/partner/auth/demo-config returns enabled: false in production or non-test mode", async () => {
+      process.env["ZOASSIST_TEST_MODE"] = "false";
+      const r1 = await request(app).get("/v1/partner/auth/demo-config");
+      expect(r1.status).toBe(200);
+      expect(r1.body.enabled).toBe(false);
+
+      process.env["ZOASSIST_TEST_MODE"] = "true";
+      process.env["NODE_ENV"] = "production";
+      const r2 = await request(app).get("/v1/partner/auth/demo-config");
+      expect(r2.status).toBe(200);
+      expect(r2.body.enabled).toBe(false);
+    });
+
+    it("POST /v1/partner/auth/demo-login grants valid partner session and reaches dashboard", async () => {
+      const res = await request(app).post("/v1/partner/auth/demo-login").send({
+        deviceId: "dev-test-device-1",
+        platform: "web",
+      });
+      expect(res.status).toBe(200);
+      expect(res.body.success).toBe(true);
+      expect(res.body.data.partner).toMatchObject({
+        uid: DEMO_WORKER_UID,
+        phone: DESIGNATED_DEMO_PARTNER_PHONE,
+        role: "PARTNER",
+        isDemoAccount: true,
+      });
+      expect(typeof res.body.data.token).toBe("string");
+
+      // Verify dashboard access
+      const dash = await request(app)
+        .get("/v1/partner/dashboard")
+        .set("Authorization", `Bearer ${res.body.data.token}`);
+      expect(dash.status).toBe(200);
+      expect(dash.body.data.partner.uid).toBe(DEMO_WORKER_UID);
+      expect(dash.body.data.partner.isDemoAccount).toBe(true);
+    });
+
+    it("POST /v1/partner/auth/demo-login independently rejects in production or non-test mode", async () => {
+      process.env["ZOASSIST_TEST_MODE"] = "false";
+      const r1 = await request(app).post("/v1/partner/auth/demo-login").send({});
+      expect(r1.status).toBe(403);
+      expect(r1.body.code).toBe("DEV_DEMO_DISABLED");
+
+      process.env["ZOASSIST_TEST_MODE"] = "true";
+      process.env["NODE_ENV"] = "production";
+      const r2 = await request(app).post("/v1/partner/auth/demo-login").send({});
+      expect(r2.status).toBe(403);
+      expect(r2.body.code).toBe("DEV_DEMO_DISABLED");
+    });
+
+    it("POST /v1/partner/auth/demo-login returns 404 DEMO_WORKER_NOT_SEEDED when demo worker missing", async () => {
+      await resetDemoWorker();
+      await PartnerProfile.deleteOne({ uid: DEMO_WORKER_UID });
+      const res = await request(app).post("/v1/partner/auth/demo-login").send({});
+      expect(res.status).toBe(404);
+      expect(res.body.code).toBe("DEMO_WORKER_NOT_SEEDED");
+    });
+
+    it("demo worker JWT cannot access privileged admin operations", async () => {
+      const loginRes = await request(app).post("/v1/partner/auth/demo-login").send({});
+      const token = loginRes.body.data.token;
+
+      // Admin route must reject partner session
+      const adminRes = await request(app)
+        .get("/v1/admin/bookings")
+        .set("Authorization", `Bearer ${token}`);
+      expect(adminRes.status).toBe(401);
+    });
+  });
 });

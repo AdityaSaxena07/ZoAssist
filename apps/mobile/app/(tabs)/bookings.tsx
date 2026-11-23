@@ -13,6 +13,7 @@ import {
   formatBookingSchedule,
   getBookingStatusInfo,
   humanizeStatus,
+  isBookingExpired,
   partitionBookings,
 } from "@/lib/booking-status";
 
@@ -20,7 +21,8 @@ type BookingSegment = "upcoming" | "past";
 
 function BookingCard({ booking }: { booking: Booking }) {
   const router = useRouter();
-  const statusInfo = getBookingStatusInfo(booking.status);
+  const statusInfo = getBookingStatusInfo(booking);
+  const isExpired = isBookingExpired(booking);
   const schedule = formatBookingSchedule(
     booking.scheduledDate,
     booking.scheduledWindowStart,
@@ -65,7 +67,7 @@ function BookingCard({ booking }: { booking: Booking }) {
         </View>
       </View>
 
-      {booking.status === "PENDING_PAYMENT" ? (
+      {booking.status === "PENDING_PAYMENT" && !isExpired ? (
         <View style={styles.actionHint}>
           <Ionicons name="card-outline" size={14} color="#92400E" />
           <Text style={styles.actionHintText}>Complete payment to confirm this booking</Text>

@@ -178,6 +178,7 @@ describe("TSK-070: Database Indexes & Concurrency Guards", () => {
 
       // Query specialists near Sector 62 target [77.365, 28.628]
       const results = await PartnerProfile.find({
+        uid: { $in: [pUid1, pUid2] },
         location: {
           $near: {
             $geometry: { type: "Point", coordinates: [77.365, 28.628] },

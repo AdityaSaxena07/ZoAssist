@@ -21,6 +21,7 @@ import { bookingApi, supportApi, type SupportChatResponse, BASE_URL } from "@/li
 import { useAuthStore } from "@/store";
 import { BRAND, INK, LINE, MUTED } from "@/ui";
 import { triggerEmergencyDialer } from "@/lib/safety";
+import { isBookingExpired } from "@/lib/booking-status";
 
 interface ChatMessage {
   id: string;
@@ -60,8 +61,10 @@ export default function SupportScreen() {
   useEffect(() => {
     if (!selectedBookingId && userBookings.length > 0) {
       const active =
-        userBookings.find((b) =>
-          ["PENDING_PAYMENT", "CONFIRMED", "PARTNER_ASSIGNED", "PARTNER_EN_ROUTE", "PARTNER_ARRIVED", "IN_PROGRESS"].includes(b.status),
+        userBookings.find(
+          (b) =>
+            ["PENDING_PAYMENT", "CONFIRMED", "PARTNER_ASSIGNED", "PARTNER_EN_ROUTE", "PARTNER_ARRIVED", "IN_PROGRESS"].includes(b.status) &&
+            !isBookingExpired(b),
         ) ?? userBookings[0];
       if (active) {
         setSelectedBookingId(active.bookingId);

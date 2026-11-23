@@ -26,7 +26,9 @@ import {
   isTestModeEnabled,
   isLocalDev,
   isLocalDemoPartnerOtpAllowed,
+  isLocalDemoPartnerLoginAllowed,
   DESIGNATED_DEMO_OTP,
+  DESIGNATED_DEMO_PARTNER_PHONE,
 } from "../lib/env-validator.js";
 import { requireAuth, requireRole, requirePartnerAuth, type AuthRequest } from "../middleware/auth.js";
 import { getParam } from "../lib/params.js";
@@ -274,6 +276,140 @@ router.post("/auth/verify-otp", async (req: AuthRequest, res: Response): Promise
     });
   } catch (err) {
     res.status(500).json({ error: "Partner authentication failed." });
+  }
+});
+
+// GET /v1/partner/auth/demo-config — retrieve development demo worker configuration & status
+router.get("/auth/demo-config", async (_req: AuthRequest, res: Response): Promise<void> => {
+  if (!isLocalDemoPartnerLoginAllowed()) {
+    res.json({ enabled: false });
+    return;
+  }
+
+  try {
+    await connectMongo();
+    const partner = await PartnerProfile.findOne({
+      phone: phoneMatchRegex(DESIGNATED_DEMO_PARTNER_PHONE),
+      isDemoAccount: true,
+    }).lean();
+
+    res.json({
+      enabled: true,
+      phone: "9000000001",
+      formattedPhone: "+91 90000 00001",
+      fullPhone: DESIGNATED_DEMO_PARTNER_PHONE,
+      name: partner?.fullName || "Meera (Demo)",
+      primaryService: partner?.primaryService || "Household Specialist",
+      otp: DESIGNATED_DEMO_OTP,
+      isSeeded: !!partner && partner.verificationStatus === "APPROVED",
+      seedCommand: "npm run seed:demo-worker --workspace=apps/backend",
+    });
+  } catch {
+    res.status(500).json({ error: "Failed to load demo configuration." });
+  }
+});
+
+const partnerDemoLoginSchema = z.object({
+  deviceId: z.string().trim().optional(),
+  platform: z.enum(["android", "ios", "web", "unknown"]).optional(),
+  deviceModel: z.string().trim().max(100).optional(),
+  appVersion: z.string().trim().max(30).optional(),
+});
+
+// POST /v1/partner/auth/demo-login — safe one-click dev authentication for seeded demo worker
+router.post("/auth/demo-login", async (req: AuthRequest, res: Response): Promise<void> => {
+  if (!isLocalDemoPartnerLoginAllowed()) {
+    res.status(403).json({
+      error: "Demo worker login is restricted to local development environments.",
+      code: "DEV_DEMO_DISABLED",
+    });
+    return;
+  }
+
+  const parsed = partnerDemoLoginSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Invalid demo login parameters.", details: parsed.error.flatten().fieldErrors });
+    return;
+  }
+
+  const { deviceId, platform, deviceModel, appVersion } = parsed.data;
+
+  try {
+    await connectMongo();
+
+    const partner = await PartnerProfile.findOne({
+      phone: phoneMatchRegex(DESIGNATED_DEMO_PARTNER_PHONE),
+      isDemoAccount: true,
+    }).lean();
+
+    if (!partner) {
+      res.status(404).json({
+        error: "Demo worker account not found in database. Please run: npm run seed:demo-worker --workspace=apps/backend",
+        code: "DEMO_WORKER_NOT_SEEDED",
+      });
+      return;
+    }
+
+    if (partner.verificationStatus !== "APPROVED") {
+      res.status(403).json({
+        error: `Access denied. Demo worker account status is ${partner.verificationStatus.toLowerCase().replace(/_/g, " ")}.`,
+        code: `PARTNER_${partner.verificationStatus}`,
+      });
+      return;
+    }
+
+    // Register active DeviceSession
+    const sessionId = `SES-PTR-${randomBytes(8).toString("hex")}`;
+    const sessionExpiresAt = new Date(Date.now() + 30 * 24 * 3600 * 1000); // 30 days
+    const activeDeviceId = deviceId || `dev-demo-${randomBytes(6).toString("hex")}`;
+
+    await DeviceSession.create({
+      sessionId,
+      userId: partner.uid,
+      phone: partner.phone,
+      deviceId: activeDeviceId,
+      platform: platform || "unknown",
+      deviceModel: deviceModel || "Partner Mobile (Demo)",
+      appVersion: appVersion || "1.0.0",
+      ipAddress: req.ip || "127.0.0.1",
+      userAgent: req.headers["user-agent"] || "ZoAssistPartnerDemo/1.0",
+      isActive: true,
+      lastActiveAt: new Date(),
+      expiresAt: sessionExpiresAt,
+    });
+
+    // Issue dedicated Partner JWT with role: "PARTNER"
+    const token = signSessionToken({
+      uid: partner.uid,
+      phone: partner.phone,
+      role: "PARTNER",
+      displayName: partner.fullName,
+      sessionId,
+      deviceId: activeDeviceId,
+    });
+
+    res.json({
+      success: true,
+      message: "Demo worker authenticated successfully (local development only).",
+      data: {
+        token,
+        partner: {
+          uid: partner.uid,
+          partnerUid: partner.uid,
+          fullName: partner.fullName,
+          phone: partner.phone,
+          role: "PARTNER",
+          verificationStatus: partner.verificationStatus,
+          isOnline: partner.isOnline ?? true,
+          rating: partner.rating ?? null,
+          primaryService: partner.primaryService,
+          isDemoAccount: true,
+        },
+        expiresAt: sessionExpiresAt.getTime(),
+      },
+    });
+  } catch {
+    res.status(500).json({ error: "Demo worker authentication failed." });
   }
 });
 

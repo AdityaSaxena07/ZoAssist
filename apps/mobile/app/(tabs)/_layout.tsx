@@ -8,6 +8,7 @@ import { bookingApi } from "@/lib/api";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { BRAND, LINE, MUTED, FloatingBottomBar } from "@/ui";
 import type { Booking } from "@zoassist/shared";
+import { isBookingExpired } from "@/lib/booking-status";
 
 export default function TabsLayout() {
   const insets = useSafeAreaInsets();
@@ -26,8 +27,10 @@ export default function TabsLayout() {
   });
   const activeBookingsCount = useMemo(() => {
     const list = bookingsData?.data ?? [];
-    return list.filter((b: Booking) =>
-      ["CONFIRMED", "PARTNER_ASSIGNED", "PARTNER_EN_ROUTE", "PARTNER_ARRIVED", "IN_PROGRESS"].includes(b.status)
+    return list.filter(
+      (b: Booking) =>
+        ["CONFIRMED", "PARTNER_ASSIGNED", "PARTNER_EN_ROUTE", "PARTNER_ARRIVED", "IN_PROGRESS"].includes(b.status) &&
+        !isBookingExpired(b),
     ).length;
   }, [bookingsData]);
 

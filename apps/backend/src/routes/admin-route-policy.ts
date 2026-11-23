@@ -148,13 +148,19 @@ export const ADMIN_ROUTE_RULES: readonly AdminRouteRule[] = Object.freeze([
   { method: "POST", path: "/safety/incidents/:incidentId/evict-partner", permission: "support:write" },
 
 
-  // Finance
+  // Finance & Statutory Invoicing / Credit Notes
   { method: "GET", path: "/payments", permission: "finance:read" },
   { method: "GET", path: "/finance/summary", permission: "finance:read" },
   { method: "POST", path: "/payments/:bookingId/refund", permission: "finance:refund" },
   { method: "GET", path: "/payouts", permission: "finance:read" },
   { method: "POST", path: "/payouts/generate", permission: "finance:payout" },
   { method: "POST", path: "/payouts/:payoutId/settle", permission: "finance:payout" },
+  { method: "GET", path: "/invoices", permission: "finance:read" },
+  { method: "GET", path: "/invoices/:invoiceNumber", permission: "finance:read" },
+  { method: "GET", path: "/bookings/:bookingId/invoice", permission: "finance:read" },
+  { method: "GET", path: "/credit-notes", permission: "finance:read" },
+  { method: "GET", path: "/credit-notes/:creditNoteNumber", permission: "finance:read" },
+  { method: "GET", path: "/bookings/:bookingId/credit-notes", permission: "finance:read" },
 ] as AdminRouteRule[]);
 
 interface CompiledRule extends AdminRouteRule {

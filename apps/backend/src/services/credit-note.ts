@@ -23,9 +23,17 @@ export async function getNextCreditNoteNumber(fyCode: string): Promise<{ creditN
     { upsert: true, returnDocument: "after" },
   );
 
-  const sequenceNumber = seqDoc?.seq || 1;
-  const paddedSeq = String(sequenceNumber).padStart(6, "0");
-  const creditNoteNumber = `ZA-CN-${fyCode}-${paddedSeq}`;
+  let sequenceNumber = seqDoc?.seq || 1;
+  let creditNoteNumber = `ZA-CN-${fyCode}-${String(sequenceNumber).padStart(6, "0")}`;
+
+  // Self-heal counter desynchronization if pre-existing records exist
+  const conflict = await CreditNote.findOne({ creditNoteNumber }).lean();
+  if (conflict) {
+    const highest = await CreditNote.findOne({ fyCode }).sort({ sequenceNumber: -1 }).lean();
+    sequenceNumber = (highest?.sequenceNumber || sequenceNumber) + 1;
+    await CreditNoteSequence.findByIdAndUpdate(fyCode, { $set: { seq: sequenceNumber } }, { upsert: true });
+    creditNoteNumber = `ZA-CN-${fyCode}-${String(sequenceNumber).padStart(6, "0")}`;
+  }
 
   return { creditNoteNumber, sequenceNumber };
 }

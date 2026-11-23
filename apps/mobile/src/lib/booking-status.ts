@@ -5,13 +5,86 @@ import type { BookingStatus } from "@zoassist/shared";
  * Display only: the server remains the authority on every status transition.
  */
 
+export const IST_OFFSET_MS = 330 * 60 * 1000; // India: UTC+05:30, no DST
+
+/** Today's calendar date string in IST (YYYY-MM-DD), independent of local host/device timezone. */
+export function getTodayISTDateString(now: Date = new Date()): string {
+  const ist = new Date(now.getTime() + IST_OFFSET_MS);
+  return ist.toISOString().slice(0, 10);
+}
+
 export interface BookingStatusInfo {
   label: string;
   bg: string;
   text: string;
 }
 
-const STATUS_INFO: Record<BookingStatus, BookingStatusInfo> = {
+export type PresentationBookingStatus = BookingStatus | "SERVICE_MISSED" | "EXPIRED";
+
+export interface SchedulableBooking {
+  status: string;
+  paymentStatus?: string | null | undefined;
+  scheduledDate?: string | null | undefined;
+  scheduledWindowStart?: string | null | undefined;
+  scheduledWindowEnd?: string | null | undefined;
+  [key: string]: any;
+}
+
+/** Statuses that must never be overridden by EXPIRED / SERVICE_MISSED (completed, protected, or active visit in progress). */
+const PROTECTED_EXPIRY_STATUSES = new Set([
+  "COMPLETED",
+  "CANCELLED",
+  "REFUNDED",
+  "REFUND_PENDING",
+  "IN_PROGRESS",
+  "PARTNER_ARRIVED",
+  "PARTNER_EN_ROUTE",
+]);
+
+/**
+ * Authoritative date-aware expiry boundary checker:
+ * 1. Scheduled for yesterday or earlier, not started or completed, not in protected state -> Expired.
+ * 2. Today's booking whose start time passed is NOT expired.
+ * 3. In-progress booking (IN_PROGRESS) is NOT expired merely because scheduled end time passed.
+ * 4. Completed, cancelled, refunded, refund-pending must NEVER be marked expired.
+ * 5. Rescheduled bookings use the new confirmed service date/time.
+ * 6. Timezone: Indian Standard Time (IST, UTC+05:30).
+ * 7. Missing/invalid dates fail safe (do not mark expired).
+ */
+export function isBookingExpired(
+  booking?: { status: string; scheduledDate?: string | null | undefined; [key: string]: any } | null,
+  now: Date = new Date(),
+): boolean {
+  if (!booking || !booking.status) return false;
+  if (PROTECTED_EXPIRY_STATUSES.has(booking.status)) return false;
+
+  const rawDate = booking.scheduledDate;
+  if (!rawDate || typeof rawDate !== "string") return false;
+  const trimmed = rawDate.trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return false;
+
+  const todayIST = getTodayISTDateString(now);
+  return trimmed < todayIST;
+}
+
+/**
+ * Resolves presentation status. Expired bookings show SERVICE_MISSED.
+ */
+export function resolveBookingPresentationStatus(
+  bookingOrStatus: string | SchedulableBooking,
+  now: Date = new Date(),
+): PresentationBookingStatus | string {
+  if (typeof bookingOrStatus === "string") {
+    if (bookingOrStatus === "EXPIRED") return "SERVICE_MISSED";
+    return bookingOrStatus;
+  }
+  if (isBookingExpired(bookingOrStatus, now)) {
+    return "SERVICE_MISSED";
+  }
+  return bookingOrStatus.status;
+}
+
+const STATUS_INFO: Record<PresentationBookingStatus, BookingStatusInfo> = {
   PENDING_PAYMENT: { bg: "#FEF9C3", text: "#854D0E", label: "Payment Pending" },
   CONFIRMED: { bg: "#DCFCE7", text: "#166534", label: "Confirmed" },
   PARTNER_ASSIGNED: { bg: "#E0E7FF", text: "#3730A3", label: "Specialist Assigned" },
@@ -23,14 +96,31 @@ const STATUS_INFO: Record<BookingStatus, BookingStatusInfo> = {
   ASSIGNMENT_FAILED: { bg: "#FFEDD5", text: "#9A3412", label: "No Specialist Found" },
   REFUND_PENDING: { bg: "#FEF3C7", text: "#92400E", label: "Refund Processing" },
   REFUNDED: { bg: "#EDE9FE", text: "#4C1D95", label: "Refunded" },
+  SERVICE_MISSED: { bg: "#F1F5F9", text: "#475569", label: "Service Missed" },
+  EXPIRED: { bg: "#F1F5F9", text: "#475569", label: "Service Missed" },
 };
 
-export function getBookingStatusInfo(status: string): BookingStatusInfo {
+export function getBookingStatusInfo(
+  statusOrBooking: string | SchedulableBooking,
+  now: Date = new Date(),
+): BookingStatusInfo {
+  if (typeof statusOrBooking !== "string") {
+    if (isBookingExpired(statusOrBooking, now)) {
+      return STATUS_INFO.SERVICE_MISSED;
+    }
+    return (
+      STATUS_INFO[statusOrBooking.status as PresentationBookingStatus] ?? {
+        bg: "#F1F5F9",
+        text: "#334155",
+        label: humanizeStatus(statusOrBooking.status),
+      }
+    );
+  }
   return (
-    STATUS_INFO[status as BookingStatus] ?? {
+    STATUS_INFO[statusOrBooking as PresentationBookingStatus] ?? {
       bg: "#F1F5F9",
       text: "#334155",
-      label: humanizeStatus(status),
+      label: humanizeStatus(statusOrBooking),
     }
   );
 }
@@ -53,14 +143,17 @@ const UPCOMING_STATUSES: ReadonlySet<string> = new Set<BookingStatus>([
   "ASSIGNMENT_FAILED",
 ]);
 
-export function isUpcomingBooking(status: string): boolean {
-  return UPCOMING_STATUSES.has(status);
-}
-
-interface SchedulableBooking {
-  status: string;
-  scheduledDate?: string | null;
-  scheduledWindowStart?: string | null;
+export function isUpcomingBooking(
+  bookingOrStatus: string | SchedulableBooking,
+  now: Date = new Date(),
+): boolean {
+  if (typeof bookingOrStatus !== "string") {
+    if (isBookingExpired(bookingOrStatus, now)) {
+      return false;
+    }
+    return UPCOMING_STATUSES.has(bookingOrStatus.status as BookingStatus);
+  }
+  return UPCOMING_STATUSES.has(bookingOrStatus as BookingStatus);
 }
 
 /** Sortable "YYYY-MM-DD HH:mm" key; unscheduled bookings sort last among upcoming. */
@@ -70,13 +163,16 @@ function scheduleKey(b: SchedulableBooking): string {
 
 /**
  * Splits bookings into upcoming (soonest first) and past (most recent first).
- * Does not mutate the input.
+ * Does not mutate the input. Expired bookings are placed into past.
  */
-export function partitionBookings<T extends SchedulableBooking>(bookings: readonly T[]): { upcoming: T[]; past: T[] } {
+export function partitionBookings<T extends SchedulableBooking>(
+  bookings: readonly T[],
+  now: Date = new Date(),
+): { upcoming: T[]; past: T[] } {
   const upcoming: T[] = [];
   const past: T[] = [];
   for (const b of bookings) {
-    (isUpcomingBooking(b.status) ? upcoming : past).push(b);
+    (isUpcomingBooking(b, now) ? upcoming : past).push(b);
   }
   upcoming.sort((a, b) => scheduleKey(a).localeCompare(scheduleKey(b)));
   past.sort((a, b) => scheduleKey(b).localeCompare(scheduleKey(a)));
