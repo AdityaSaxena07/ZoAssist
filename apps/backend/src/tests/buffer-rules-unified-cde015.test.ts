@@ -100,6 +100,10 @@ describe("CDE-015 · 2. Concentric Dispatch Integration with Dynamic Travel Buff
   const clean = async () => {
     await Booking.deleteMany({ bookingId: /^ZA-CDE015-/ });
     await PartnerProfile.deleteMany({ uid: /^ptr-cde015-/ });
+    await PartnerProfile.updateMany(
+      { uid: { $nin: [WORKER_P, WORKER_Q] } },
+      { $set: { isOnline: false } },
+    );
     await WorkerSchedule.deleteMany({ partnerUid: /^ptr-cde015-/ });
     await WorkerSlotReservation.deleteMany({ serviceAreaId: AREA });
     await ServiceArea.deleteMany({ cityId: AREA });

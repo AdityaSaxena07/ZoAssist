@@ -7,7 +7,13 @@ import { Booking } from "../models/Booking.js";
 import { Assignment } from "../models/Assignment.js";
 import { PartnerProfile, LocationSession, PartnerLocationBreadcrumb } from "../models/Other.js";
 import { calculateDistanceKm } from "../services/buffer-rules.js";
-import { PartnerKyc, maskAccountNumber } from "../models/PartnerKyc.js";
+import { PartnerKyc } from "../models/PartnerKyc.js";
+import {
+  maskAccountNumber,
+  encryptBankAccount,
+  hasBankAccount,
+  maskedOf,
+} from "../lib/bank-crypto.js";
 import { PartnerPayout } from "../models/Payout.js";
 import rateLimit from "express-rate-limit";
 import { DeviceSession } from "../models/DeviceSession.js";
@@ -469,10 +475,9 @@ router.get("/profile", requirePartnerAuth, async (req: AuthRequest, res: Respons
     const sanitizedBankAccount = kyc?.bankAccount
       ? {
           maskedAccountNumber:
+            maskedOf(kyc.bankAccount) ||
             kyc.bankAccount.maskedAccountNumber ||
-            (kyc.bankAccount.accountNumber
-              ? maskAccountNumber(kyc.bankAccount.accountNumber)
-              : null),
+            null,
           ifscCode: kyc.bankAccount.ifscCode || null,
           accountHolderName: kyc.bankAccount.accountHolderName || null,
           bankName: kyc.bankAccount.bankName || null,
@@ -573,7 +578,8 @@ router.post(
       const { accountNumber, ifscCode, accountHolderName, bankName, branchName } =
         parsed.data;
       const cleanIfsc = ifscCode.toUpperCase().trim();
-      const masked = maskAccountNumber(accountNumber);
+      const encrypted = encryptBankAccount(partnerUid, accountNumber);
+      const masked = encrypted.maskedAccountNumber;
       const now = new Date();
 
       let kyc = await PartnerKyc.findOne({ partnerUid });
@@ -584,7 +590,13 @@ router.post(
       const prevStatus = kyc.bankAccount?.verificationStatus || "NOT_SUBMITTED";
 
       kyc.bankAccount = {
-        accountNumber,
+        accountNumber, // Retained for phase 1 dual-read/write compatibility
+        accountNumberCiphertext: encrypted.accountNumberCiphertext,
+        accountNumberIv: encrypted.accountNumberIv,
+        accountNumberTag: encrypted.accountNumberTag,
+        accountNumberKeyVersion: encrypted.accountNumberKeyVersion,
+        accountNumberFingerprint: encrypted.accountNumberFingerprint,
+        last4: encrypted.last4,
         maskedAccountNumber: masked,
         ifscCode: cleanIfsc,
         accountHolderName,
@@ -762,7 +774,7 @@ router.post(
       }
       if (
         !kyc.bankAccount ||
-        !kyc.bankAccount.accountNumber ||
+        !hasBankAccount(kyc.bankAccount) ||
         kyc.bankAccount.verificationStatus === "NOT_SUBMITTED"
       ) {
         missingRequirements.push("Bank account details for payout processing");

@@ -22,6 +22,12 @@ export type OnboardingStep =
 
 export interface IBankAccount {
   accountNumber?: string | null;
+  accountNumberCiphertext?: string | null;
+  accountNumberIv?: string | null;
+  accountNumberTag?: string | null;
+  accountNumberKeyVersion?: string | null;
+  accountNumberFingerprint?: string | null;
+  last4?: string | null;
   maskedAccountNumber?: string | null;
   ifscCode?: string | null;
   accountHolderName?: string | null;
@@ -76,16 +82,18 @@ export interface IPartnerKyc extends Document {
   updatedAt: Date;
 }
 
-export function maskAccountNumber(acc: string): string {
-  const clean = acc.trim();
-  if (clean.length < 4) return "••••";
-  const visible = clean.slice(-4);
-  return `••••••••${visible}`;
-}
+import { maskAccountNumber } from "../lib/bank-crypto.js";
+export { maskAccountNumber };
 
 const bankAccountSchema = new Schema<IBankAccount>(
   {
     accountNumber: { type: String, default: null },
+    accountNumberCiphertext: { type: String, default: null },
+    accountNumberIv: { type: String, default: null },
+    accountNumberTag: { type: String, default: null },
+    accountNumberKeyVersion: { type: String, default: null },
+    accountNumberFingerprint: { type: String, default: null, index: true },
+    last4: { type: String, default: null },
     maskedAccountNumber: { type: String, default: null },
     ifscCode: { type: String, default: null },
     accountHolderName: { type: String, default: null },

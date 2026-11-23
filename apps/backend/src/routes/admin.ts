@@ -75,7 +75,7 @@ import {
 } from "./admin-booking-transitions.js";
 import { calculatePartnerJobEarnings } from "./partner.js";
 import { generatePartnerPayouts, isPayableBooking } from "../services/partner-earnings.js";
-import { maskAccountNumber } from "../models/PartnerKyc.js";
+import { maskAccountNumber, hasBankAccount } from "../lib/bank-crypto.js";
 import mongoose from "mongoose";
 
 const router = Router();
@@ -3179,6 +3179,11 @@ export function redactKycForAdmin(kyc: any): any {
   if (bank) {
     if (bank.accountNumber && !bank.maskedAccountNumber) bank.maskedAccountNumber = maskAccountNumber(bank.accountNumber);
     delete bank.accountNumber;
+    delete bank.accountNumberCiphertext;
+    delete bank.accountNumberIv;
+    delete bank.accountNumberTag;
+    delete bank.accountNumberFingerprint;
+    delete bank.accountNumberKeyVersion;
   }
   const documents = Array.isArray(kyc.documents)
     ? kyc.documents.map((d: any) => ({ ...d, documentNumber: maskDocumentNumber(d?.documentNumber) }))
@@ -3330,7 +3335,7 @@ router.post(
       }
 
       const kyc = await PartnerKyc.findOne({ partnerUid: uid });
-      if (!kyc || !kyc.bankAccount || !kyc.bankAccount.accountNumber) {
+      if (!kyc || !kyc.bankAccount || !hasBankAccount(kyc.bankAccount)) {
         res.status(404).json({ error: "Partner bank account details not found." });
         return;
       }
