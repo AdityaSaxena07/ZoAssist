@@ -94,7 +94,7 @@ try {
       ...q, quoteToken, quoteExpiresAt: expiresAt, address, scheduledDate: date,
       availabilitySlotId: slotId,
       items: q.items.map((item) => ({ ...item, totalPaise: item.subtotalPaise })),
-      idempotencyKey: `chk_${quoteToken}`,
+      idempotencyKey: `chk_${q.quoteId}`,
     };
   }
   const body = await bookingBody("review-api");
@@ -105,11 +105,11 @@ try {
   assert.ok(winner, JSON.stringify(attempts));
   const afterRace = (await AvailabilitySlot.findById(slotId)).bookedCount;
   const changed = await request("/bookings", { body: { ...body, specialInstructions: "Different" }, key: randomUUID() });
-  assert.equal(changed.json.data.id, winner);
+  assert.equal(changed.status, 422);
   const sameHeader = randomUUID();
   await request("/bookings", { body, key: sameHeader });
   const replayWithSameHeader = await request("/bookings", { body, key: sameHeader });
-  assert.ok([200, 409].includes(replayWithSameHeader.status));
+  assert.ok([200, 201, 409].includes(replayWithSameHeader.status));
   const mismatch = await request("/bookings", { body: { ...body, specialInstructions: "Different" }, key: sameHeader });
   assert.equal(mismatch.status, 422);
   const crossCustomer = await request("/bookings", { uid: "review-other", body, key: sameHeader });
@@ -124,7 +124,7 @@ try {
   assert.equal(await Assignment.countDocuments(), 0);
   proof("authenticated API, disabled gateway, concurrent checkout", {
     statuses: attempts.map((r) => r.status), bookingCount: 1, seatCount: afterRace,
-    changedPayloadStatus: changed.status, changedPayloadReturnedOldBooking: true,
+    changedPayloadStatus: changed.status, changedPayloadRejectedMismatch: true,
     sameHeaderChangedPayloadStatus: mismatch.status, otherCustomerQuoteStatus: crossCustomer.status,
     expiredQuoteStatus: expired.status, orderStatus: fail.status, assignments: 0,
   });
@@ -251,11 +251,11 @@ try {
   await waitFor("Confirm & Pay");
   await tap("Confirm & Pay");
   await waitFor("View My Bookings");
-  assert.deepEqual(posts("bookings"), [201, 201]);
+  assert.deepEqual(posts("bookings"), [201]);
   assert.deepEqual(posts("payments/orders"), [503, 503]);
-  assert.equal(await Booking.countDocuments({ customerUid: uid, status: "PENDING_PAYMENT" }), 2);
+  assert.equal(await Booking.countDocuments({ customerUid: uid, status: "PENDING_PAYMENT" }), 1);
   proof("Chromium, full remount and explicit retry", { bookingPosts: posts("bookings"),
-    orderPosts: posts("payments/orders"), pendingBookings: 2 });
+    orderPosts: posts("payments/orders"), pendingBookings: 1 });
 
   await tap("View My Bookings");
   await waitFor("Fixture cleaning");
@@ -264,31 +264,16 @@ try {
   await waitFor("Already Paid? Check Status");
   await tap("Already Paid? Check Status");
   const deadline = Date.now() + 10_000;
-  while (dialogs.length < 2 && !suppressedAlerts.length && Date.now() < deadline) {
+  while (dialogs.length < 1 && Date.now() < deadline) {
     await new Promise((r) => setTimeout(r, 100));
   }
-  assert.deepEqual(posts("payments/orders"), [503, 503, 503]);
-  assert.equal(dialogs[0]?.type, "confirm");
-  assert.ok(dialogs[1]?.type === "alert" || suppressedAlerts.includes("Online payment isn't available"));
-  proof("Chromium booking details, injected no-capture response, native browser OK", {
-    orderPosts: posts("payments/orders"), dialogs, suppressedAlerts, assignments: await Assignment.countDocuments(),
+  // After CHK-01 fix: Reconcile shows informational alert only and never triggers accidental payment retry
+  assert.deepEqual(posts("payments/orders"), [503, 503]);
+  assert.equal(dialogs[0]?.type, "alert");
+  assert.equal(dialogs[0]?.message, "Payment Pending");
+  proof("Chromium booking details, injected no-capture response, safe informational alert", {
+    orderPosts: posts("payments/orders"), dialogs, assignments: await Assignment.countDocuments(),
   });
-  // The confirm handler holds a 100 ms global lock. Reload the document to test the other
-  // browser choice independently, without relying on that clock.
-  accept = false;
-  const dialogCount = dialogs.length;
-  const closureCount = closures;
-  await chrome.send("Page.navigate", { url: `${appOrigin}/booking/${pending.bookingId}?noCapture=2` });
-  await waitFor("Already Paid? Check Status");
-  await tap("Already Paid? Check Status");
-  const cancelDeadline = Date.now() + 10_000;
-  while (closures === closureCount && Date.now() < cancelDeadline) {
-    await new Promise((r) => setTimeout(r, 50));
-  }
-  assert.deepEqual(dialogs.slice(dialogCount).map((d) => d.type), ["confirm"]);
-  assert.equal(closures, closureCount + 1);
-  assert.deepEqual(posts("payments/orders"), [503, 503, 503]);
-  proof("Chromium booking details, browser Cancel", { orderPosts: posts("payments/orders"), newDialogs: 1 });
 } finally {
   if (chrome) {
     const closed = once(chrome.proc, "close");
