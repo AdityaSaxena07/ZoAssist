@@ -35,6 +35,8 @@
 | **Society Gate Webhooks Suite** (`society-webhook-integration.test.ts`) | Webhook Lifecycle | 13 / 13 tests | 0 | **100% GREEN** |
 | **Tax Invoice Lifecycle Suite** (`invoice-lifecycle-and-gst-compliance.test.ts`) | GST Invoices & Numbering | 17 / 17 tests | 0 | **100% GREEN** |
 | **Tax Invoice Browser Suite** (`verify-invoice-tax-compliance.mjs`) | Desktop/Mobile CDP & API | 3 / 3 steps | 0 | **100% GREEN** |
+| **P0 Emergency Siren & SLA Suite** (`safety-siren-and-sla-countdown.test.ts`) | Siren & 300s SLA Engine | 6 / 6 tests | 0 | **100% GREEN** |
+| **Safety Siren Browser Suite** (`verify-safety-siren-sla.mjs`) | CDP Beacon & Live Ticker | 6 / 6 steps | 0 | **100% GREEN** |
 
 ---
 
@@ -99,6 +101,12 @@
    - Integrated automatic invoice generation upon End-OTP job completion and synchronized status to `REFUNDED` upon payment refund.
    - Delivered customer and admin API endpoints with printable HTML invoice template (`?format=html`).
    - Verified via 17/17 automated Vitest unit/integration tests and 3/3 CDP browser visual tests (`tax-invoice-desktop-rendered.png`, `tax-invoice-mobile-rendered.png`).
+
+9. **Operations Command Center P0 Emergency Siren & Live 300s SLA Engine (Stage 78 / TSK-SAFETY-SIREN-SLA-001):**
+   - Implemented top bar visual siren beacon (`#p0-siren-container`) flashing red/amber with active P0 count badge, emergency title strobe, and `.is-escalated` SLA breached state.
+   - Built synthesized browser Web Audio dual-tone emergency siren (880Hz / 659.25Hz) with operator mute/unmute toggle and auto-silencing on acknowledgment.
+   - Built live second-by-second SLA countdown ticker (`formatSlaCountdown`) in `#sf-table` updating remaining seconds every 1,000ms.
+   - Verified via 6/6 automated Vitest integration tests and 6/6 CDP browser verification steps (`p0-siren-beacon-active-desktop.png`, `p0-sla-countdown-table.png`, `p0-siren-silenced-acknowledged.png`, `p0-siren-mobile-escalated.png`).
 
 ---
 

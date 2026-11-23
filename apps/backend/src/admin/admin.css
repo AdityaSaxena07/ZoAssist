@@ -599,3 +599,84 @@ table.table { width: 100%; border-collapse: separate; border-spacing: 0; font-si
   .attn { grid-template-columns: 44px minmax(0, 1fr) auto; gap: 10px; }
   .table td, .table th { padding-left: 10px; padding-right: 10px; }
 }
+
+/* ─── P0 Emergency Siren Beacon & Live SLA Engine (Stage 78 / Master Spec 20.2) ─── */
+.p0-siren-container {
+  display: flex;
+  align-items: center;
+  flex: none;
+}
+.p0-siren-beacon {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: var(--bad-bg);
+  border: 1.5px solid var(--bad-bd);
+  color: var(--bad);
+  font-size: 12.5px;
+  font-weight: 650;
+  cursor: pointer;
+  animation: pulse-beacon 1.2s infinite ease-in-out;
+  transition: all 0.2s ease;
+  user-select: none;
+}
+.p0-siren-beacon:hover {
+  background: color-mix(in srgb, var(--bad-bg) 80%, var(--bad));
+  color: #fff;
+}
+.p0-siren-beacon .siren-icon {
+  font-size: 15px;
+  display: inline-block;
+  animation: wobble-siren 0.8s infinite ease-in-out;
+}
+.p0-siren-beacon.is-escalated {
+  background: #fee2e2;
+  border-color: #ef4444;
+  color: #b91c1c;
+  animation: pulse-escalated 0.6s infinite ease-in-out;
+}
+.p0-siren-beacon .siren-mute-btn {
+  background: rgba(0, 0, 0, 0.06);
+  border: 1px solid currentColor;
+  border-radius: 6px;
+  padding: 2px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  color: inherit;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+.p0-siren-beacon .siren-mute-btn:hover {
+  background: rgba(0, 0, 0, 0.15);
+}
+.sla-timer {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
+.sla-timer[data-tone="bad"] {
+  animation: pulse-overdue 1s infinite alternate;
+}
+
+@keyframes pulse-beacon {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.4); transform: scale(1); }
+  50% { box-shadow: 0 0 0 5px rgba(239, 68, 68, 0); transform: scale(1.02); }
+}
+@keyframes pulse-escalated {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.7); background: #fee2e2; }
+  50% { box-shadow: 0 0 0 8px rgba(220, 38, 38, 0); background: #fca5a5; }
+}
+@keyframes wobble-siren {
+  0%, 100% { transform: rotate(0deg); }
+  25% { transform: rotate(-15deg); }
+  75% { transform: rotate(15deg); }
+}
+@keyframes pulse-overdue {
+  0% { opacity: 1; }
+  100% { opacity: 0.75; }
+}

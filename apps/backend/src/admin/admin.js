@@ -333,6 +333,188 @@ const sync = {
 };
 setInterval(() => sync.render(), 10000);
 
+// ── 5B. P0 Emergency Safety Siren & Live SLA Engine (Stage 78 / Master Spec Part 20.2) ──
+function formatSlaCountdown(triggeredAtMs, targetSeconds = 300) {
+  const now = Date.now();
+  const elapsed = Math.max(0, Math.floor((now - triggeredAtMs) / 1000));
+  const remaining = targetSeconds - elapsed;
+  if (remaining > 0) {
+    const mins = Math.floor(remaining / 60);
+    const secs = remaining % 60;
+    return {
+      text: `${mins > 0 ? `${mins}m ` : ""}${secs}s left`,
+      isOverdue: false,
+      tone: remaining < 60 ? "bad" : "warn",
+    };
+  }
+  const overdue = Math.abs(remaining);
+  const mins = Math.floor(overdue / 60);
+  const secs = overdue % 60;
+  return {
+    text: `OVERDUE · ${mins > 0 ? `${mins}m ` : ""}${secs}s past SLA`,
+    isOverdue: true,
+    tone: "bad",
+  };
+}
+
+const safetyMonitor = {
+  activeP0Count: 0,
+  escalatedCount: 0,
+  isMuted: sessionStorage.getItem("zoassist_admin_siren_muted") === "true",
+  audioCtx: null,
+  oscillator: null,
+  gainNode: null,
+  sirenInterval: null,
+  isToneHigh: false,
+  timer: null,
+
+  initAudio() {
+    if (this.audioCtx) return;
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (AudioCtx) {
+        this.audioCtx = new AudioCtx();
+      }
+    } catch {}
+  },
+
+  async startSiren() {
+    if (this.isMuted) return;
+    this.initAudio();
+    if (!this.audioCtx) return;
+    if (this.audioCtx.state === "suspended") {
+      // AudioContext needs user gesture to resume in browser environments
+      return;
+    }
+    if (this.oscillator) return; // already sounding
+
+    try {
+      this.oscillator = this.audioCtx.createOscillator();
+      this.gainNode = this.audioCtx.createGain();
+      this.oscillator.type = "sine";
+      this.oscillator.frequency.setValueAtTime(880, this.audioCtx.currentTime); // A5
+      this.gainNode.gain.setValueAtTime(0.08, this.audioCtx.currentTime);
+      this.oscillator.connect(this.gainNode);
+      this.gainNode.connect(this.audioCtx.destination);
+      this.oscillator.start();
+
+      this.isToneHigh = true;
+      this.sirenInterval = setInterval(() => {
+        if (!this.oscillator || !this.audioCtx) return;
+        this.isToneHigh = !this.isToneHigh;
+        const targetFreq = this.isToneHigh ? 880 : 659.25; // A5 / E5 dual-tone emergency siren
+        this.oscillator.frequency.cancelScheduledValues(this.audioCtx.currentTime);
+        this.oscillator.frequency.linearRampToValueAtTime(targetFreq, this.audioCtx.currentTime + 0.15);
+      }, 400);
+    } catch {}
+  },
+
+  stopSiren() {
+    if (this.sirenInterval) {
+      clearInterval(this.sirenInterval);
+      this.sirenInterval = null;
+    }
+    if (this.oscillator) {
+      try {
+        if (this.gainNode && this.audioCtx) {
+          this.gainNode.gain.setValueAtTime(0, this.audioCtx.currentTime);
+        }
+        this.oscillator.stop();
+        this.oscillator.disconnect();
+      } catch {}
+      this.oscillator = null;
+      this.gainNode = null;
+    }
+  },
+
+  toggleMute() {
+    this.isMuted = !this.isMuted;
+    sessionStorage.setItem("zoassist_admin_siren_muted", String(this.isMuted));
+    if (this.isMuted) {
+      this.stopSiren();
+    } else if (this.activeP0Count > 0) {
+      this.startSiren();
+    }
+    this.renderBeacon();
+  },
+
+  update(telemetry) {
+    if (!telemetry) return;
+    this.activeP0Count = Number(telemetry.unacknowledgedP0Count) || 0;
+    this.escalatedCount = Number(telemetry.escalatedCount) || 0;
+    this.renderBeacon();
+    if (this.activeP0Count > 0 && !this.isMuted) {
+      this.startSiren();
+    } else {
+      this.stopSiren();
+    }
+  },
+
+  async probe() {
+    if (!session.key || !canView("safety")) return;
+    try {
+      const res = await GET("/v1/admin/safety/incidents" + qs({ status: "REPORTED", limit: 1 }));
+      if (res && res.telemetry) {
+        this.update(res.telemetry);
+        setNavCount("safety", Number((res.pagination || {}).total) || 0);
+      }
+    } catch {}
+  },
+
+  start() {
+    this.probe();
+    clearInterval(this.timer);
+    this.timer = setInterval(() => {
+      if (!document.hidden) this.probe();
+    }, 10000);
+  },
+
+  renderBeacon() {
+    const container = document.getElementById("p0-siren-container");
+    if (!container) return;
+    if (this.activeP0Count === 0) {
+      container.hidden = true;
+      setHtml(container, "");
+      document.title = "ZoAssist Operations";
+      return;
+    }
+
+    container.hidden = false;
+    const isEscalated = this.escalatedCount > 0;
+    document.title = `🚨 [P0 EMERGENCY: ${this.activeP0Count}] ZoAssist Operations`;
+
+    setHtml(container, h`
+      <div class="p0-siren-beacon ${isEscalated ? "is-escalated" : ""}" role="alert">
+        <span class="siren-icon" aria-hidden="true">🚨</span>
+        <span ${act("navigate", "safety")}>
+          <strong>P0 SOS (${num(this.activeP0Count)})</strong>
+          ${isEscalated ? h` · <span class="badge" data-tone="bad">SLA BREACHED</span>` : " · Immediate Action Required"}
+        </span>
+        <button type="button" class="siren-mute-btn" ${act("toggleSirenMute")} title="${this.isMuted ? "Unmute siren sound" : "Mute siren sound"}">
+          ${this.isMuted ? "🔇 Unmute" : "🔊 Mute"}
+        </button>
+      </div>
+    `);
+  }
+};
+
+document.addEventListener("click", () => {
+  if (safetyMonitor.audioCtx && safetyMonitor.audioCtx.state === "suspended") {
+    safetyMonitor.audioCtx.resume();
+  }
+});
+
+setInterval(() => {
+  document.querySelectorAll("[data-sla-timer]").forEach((el) => {
+    const triggeredAt = Number(el.dataset.triggeredAt);
+    const targetSeconds = Number(el.dataset.targetSeconds) || 300;
+    if (!triggeredAt) return;
+    const { text, tone } = formatSlaCountdown(triggeredAt, targetSeconds);
+    el.textContent = text;
+    el.dataset.tone = tone;
+  });
+}, 1000);
+
 // ── 6. UI primitives ────────────────────────────────────────────────────────
 function stateLoading(rows = 4) {
   return h`<div class="card-body" aria-busy="true">${Array.from({ length: rows }, () => h`<div class="lines"><span class="skeleton w80"></span><span class="skeleton w40"></span></div><br>`)}</div>`;
@@ -1310,9 +1492,10 @@ const SEVERITY_TONES = { P0: "bad", P1: "warn", P2: "info" };
 function incidentClosed(i) { return i.status === "RESOLVED" || i.status === "FALSE_ALARM"; }
 function incidentResponse(i) {
   if (i.status === "REPORTED") {
-    return i.isEscalated
-      ? h`<span class="badge" data-tone="bad">Overdue</span><div class="cell-sub">${relTime(i.triggeredAt)} · target ${num(Math.round((i.targetResponseSeconds || 300) / 60))} min</div>`
-      : h`<span class="badge" data-tone="warn">${num(Math.ceil((Number(i.targetRemainingSeconds) || 0) / 60))} min left</span><div class="cell-sub">to acknowledge</div>`;
+    const triggeredAtMs = new Date(i.triggeredAt).getTime();
+    const targetSeconds = i.targetResponseSeconds || 300;
+    const { text, tone } = formatSlaCountdown(triggeredAtMs, targetSeconds);
+    return h`<span class="badge sla-timer" data-sla-timer="true" data-triggered-at="${triggeredAtMs}" data-target-seconds="${targetSeconds}" data-tone="${tone}">${text}</span><div class="cell-sub">to acknowledge (SLA: 5 min)</div>`;
   }
   if (i.acknowledgedAt) return h`<span class="small">Acknowledged ${relTime(i.acknowledgedAt)}</span><div class="cell-sub">${i.acknowledgedBy || ""}</div>`;
   return h`<span class="small muted">${DASH}</span>`;
@@ -1334,6 +1517,7 @@ VIEWS.safety = {
     const t = r.telemetry || {};
     const rows = r.data || [];
     if (s.status === "REPORTED") setNavCount("safety", Number((r.pagination || {}).total) || 0);
+    safetyMonitor.update(t);
     setHtml(document.getElementById("sf-kpis"), [
       kpi("Unacknowledged P0", num(t.unacknowledgedP0Count), "Highest severity, no operator yet", { tone: t.unacknowledgedP0Count ? "bad" : "ok", action: "incidentFilter", args: ["REPORTED"] }),
       kpi("Past response target", num(t.escalatedCount), `Not acknowledged within ${num(Math.round((t.targetResponseSeconds || 300) / 60))} min`, { tone: t.escalatedCount ? "bad" : "ok", action: "incidentFilter", args: ["REPORTED"] }),
@@ -1392,6 +1576,7 @@ async function openIncident(incidentId) {
   }
 }
 function afterIncidentMutation(incidentId) {
+  safetyMonitor.probe();
   if (router.view === VIEWS.safety || router.view === VIEWS.overview) load(router.view, { silent: true });
   if (document.querySelector("#overlay-root .drawer")) openIncident(incidentId);
 }
@@ -3199,6 +3384,7 @@ async function bootstrap() {
   document.getElementById("identity-uid").textContent = session.uid || "";
   document.getElementById("identity-initials").textContent = String(session.role || "A").split("_").map((w) => w[0]).join("").slice(0, 2);
   health.start();
+  safetyMonitor.start();
   mountRoute();
 }
 function signIn(form) {
@@ -3215,6 +3401,9 @@ function signOut() {
   session.key = null;
   session.permissions = new Set();
   poller.stop();
+  safetyMonitor.stopSiren();
+  safetyMonitor.activeP0Count = 0;
+  safetyMonitor.renderBeacon();
   closeOverlay();
   showGate("Signed out.");
 }
@@ -3338,6 +3527,7 @@ const ACTIONS = Object.freeze({
   partnerBank: (_el, uid, status) => partnerBank(uid, status),
   partnerEvict: (_el, uid, name) => partnerEvict(uid, name),
   // Safety
+  toggleSirenMute: () => safetyMonitor.toggleMute(),
   openIncident: (_el, id) => openIncident(id),
   incidentFilter: (_el, status) => setState(VIEWS.safety, { status, page: 1 }),
   incidentPage: (_el, page) => setState(VIEWS.safety, { page }),
