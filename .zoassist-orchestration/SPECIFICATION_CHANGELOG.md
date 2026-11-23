@@ -13,6 +13,7 @@
 |---|---|---|---|---|
 | **1.0.0** | 2026-11-14 | Chief Orchestrator | Original baseline master specification (Parts 1–17, 115 Canonical Requirements). | BASELINE |
 | **1.1.0** | 2026-11-19 | Chief Orchestrator | Systematic Specification-Gap Audit & Master Expansion across 12 required domains (§5.1–§5.12). Added Parts 18–29, expanded requirements register to machine-readable JSON format, documented outstanding Product Owner decision gates, and preserved backward traceability. | ADOPTED |
+| **1.1.1** | 2026-11-23 | Antigravity | Worker App Demo Login & Developer OTP Support (TSK-WORKER-DEMO-LOGIN-001): Implemented 'Login as Demo Worker' dev button, credentials autofill, deterministic OTP testing helper, /v1/partner/auth/demo-config & demo-login endpoints, and server-authoritative security gating. | ADOPTED |
 
 ---
 

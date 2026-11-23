@@ -9,6 +9,8 @@
 // "worker") and where the customer app lives, so the app never hard-codes ports.
 import http from "node:http";
 import net from "node:net";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 const ROLE_MARKER = "<!--zoassist-app-role-->";
 // Host header: hostname or IPv4 (optionally :port). Anything else is refused, so a crafted Host
@@ -141,4 +143,12 @@ export function createWorkerWebProxy(opts = {}) {
   });
 
   return server;
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
+  const port = Number(process.env.PORT || 8082);
+  const server = createWorkerWebProxy({ metroPort: 8081, backendPort: 4000 });
+  server.listen(port, "0.0.0.0", () => {
+    console.log(`Worker App proxy listening on http://localhost:${port}`);
+  });
 }

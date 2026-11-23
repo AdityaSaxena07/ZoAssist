@@ -32,7 +32,22 @@ MONGODB_URI=mongodb://127.0.0.1:27017/zoassist_e2e MONGODB_DB_NAME=zoassist_e2e 
   npm run seed:demo-worker --workspace=apps/backend
 ```
 
-**Login:** open http://localhost:8082, enter phone **90000 00001**, tap *Send Verification Code*, then enter **123456**. The login screen shows a "DEMO worker account" hint once the server recognises the account.
+**Login:** open http://localhost:8082. In development mode, you can authenticate in two ways:
+
+1. **One-Click "Login as Demo Worker" Button:**
+   - A clearly visible **"Login as Demo Worker"** button is displayed inside the "LOCAL DEV TESTING" card.
+   - Clicking it calls `POST /v1/partner/auth/demo-login`, establishes a signed partner JWT session, and immediately navigates to `/partner/dashboard` staying on port 8082.
+2. **Step-by-Step OTP Flow:**
+   - Click **"Autofill Demo Phone (90000 00001)"** or enter phone `90000 00001`.
+   - Tap *Send Verification Code* to trigger `POST /v1/partner/auth/request-otp`.
+   - In dev mode, a green banner appears: `DEMO worker account (local dev). Code: 123456`.
+   - Tap **"Autofill & Verify"** or enter **123456** manually to complete login via `POST /v1/partner/auth/verify-otp`.
+   - Includes full support for "Change phone: +91 9000000001", resend cooldown timer, and attempt limits.
+
+### Dev-Only Backend Endpoints
+
+- `GET /v1/partner/auth/demo-config`: Returns `{ enabled: true, phone, formattedPhone, name, otp, isSeeded, seedCommand }` in local dev/test mode. Returns `{ enabled: false }` outside permitted environments.
+- `POST /v1/partner/auth/demo-login`: Server-authoritative one-click login endpoint gated by `isLocalDemoPartnerLoginAllowed()`. Rejects with 403 `DEV_DEMO_DISABLED` in production or non-test environments, and 404 `DEMO_WORKER_NOT_SEEDED` if unseeded.
 
 The demo code goes through the normal OTP flow: the challenge expires, allows limited attempts and works once. It applies only to this phone, only to a profile flagged `isDemoAccount` (set only by the seed), and only in local test mode. Real partners always get random codes.
 
