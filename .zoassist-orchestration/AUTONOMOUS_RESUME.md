@@ -33,6 +33,8 @@
 | **Admin Operations Live Suite** (`verify-admin-console.mjs`) | ADV-01 to ADV-08 | 8 / 8 tests | 0 | **100% GREEN** |
 | **Admin Deep Actions Suite** (`verify-admin-console-deep.mjs`) | DEEP-01 to DEEP-07 | 7 / 7 tests | 0 | **100% GREEN** |
 | **Society Gate Webhooks Suite** (`society-webhook-integration.test.ts`) | Webhook Lifecycle | 13 / 13 tests | 0 | **100% GREEN** |
+| **Tax Invoice Lifecycle Suite** (`invoice-lifecycle-and-gst-compliance.test.ts`) | GST Invoices & Numbering | 17 / 17 tests | 0 | **100% GREEN** |
+| **Tax Invoice Browser Suite** (`verify-invoice-tax-compliance.mjs`) | Desktop/Mobile CDP & API | 3 / 3 steps | 0 | **100% GREEN** |
 
 ---
 
@@ -89,6 +91,14 @@
    - DEEP-03: Live Booking State Transition executed to `CANCELLED` on confirmed booking.
    - DEEP-04 & DEEP-05: Multi-device responsive verification on iPhone (390x844 hamburger drawer) and iPad (820x1180 zero horizontal overflow).
    - DEEP-06 & DEEP-07: Server-side admin RBAC verification and zero-defect runtime audit (0 CSP violations, 0 unhandled exceptions). 7 visual screenshot artifacts archived.
+
+8. **Authoritative GST Tax Invoice Engine & Sequential FY Numbering (Stage 77 / TSK-INVOICE-LIFECYCLE-001):**
+   - Implemented Indian fiscal year sequential numbering engine (`calculateFinancialYear`, `getNextInvoiceNumber`) generating non-colliding `ZA-FY{YY}{YY+1}-{seq}` numbers backed by atomic `InvoiceSequence` collection.
+   - Built comprehensive Mongoose `Invoice` schema preserving provider GSTIN (`07AABCZ1234F1Z5`), SAC `998533`, customer address, item lines, and pricing.
+   - Enforced exact integer paise arithmetic for Intra-State (9% CGST + 9% SGST) vs. Inter-State (18% IGST) supplies.
+   - Integrated automatic invoice generation upon End-OTP job completion and synchronized status to `REFUNDED` upon payment refund.
+   - Delivered customer and admin API endpoints with printable HTML invoice template (`?format=html`).
+   - Verified via 17/17 automated Vitest unit/integration tests and 3/3 CDP browser visual tests (`tax-invoice-desktop-rendered.png`, `tax-invoice-mobile-rendered.png`).
 
 ---
 

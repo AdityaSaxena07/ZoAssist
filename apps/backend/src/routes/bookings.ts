@@ -43,6 +43,10 @@ import {
   intervalsConflictWithBuffer,
   calculateEffectiveTravelBuffer,
 } from "../services/buffer-rules.js";
+import {
+  generateInvoiceForBooking,
+  renderInvoiceHtml,
+} from "../services/invoice.js";
 
 const router = Router();
 
@@ -1447,56 +1451,54 @@ router.get("/:bookingId/invoice", requireAuth, async (req: AuthRequest, res: Res
     return;
   }
 
-  const invoiceNumber = `INV-${booking.bookingId.replace("ZA-", "")}`;
-  const totalPaise = booking.totalPaise;
-  const gstRate = 0.18;
-  const taxableSubtotalPaise = Math.round(totalPaise / (1 + gstRate));
-  const totalTaxPaise = totalPaise - taxableSubtotalPaise;
-  const cgstPaise = Math.round(totalTaxPaise / 2);
-  const sgstPaise = totalTaxPaise - cgstPaise;
+  // Authoritatively generate or retrieve persisted invoice
+  const invoice = await generateInvoiceForBooking(booking.bookingId);
+
+  // If HTML format requested, render printable HTML document
+  if (req.query.format === "html" || req.headers.accept?.includes("text/html")) {
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    res.send(renderInvoiceHtml(invoice));
+    return;
+  }
 
   res.json({
     data: {
-      invoiceNumber,
-      bookingId: booking.bookingId,
-      issuedAt: booking.createdAt,
-      status: booking.status === "PENDING_PAYMENT" ? "UNPAID" : "PAID",
-      provider: {
-        legalName: "ZoAssist Technologies Private Limited",
-        tradeName: "ZoAssist",
-        gstin: "07AABCZ1234F1Z5",
-        sacCode: "998533",
-        address: "Alpha 1 Commercial Complex, Greater Noida, Uttar Pradesh - 201310",
-        supportEmail: "care@zoassist.in",
-        supportPhone: "+91 1800 200 4567",
-      },
-      customer: {
-        uid: booking.customerUid,
-        name: booking.address.label || "Customer",
-        address: `${booking.address.flatOrHouse}, ${booking.address.societyOrBuilding ? booking.address.societyOrBuilding + ", " : ""}${booking.address.locality}, ${booking.address.city} - ${booking.address.pinCode}`,
-      },
-      items: booking.items.map((item) => ({
+      invoiceNumber: invoice.invoiceNumber,
+      bookingId: invoice.bookingId,
+      issuedAt: invoice.issuedAt,
+      status: invoice.status,
+      financialYear: invoice.financialYear,
+      fyCode: invoice.fyCode,
+      sequenceNumber: invoice.sequenceNumber,
+      provider: invoice.provider,
+      customer: invoice.customer,
+      items: invoice.items.map((item) => ({
         serviceName: item.serviceName,
         taskOptionName: item.taskOptionName,
+        hsnSacCode: item.hsnSacCode,
         quantity: item.qty,
         unitPaise: item.unitPaise,
         totalPaise: item.totalPaise,
+        taxablePaise: item.taxablePaise,
       })),
       pricingBreakdown: {
-        subtotalPaise: booking.subtotalPaise,
-        discountPaise: booking.discountPaise,
-        serviceFeePaise: booking.serviceFeePaise,
-        taxableSubtotalPaise,
-        cgstPaise,
-        sgstPaise,
-        totalTaxPaise,
-        totalPaise: booking.totalPaise,
-        currency: "INR",
+        subtotalPaise: invoice.pricing.subtotalPaise,
+        discountPaise: invoice.pricing.discountPaise,
+        serviceFeePaise: invoice.pricing.serviceFeePaise,
+        taxableSubtotalPaise: invoice.pricing.taxableSubtotalPaise,
+        cgstPaise: invoice.pricing.cgstPaise,
+        sgstPaise: invoice.pricing.sgstPaise,
+        igstPaise: invoice.pricing.igstPaise,
+        totalTaxPaise: invoice.pricing.totalTaxPaise,
+        totalPaise: invoice.pricing.totalPaise,
+        amountPaidPaise: invoice.pricing.amountPaidPaise,
+        currency: invoice.pricing.currency || "INR",
       },
+      taxBreakdown: invoice.taxBreakdown,
       serviceDetails: {
-        scheduledDate: booking.scheduledDate,
-        scheduledWindow: `${booking.scheduledWindowStart} - ${booking.scheduledWindowEnd}`,
-        assignedSpecialist: booking.assignedPartner?.name ?? "Assigned Specialist",
+        scheduledDate: invoice.serviceDetails.scheduledDate,
+        scheduledWindow: invoice.serviceDetails.scheduledWindow,
+        assignedSpecialist: invoice.partnerName ?? "Assigned Specialist",
       },
     },
   });

@@ -35,6 +35,8 @@ import { PartnerKyc } from "../models/PartnerKyc.js";
 import { PartnerPayout } from "../models/Payout.js";
 import { UserProfile } from "../models/UserProfile.js";
 import { SafetyIncident } from "../models/SafetyIncident.js";
+import { Invoice } from "../models/Invoice.js";
+import { generateInvoiceForBooking, renderInvoiceHtml } from "../services/invoice.js";
 import { LifecycleRecoveryTask } from "../models/LifecycleRecoveryTask.js";
 import { reconcileMarketplaceLifecycle, enqueueRecoveryTask } from "../services/lifecycle-reconciliation.js";
 import { releaseSlotReservation } from "../services/worker-slots.js";
@@ -4296,6 +4298,16 @@ router.post(
         await Booking.updateOne({ bookingId }, { $set: { status: "REFUNDED", paymentStatus: "REFUNDED" } });
       }
       if (completed) {
+        await Invoice.updateOne(
+          { bookingId },
+          {
+            $set: {
+              status: "REFUNDED",
+              "refundDetails.refundedAt": now,
+              "refundDetails.amountPaise": claimed.amountPaise,
+            },
+          },
+        ).catch(() => {});
         dispatchLifecycleNotification({
           type: "REFUND_PROCESSED",
           recipientUid: booking.customerUid,
@@ -4386,6 +4398,110 @@ router.post(
       });
     } catch (err) {
       res.status(500).json({ error: "Failed to process refund." });
+    }
+  },
+);
+
+// GET /v1/admin/invoices — list tax invoices with search and filters (Master Spec Domain 5.9 / Part 5.8)
+router.get(
+  "/invoices",
+  requireAdminPermission("finance:read"),
+  async (req: AdminRequest, res: Response): Promise<void> => {
+    try {
+      await connectMongo();
+      const status = req.query["status"] as string | undefined;
+      const fyCode = req.query["fyCode"] as string | undefined;
+      const search = typeof req.query["search"] === "string" ? req.query["search"].trim() : "";
+      const page = Math.max(1, parseInt(String(req.query["page"] || "1"), 10) || 1);
+      const limit = Math.min(100, Math.max(1, parseInt(String(req.query["limit"] || "20"), 10) || 20));
+      const skip = (page - 1) * limit;
+
+      const filter: Record<string, any> = {};
+      if (status && status !== "ALL") filter.status = status;
+      if (fyCode && fyCode !== "ALL") filter.fyCode = fyCode;
+      if (search) {
+        filter.$or = [
+          { invoiceNumber: { $regex: search, $options: "i" } },
+          { bookingId: { $regex: search, $options: "i" } },
+          { customerUid: { $regex: search, $options: "i" } },
+          { "customer.name": { $regex: search, $options: "i" } },
+        ];
+      }
+
+      const [invoices, total] = await Promise.all([
+        Invoice.find(filter).sort({ issuedAt: -1 }).skip(skip).limit(limit).lean(),
+        Invoice.countDocuments(filter),
+      ]);
+
+      res.json({
+        data: invoices,
+        pagination: {
+          page,
+          limit,
+          total,
+          totalPages: Math.ceil(total / limit),
+        },
+      });
+    } catch (err: any) {
+      res.status(500).json({ error: "Failed to list invoices." });
+    }
+  },
+);
+
+// GET /v1/admin/invoices/:invoiceNumber — retrieve tax invoice details or printable HTML
+router.get(
+  "/invoices/:invoiceNumber",
+  requireAdminPermission("finance:read"),
+  async (req: AdminRequest, res: Response): Promise<void> => {
+    try {
+      await connectMongo();
+      const invoiceNumber = getParam(req, "invoiceNumber");
+      const invoice = await Invoice.findOne({ invoiceNumber });
+
+      if (!invoice) {
+        res.status(404).json({ error: "Invoice not found." });
+        return;
+      }
+
+      if (req.query["format"] === "html" || req.headers.accept?.includes("text/html")) {
+        res.setHeader("Content-Type", "text/html; charset=utf-8");
+        res.send(renderInvoiceHtml(invoice));
+        return;
+      }
+
+      res.json({ data: invoice });
+    } catch (err: any) {
+      res.status(500).json({ error: "Failed to fetch invoice." });
+    }
+  },
+);
+
+// GET /v1/admin/bookings/:bookingId/invoice — generate or retrieve tax invoice for booking
+router.get(
+  "/bookings/:bookingId/invoice",
+  requireAdminPermission("finance:read"),
+  async (req: AdminRequest, res: Response): Promise<void> => {
+    try {
+      await connectMongo();
+      const bookingId = getParam(req, "bookingId");
+      const booking = await Booking.findOne({ bookingId }).lean();
+
+      if (!booking) {
+        res.status(404).json({ error: "Booking not found." });
+        return;
+      }
+
+      const invoice = await generateInvoiceForBooking(bookingId);
+
+      if (req.query["format"] === "html" || req.headers.accept?.includes("text/html")) {
+        res.setHeader("Content-Type", "text/html; charset=utf-8");
+        res.send(renderInvoiceHtml(invoice));
+        return;
+      }
+
+      res.json({ data: invoice });
+    } catch (err: any) {
+      res.status(500).json({ error: "Failed to load booking invoice." });
     }
   },
 );

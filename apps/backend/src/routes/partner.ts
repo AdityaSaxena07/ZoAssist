@@ -47,6 +47,7 @@ import {
   clearGatePass,
   formatPassForWorker,
 } from "../services/society-pass.js";
+import { generateInvoiceForBooking } from "../services/invoice.js";
 
 const router = Router();
 
@@ -1672,6 +1673,8 @@ async function handleVerifyOtp(req: AuthRequest, res: Response): Promise<void> {
       recipientUid: transitioned.customerUid,
       bookingId: transitioned.bookingId,
     });
+    // Authoritatively generate immutable GST-compliant tax invoice (Master Spec 18.3 #4)
+    generateInvoiceForBooking(transitioned.bookingId).catch(() => {});
     await LocationSession.updateMany({ bookingId, partnerUid }, { $set: { status: "STOPPED" } }).catch(() => {});
     await PartnerProfile.updateOne(
       { uid: partnerUid },

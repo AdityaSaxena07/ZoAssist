@@ -18,7 +18,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { formatINR } from "@zoassist/shared";
-import { bookingApi, paymentApi, availabilityApi, fulfilmentRecoveryApi, BASE_URL } from "@/lib/api";
+import { bookingApi, paymentApi, availabilityApi, fulfilmentRecoveryApi, BASE_URL, getBaseUrl } from "@/lib/api";
 import { isGatewayUnavailableError, loadRazorpayWebCheckout, payForBooking, type GatewayOrder } from "@/lib/checkout-payment";
 import { useAuthStore } from "@/store";
 import { InteractiveTileMap, errorMessage } from "@/ui";
@@ -341,7 +341,7 @@ export default function BookingInvoiceDetailScreen() {
   const etaText = arrivalEtaText((booking as any).estimatedArrivalMinutes);
   const workerRating = workerRatingText(booking.assignedPartner?.rating as any);
 
-  const invoiceNumber = `INV-${String(booking.bookingId || booking.id || rawBookingId || "ORDER").replace(/^ZA-/, "")}`;
+  const invoiceNumber = (booking as any).invoiceNumber || `INV-${String(booking.bookingId || booking.id || rawBookingId || "ORDER").replace(/^ZA-/, "")}`;
   const displayBookingId = booking.bookingId || (rawBookingId ? `#ZA-${String(rawBookingId).slice(-6).toUpperCase()}` : "#ZA-ORDER");
 
   const handleDownloadInvoice = async () => {
@@ -362,12 +362,15 @@ Total Paid: ${formatINR(booking.totalPaise)}
 Status: ${booking.status}`;
 
     try {
+      const baseUrl = getBaseUrl();
+      const invoiceUrl = `${baseUrl}/bookings/${encodeURIComponent(booking.bookingId)}/invoice?format=html`;
       if (Platform.OS === "web") {
-        Alert.alert("Invoice Generated", `Invoice ${invoiceNumber} downloaded successfully!`);
+        await Linking.openURL(invoiceUrl);
       } else {
         await Share.share({
-          title: `ZoAssist Invoice ${invoiceNumber}`,
-          message: invoiceSummary,
+          title: `ZoAssist Tax Invoice ${invoiceNumber}`,
+          message: `${invoiceSummary}\n\nView Tax Invoice: ${invoiceUrl}`,
+          url: invoiceUrl,
         });
       }
     } catch {}

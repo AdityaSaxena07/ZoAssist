@@ -12,6 +12,7 @@
  */
 import { Booking } from "../models/Booking.js";
 import { Payment } from "../models/Payment.js";
+import { Invoice } from "../models/Invoice.js";
 import {
   RazorpayRequestError,
   createRazorpayRefund,
@@ -116,6 +117,16 @@ export async function recordGatewayRefund(paymentId: any, bookingId: string, ref
       { $set: { status: "REFUNDED", refundStatus: "COMPLETED", refundId: refund.id, refundAmountPaise: refund.amount, refundedAt: new Date() } },
     );
     await Booking.updateOne({ bookingId }, { $set: { status: "REFUNDED", paymentStatus: "REFUNDED" } });
+    await Invoice.updateOne(
+      { bookingId },
+      {
+        $set: {
+          status: "REFUNDED",
+          "refundDetails.refundedAt": new Date(),
+          "refundDetails.amountPaise": refund.amount,
+        },
+      },
+    ).catch(() => {});
     if (opts.notify && done.modifiedCount === 1) {
       const booking: any = await Booking.findOne({ bookingId }).select("customerUid").lean();
       if (booking) {
