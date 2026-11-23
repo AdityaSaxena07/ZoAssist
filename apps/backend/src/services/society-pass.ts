@@ -283,3 +283,130 @@ export function formatPassForWorker(pass: any, isRevealed: boolean = false): any
     validUntil: pass.validUntil ? (pass.validUntil.toISOString ? pass.validUntil.toISOString() : pass.validUntil) : null,
   };
 }
+
+export interface ClearGatePassWebhookParams {
+  gatePassCode?: string | undefined;
+  passId?: string | undefined;
+  bookingId?: string | undefined;
+  provider?: string | undefined;
+  guardId?: string | undefined;
+  gateNumber?: string | undefined;
+  entryTimestamp?: string | Date | undefined;
+}
+
+/** Confirms security gate entry via inbound society management webhook (MyGate / NoBrokerHood / Guard Tablet) */
+export async function clearGatePassViaWebhook(
+  params: ClearGatePassWebhookParams,
+): Promise<{
+  success: boolean;
+  status: "GATE_CLEARED" | "ALREADY_CLEARED";
+  pass: any;
+  bookingId: string;
+  passId: string;
+  societyName: string;
+  clearedAt: Date;
+  alreadyCleared?: boolean;
+}> {
+  let query: any = {};
+  if (params.passId) {
+    query.passId = params.passId.trim();
+  } else if (params.bookingId) {
+    query.bookingId = params.bookingId.trim();
+  } else if (params.gatePassCode) {
+    query.gatePassCode = params.gatePassCode.trim();
+  } else {
+    throw new Error("Must provide gatePassCode, passId, or bookingId");
+  }
+
+  const pass = await SocietyPass.findOne(query).sort({ createdAt: -1 });
+  if (!pass) {
+    throw new Error("Society gate pass not found");
+  }
+
+  // Idempotent duplicate delivery
+  if (pass.status === "GATE_CLEARED") {
+    return {
+      success: true,
+      status: "ALREADY_CLEARED",
+      alreadyCleared: true,
+      pass,
+      bookingId: pass.bookingId,
+      passId: pass.passId,
+      societyName: pass.societyName,
+      clearedAt: pass.gateClearedAt || new Date(),
+    };
+  }
+
+  if (pass.status === "EXPIRED") {
+    throw new Error("Society gate pass is expired");
+  }
+
+  const now = new Date();
+  if (pass.validUntil && pass.validUntil < now) {
+    pass.status = "EXPIRED";
+    await pass.save();
+    throw new Error("Society gate pass is expired");
+  }
+
+  const clearedAt = params.entryTimestamp ? new Date(params.entryTimestamp) : new Date();
+  const validClearedAt = isNaN(clearedAt.getTime()) ? new Date() : clearedAt;
+
+  const updatedPass = await SocietyPass.findOneAndUpdate(
+    { _id: pass._id, status: "PRE_APPROVED" },
+    {
+      $set: {
+        status: "GATE_CLEARED",
+        gateClearedAt: validClearedAt,
+      },
+    },
+    { returnDocument: "after" },
+  );
+
+  if (!updatedPass) {
+    const reloaded = await SocietyPass.findById(pass._id);
+    if (reloaded?.status === "GATE_CLEARED") {
+      return {
+        success: true,
+        status: "ALREADY_CLEARED",
+        alreadyCleared: true,
+        pass: reloaded,
+        bookingId: reloaded.bookingId,
+        passId: reloaded.passId,
+        societyName: reloaded.societyName,
+        clearedAt: reloaded.gateClearedAt || new Date(),
+      };
+    }
+    throw new Error("Failed to clear gate pass due to concurrent modification");
+  }
+
+  // Create In-App Notification for customer
+  const notifId = `NOTIF-${randomBytes(6).toString("hex").toUpperCase()}`;
+  await Notification.create({
+    id: notifId,
+    recipientUid: updatedPass.customerUid,
+    type: "PARTNER_ARRIVED",
+    title: "Specialist Entered Society",
+    body: `${updatedPass.partnerName || "Your specialist"} has cleared security gate at ${updatedPass.societyName} and is on their way to your door.`,
+    data: {
+      bookingId: updatedPass.bookingId,
+      passId: updatedPass.passId,
+      gateCleared: true,
+      clearedAt: validClearedAt.toISOString(),
+      source: "SOCIETY_WEBHOOK",
+      provider: params.provider || "MYGATE",
+      gateNumber: params.gateNumber || null,
+      guardId: params.guardId || null,
+    },
+    read: false,
+  }).catch(() => {});
+
+  return {
+    success: true,
+    status: "GATE_CLEARED",
+    pass: updatedPass,
+    bookingId: updatedPass.bookingId,
+    passId: updatedPass.passId,
+    societyName: updatedPass.societyName,
+    clearedAt: validClearedAt,
+  };
+}

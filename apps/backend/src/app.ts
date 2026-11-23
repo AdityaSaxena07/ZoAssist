@@ -27,6 +27,7 @@ import { userRouter, waitlistRouter, supportRouter } from "./routes/user.js";
 import { supportAgentRouter } from "./routes/support-agent.js";
 import demandPoolsRouter from "./routes/demand-pools.js";
 import { safetyRouter } from "./routes/safety.js";
+import webhooksRouter from "./routes/webhooks.js";
 import downloadRouter, { workerWebLoginUrl } from "./routes/download.js";
 import { getPublicSettings } from "./services/platform-settings.js";
 import { connectMongo } from "./lib/mongodb.js";
@@ -284,6 +285,7 @@ export function createApp() {
   app.use("/v1/support", supportRouter);
   app.use("/v1/support", supportAgentRouter);
   app.use("/v1/safety", safetyRouter);
+  app.use("/v1/webhooks", webhooksRouter);
 
   // ─── Admin portal & API ───────────────────────────────────────────────────
   app.get("/admin/config.js", (_req: Request, res: Response) => {
