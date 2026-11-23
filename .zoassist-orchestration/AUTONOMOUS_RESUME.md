@@ -1,0 +1,82 @@
+# ZOASSIST AUTONOMOUS RESUME & STABILIZATION LEDGER
+
+**Authority:** Antigravity (Chief Engineering Orchestrator & Autonomous CTO)  
+**Last Updated:** 2026-11-23  
+**Current Baseline Git Commit:** `31aa6e0` (on `main`)  
+**Operating Mode:** Continuous Autonomous Engineering Loop (No user checkpoints required)
+
+---
+
+## 1. Operational State & Active Baseline
+
+| Component | Status | Port / Target | Health / Proof |
+|---|---|---|---|
+| **Backend Express API** | ACTIVE & HEALTHY | `http://localhost:4000/v1` | `200 OK` on `/v1/health` (DB connected, uptime nominal) |
+| **Admin Web Console** | ACTIVE & SERVED | `http://localhost:4000/admin` | `200 OK` on `/admin/` (CSP hardened, full operational dashboard) |
+| **Customer Mobile / Web** | ACTIVE & BUNDLING | `http://localhost:8081` | `200 OK` via Expo Metro bundler |
+| **Headless Chrome CDP** | ACTIVE & ACCESSIBLE | `http://localhost:9222` | Chrome 157 CDP attached and responsive |
+| **Development MongoDB** | ACTIVE | `127.0.0.1:27017` | WiredTiger persistent database |
+| **Isolated Test MongoDB** | ACTIVE | `127.0.0.1:27197` | Dedicated test instance with `ulimit -n 64000` |
+
+---
+
+## 2. Regression & Quality Verification Summary
+
+| Suite / Test Category | Total Suites | Passed | Failed | Status |
+|---|---|---|---|---|
+| **Mobile Jest Suites** (`apps/mobile`) | 53 | 471 / 471 tests | 0 | **100% GREEN** |
+| **Backend Vitest Suites** (`apps/backend`) | 92 files | 1,036 / 1,036 tests | 0 | **100% GREEN** |
+| **Monorepo Typecheck** (`tsc --noEmit`) | 3 workspaces | Clean (0 errors) | 0 | **100% GREEN** |
+| **Checkout Verification** (`verify.mjs`) | Full Chromium + API | 6 / 6 scenarios | 0 | **100% GREEN** |
+| **War Room Journey Suite** (`verify-customer-journeys.mjs`) | CJ-01 to CJ-06 | 6 / 6 journeys | 0 | **100% GREEN** |
+
+---
+
+## 3. Key Completed Stabilization Stages
+
+1. **P0 Checkout Payment Failure Loop & Duplicate Bookings Remediation:**
+   - Replaced repeated browser alert dialogs with inline status cards (`PaymentStatusCard`) in `apps/mobile/app/checkout/review.tsx`.
+   - Prevented orphaned duplicate bookings on payment retry by caching and reusing the existing pending booking ID (`createdBookingIdRef` / `pendingBookingId`).
+   - Hardened `POST /v1/payments/orders` against expired slot hold deadlines (409 `BOOKING_HOLD_EXPIRED`).
+   - Implemented automatic payment gateway refund trigger on late captures for cancelled/expired bookings.
+   - Enforced server-side gateway availability verification upfront before claiming slot capacity.
+
+2. **P0 False Offline Mode & Cached Data Remediation:**
+   - Fixed false `"Offline mode · Viewing cached data"` banner on scheduling screen.
+   - Accurately distinguished link loss (`INTERNET_UNAVAILABLE`) from backend server offline (`BACKEND_UNAVAILABLE`).
+   - Eliminated synthetic unbookable fake slots from rendering during network degradation.
+   - Added truthful warning banners when customer is viewing cached slot schedules.
+
+3. **Independent Review Remediations (CHK-01 to CHK-09):**
+   - **CHK-01:** Fixed `Retry Payment` callback inversion in `app/booking/[bookingId].tsx`.
+   - **CHK-02:** Compensated speculative capacity holds on duplicate key collision.
+   - **CHK-03:** Aligned body and header idempotency keys; enforced deep intent verification (`isBookingIntentMatch`) rejecting modified payloads with 422 `IDEMPOTENCY_KEY_PAYLOAD_MISMATCH`.
+   - **CHK-04:** Enforced server-side payment gateway readiness check before claiming slot capacity.
+   - **CHK-05:** Fenced payment orders against hold expiry; late capture auto-refunds.
+   - **CHK-07 & CHK-08:** Formatted browser `confirm()` prompts with explicit action label guides in `web-alert.ts`.
+   - **CHK-09:** Authoritative provider capture contract verification (`fetchRazorpayPayment`, status: captured, INR, matching amount and order ID).
+
+4. **Safety Duty Eviction & Ephemeral Location Governance (Stage 64 / Master Spec 20.2 & 21.2):**
+   - Implemented `executePartnerDutyEviction` in `apps/backend/src/routes/admin.ts` with atomic suspension, assignment cancellation, booking unseating to `ASSIGNMENT_FAILED`, and location session termination.
+   - Wired one-click eviction actions into Admin Console incident drawer and partner drawer (`admin.js`).
+   - Implemented `PartnerLocationBreadcrumb` model with 24-hour automatic TTL purge index (ZA-PRI-004).
+   - Added permanent aggregated `travelMetrics` finalized upon specialist doorstep arrival.
+
+5. **Customer Journeys War Room (CJ-01 through CJ-06):**
+   - Verified end-to-end authentication, session persistence, and revocation.
+   - Verified Greater Noida & Delhi NCR bounding box geospatial serviceability.
+   - Verified Bengaluru (Koramangala) serviceability and pricing quote calculation.
+   - Verified scheduled booking creation, dual-OTP generation, and slot capacity holds.
+   - Verified instant booking 45-minute arrival calculation and skill taxonomy isolation.
+   - Verified payment gateway failure recovery and non-destructive reconciliation polling.
+
+---
+
+## 4. Prioritized Next Engineering Horizons
+
+1. **Partner Operations Mobile PWA / Web Client:**
+   - Implement lightweight specialist duty management UI allowing partners to accept/reject dispatch offers, toggle duty state (ONLINE/OFFLINE), and submit job OTPs.
+2. **Society Gate Pass Automated Provider Webhook:**
+   - Build simulated / real webhook ingestion for Society security gates (MyGate / NoBrokerHood) confirming visitor entry timestamps.
+3. **Observability & Sentry Distributed Tracing:**
+   - Expand OpenTelemetry / structured logging correlation across mobile requests, backend API routes, and background jobs.
